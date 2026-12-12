@@ -1,0 +1,13 @@
+# Voxel Octree Baker architecture and roadmap
+
+The document window and `svo-bake` share StudioKit. The front end owns selection, camera and playback. The kit owns project decoding, the processing pipeline, preview geometry and export. The game-facing reader lives in `Runtime`. The app does not need a game checkout.
+
+A `.svoproject` project is a versioned JSON document with the tool identifier, a name, numerical controls and optional embedded input. Imports may contain private data. Inspect a project before sharing it. `.svo` is the runtime export. The [engine guide](Engine.md) covers the format and supported inputs.
+
+## Validation and development priorities
+
+These are targets for continued development. A passing demo covers only the included fixture.
+
+1. Verify thin walls, sparse traversal and depth against independent references.
+2. Measure resident and streamed memory on large scenes.
+3. Evaluate compressed leaves and irradiance import.

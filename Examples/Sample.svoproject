@@ -1,0 +1,12 @@
+{
+  "format" : "io.github.theisegoria.voxeloctreebaker",
+  "name" : "Aqueduct",
+  "values" : {
+    "cell" : 2,
+    "clip" : 1,
+    "fit" : 0,
+    "gap" : 0,
+    "scale" : 1
+  },
+  "version" : 1
+}

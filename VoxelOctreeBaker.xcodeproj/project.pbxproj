@@ -1,0 +1,375 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		1C09DB9FCB63A21994AC437D /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68D4AD8B56AB6A780B007D92 /* Controls.swift */; };
+		30FCCD2EB9629B41195CD69E /* Viewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5755F8FB2A7B4DCD4A8233 /* Viewport.swift */; };
+		875F6FBE182A10B9308D5C29 /* Scene.metal in Sources */ = {isa = PBXBuildFile; fileRef = 8B9B9F6394E839D27A587219 /* Scene.metal */; };
+		99F6B95E9103B15A83A8651B /* Editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 900466304DF3096BC2E712BA /* Editor.swift */; };
+		D73580E946A6936576EB439F /* VoxelOctreeBaker.icon in Resources */ = {isa = PBXBuildFile; fileRef = 51FEE6F454AB0CEC3399BEB5 /* VoxelOctreeBaker.icon */; };
+		D8AAEB66564393EB0F3E3008 /* StudioKit in Frameworks */ = {isa = PBXBuildFile; productRef = FACD8A2D0F228BD6F0FF1D36 /* StudioKit */; };
+		E9EA548371A20F49FADEE28E /* StudioApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BBEDD58EA7781B651745A4A /* StudioApp.swift */; };
+		FBC9414C0E0143596CFA1A5A /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF98216611EA9AAB56DF1B99 /* Workspace.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		1BBEDD58EA7781B651745A4A /* StudioApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioApp.swift; sourceTree = "<group>"; };
+		3C5755F8FB2A7B4DCD4A8233 /* Viewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Viewport.swift; sourceTree = "<group>"; };
+		3FE237DDF5C7893EC1FDFBD1 /* Voxel Octree Baker */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Voxel Octree Baker"; path = .; sourceTree = SOURCE_ROOT; };
+		51FEE6F454AB0CEC3399BEB5 /* VoxelOctreeBaker.icon */ = {isa = PBXFileReference; path = VoxelOctreeBaker.icon; sourceTree = "<group>"; };
+		68D4AD8B56AB6A780B007D92 /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
+		8B9B9F6394E839D27A587219 /* Scene.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Scene.metal; sourceTree = "<group>"; };
+		900466304DF3096BC2E712BA /* Editor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Editor.swift; sourceTree = "<group>"; };
+		B1993BBB43CDFA7A0C94FCC0 /* VoxelOctreeBaker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VoxelOctreeBaker.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BF98216611EA9AAB56DF1B99 /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		46C6B77725235F296D120292 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D8AAEB66564393EB0F3E3008 /* StudioKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1C17C9C52AA54E15707DEEE2 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				3FE237DDF5C7893EC1FDFBD1 /* Voxel Octree Baker */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		4F3CEAF565F40DFDBA3EB69F /* App */ = {
+			isa = PBXGroup;
+			children = (
+				68D4AD8B56AB6A780B007D92 /* Controls.swift */,
+				900466304DF3096BC2E712BA /* Editor.swift */,
+				8B9B9F6394E839D27A587219 /* Scene.metal */,
+				1BBEDD58EA7781B651745A4A /* StudioApp.swift */,
+				3C5755F8FB2A7B4DCD4A8233 /* Viewport.swift */,
+				BF98216611EA9AAB56DF1B99 /* Workspace.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		ACB908AE6A58ABD9BA34A4D6 = {
+			isa = PBXGroup;
+			children = (
+				4F3CEAF565F40DFDBA3EB69F /* App */,
+				1C17C9C52AA54E15707DEEE2 /* Packages */,
+				C68350FA0DD311111BBF3B57 /* Resources */,
+				E9EE8CF4CB134736F65421C8 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		C68350FA0DD311111BBF3B57 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				51FEE6F454AB0CEC3399BEB5 /* VoxelOctreeBaker.icon */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		E9EE8CF4CB134736F65421C8 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B1993BBB43CDFA7A0C94FCC0 /* VoxelOctreeBaker.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		BFAD7B39545CE1EDEB8D4A9D /* VoxelOctreeBaker */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9F2C042C65A7006A3DDA04F0 /* Build configuration list for PBXNativeTarget "VoxelOctreeBaker" */;
+			buildPhases = (
+				64F97FEC88E0897632146806 /* Sources */,
+				B6B49F496005343A88FAEC0C /* Resources */,
+				46C6B77725235F296D120292 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VoxelOctreeBaker;
+			packageProductDependencies = (
+				FACD8A2D0F228BD6F0FF1D36 /* StudioKit */,
+			);
+			productName = VoxelOctreeBaker;
+			productReference = B1993BBB43CDFA7A0C94FCC0 /* VoxelOctreeBaker.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		746BCAA5ABB948B4EF1E7BDB /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					BFAD7B39545CE1EDEB8D4A9D = {
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = 35C82B3265CC7BD634059EB5 /* Build configuration list for PBXProject "VoxelOctreeBaker" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = ACB908AE6A58ABD9BA34A4D6;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				31FD2B1112A01FC67B2828E1 /* XCLocalSwiftPackageReference "." */,
+			);
+			preferredProjectObjectVersion = 77;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BFAD7B39545CE1EDEB8D4A9D /* VoxelOctreeBaker */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B6B49F496005343A88FAEC0C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D73580E946A6936576EB439F /* VoxelOctreeBaker.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		64F97FEC88E0897632146806 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1C09DB9FCB63A21994AC437D /* Controls.swift in Sources */,
+				99F6B95E9103B15A83A8651B /* Editor.swift in Sources */,
+				875F6FBE182A10B9308D5C29 /* Scene.metal in Sources */,
+				E9EA548371A20F49FADEE28E /* StudioApp.swift in Sources */,
+				30FCCD2EB9629B41195CD69E /* Viewport.swift in Sources */,
+				FBC9414C0E0143596CFA1A5A /* Workspace.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A65DAFAF49046080F6F1D948 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		CA7508AAB9154E6B2BD7FD5F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = VoxelOctreeBaker;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker;
+				PRODUCT_NAME = "Voxel Octree Baker";
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		FB71FBC711C070642A19AF1D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = VoxelOctreeBaker;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker;
+				PRODUCT_NAME = "Voxel Octree Baker";
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		FEEB769AFAAE10823E5A1EF3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		35C82B3265CC7BD634059EB5 /* Build configuration list for PBXProject "VoxelOctreeBaker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FEEB769AFAAE10823E5A1EF3 /* Debug */,
+				A65DAFAF49046080F6F1D948 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		9F2C042C65A7006A3DDA04F0 /* Build configuration list for PBXNativeTarget "VoxelOctreeBaker" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				FB71FBC711C070642A19AF1D /* Debug */,
+				CA7508AAB9154E6B2BD7FD5F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		31FD2B1112A01FC67B2828E1 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		FACD8A2D0F228BD6F0FF1D36 /* StudioKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = StudioKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 746BCAA5ABB948B4EF1E7BDB /* Project object */;
+}
