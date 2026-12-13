@@ -137,6 +137,8 @@ struct Grid {
     let gpuRechecks: Int?
     let gpuBatches: Int
     let candidates: Int
+    /// Source indices in the same order as the accepted CPU overlap tests.
+    let faceLists: [Int:[UInt32]]?
 
     static func morton(_ x: Int, _ y: Int, _ z: Int) -> Int {
         func spread(_ v: Int) -> Int {
@@ -160,7 +162,12 @@ struct Grid {
     }
 
     init(_ source: [Triangle], size requested: Float, limit: Int, scale: Float = 1, fit: Bool = false,
-         solid: Bool = false, edits: [VolumeEdit] = [], metal: Bool = false) throws {
+         solid: Bool = false, edits: [VolumeEdit] = [], metal: Bool = false,
+         retainFaces: Bool = false) throws {
+        guard !retainFaces || (!metal && !solid && source.count <= 1_000_000) else {
+            throw StudioError("Triangle refinement requires a CPU surface bake with at most one million triangles.")
+        }
+        var faces = [Int:[UInt32]](), references = 0
         guard let first = source.first else { throw StudioError("No triangle geometry in this scene.") }
         var low = first.a, high = low
         for tri in source {
@@ -210,7 +217,15 @@ struct Grid {
                 for y in ys {
                     for x in xs {
                         if test.intersects(V3(Float(x)+0.5,Float(y)+0.5,Float(z)+0.5)) {
-                            result[Self.morton(x,y,z)] = sample
+                            let key = Self.morton(x,y,z)
+                            result[key] = sample
+                            if retainFaces {
+                                references += 1
+                                guard references <= 8_000_000 else {
+                                    throw StudioError("Over eight million triangle references. Split the mesh or increase cell size.")
+                                }
+                                faces[key,default:[]].append(UInt32(index))
+                            }
                             guard result.count <= 2_000_000 else { throw StudioError("Bake exceeds two million cells. Increase cell size.") }
                         }
                     }
@@ -225,6 +240,7 @@ struct Grid {
         solidStats = solid ? try Solid.fill(source, scale:scale, origin:base, cell:cell,
                                              side:1 << depth, cells:&result, edits:edits) : nil
         self.depth = depth
+        faceLists = retainFaces ? faces : nil
         self.origin = base
         voxelSize = cell
         cells = result

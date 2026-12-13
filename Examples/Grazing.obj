@@ -1,0 +1,19 @@
+# Three separate sheets in metres. Use 25 cm cells for the grazing-ray checks.
+# Front half-screen.
+v 0 0 0
+v 0.5 0 0
+v 0.5 1 0
+v 0 1 0
+f 1 2 3 4
+# Shallow ramp: y = 1/4 + (z-1)/96
+v 0.5 0.25 1
+v 1 0.25 1
+v 1 0.3125 7
+v 0.5 0.3125 7
+f 5 6 7 8
+# Back sheet.
+v 0 0 8
+v 1 0 8
+v 1 1 8
+v 0 1 8
+f 9 10 11 12

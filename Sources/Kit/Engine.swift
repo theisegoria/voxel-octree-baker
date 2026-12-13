@@ -39,7 +39,10 @@ public enum Engine {
       svo-bake inspect <log.svoedits> [--json]
       svo-bake bake <scene.gltf|scene.obj|source.svoproject> [--cell-cm 2] [--fit] --out file.svo
       svo-bake inspect <file.svo> [--json]
-      svo-bake compare [scene.obj|scene.gltf|sample.svoproject] [--cell-cm 2] [--fit] [--width 128] [--json]
+      svo-bake compare [scene.obj|scene.gltf|sample.svoproject] [--cell-cm 2] [--fit] [--width 128] [--refine] [--json]
+      svo-bake refine <scene.obj|scene.gltf|source.svoproject|folder.terrain> [--cell-cm 2] [--fit] --out <new-folder>
+      svo-bake cast <refined-folder> --ray x,y,z,dx,dy,dz [--json]
+      Refinement uses CPU triangle surfaces only. Ray origins and distances are in scaled world metres.
       svo-bake render <file.svo> [--width 256] --out view.ppm
     """
 
@@ -248,7 +251,7 @@ public enum Engine {
         }
         func destination() throws -> String {
             let out = try value("--out")
-            if command == "bake" || command == "recipe" || command == "render" {
+            if command == "bake" || command == "recipe" || command == "render" || command == "refine" {
                 let input = URL(fileURLWithPath:arguments[1]).standardizedFileURL.resolvingSymlinksInPath()
                 let output = URL(fileURLWithPath:out).standardizedFileURL.resolvingSymlinksInPath()
                 if input.pathExtension.lowercased() == "terrain", output.path.hasPrefix(input.path + "/") {
@@ -361,6 +364,27 @@ public enum Engine {
             try Task.checkCancellation()
             try EditLog.publish(result,to:destination)
             return out
+        case "refine":
+            try validateFlags(after:2,values:["--out","--cell-cm","--scale"],switches:["--fit","--cpu"])
+            var project = try load(URL(fileURLWithPath:arguments[1]))
+            try applyGridOptions(&project)
+            let out = try destination()
+            let scene = try RefinedScene.export(project,to:URL(fileURLWithPath:out))
+            return "Wrote Scene.svo and Scene.svorefine with \(scene.referenceCount) triangle references."
+        case "cast":
+            try validateFlags(after:2,values:["--ray"],switches:["--json"])
+            let tokens = try value("--ray").split(separator:",",omittingEmptySubsequences:false)
+            let v = tokens.compactMap { Double($0) }
+            guard tokens.count == 6, v.count == 6, v.allSatisfy(\.isFinite),
+                  let direction = RefinedScene.unit([v[3],v[4],v[5]]) else {
+                throw StudioError("Use six finite ray coordinates with a nonzero direction.")
+            }
+            let scene = try RefinedScene(directory:URL(fileURLWithPath:arguments[1]))
+            let origin = SIMD3<Double>(v[0],v[1],v[2])
+            guard let hit = scene.cast(from:origin,direction:direction) else { return try format(["hit":false]) }
+            return try format(["hit":true,"distance_m":hit.distanceMeters,"triangle":hit.triangle,
+                               "barycentric":[hit.barycentric.x,hit.barycentric.y,hit.barycentric.z],
+                               "attribute":hit.attribute])
         case "compare":
             var project = Project()
             if arguments.count > 1 && !arguments[1].hasPrefix("--") {
@@ -368,12 +392,14 @@ public enum Engine {
                 project = try load(url)
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width","--edit","--dig","--scale"],switches:["--fit","--json","--solid","--gpu","--cpu"])
+                              values:["--cell-cm","--width","--edit","--dig","--scale"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine"])
             try applyGridOptions(&project)
+            let refine = arguments.contains("--refine")
+            if refine && project.isTerrain { throw StudioError("Use a triangle mesh for refinement, not terrain columns.") }
             if project.isTerrain { return try format(TerrainColumns(project).comparison()) }
             let width = arguments.contains("--width") ? Int(try value("--width")) : 128
             guard let width, (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
-            return try format(DepthComparison.run(project,width:width))
+            return try format(DepthComparison.run(project,width:width,refine:refine))
         case "bake","demo","recipe":
             var project = Project()
             if command != "demo" {

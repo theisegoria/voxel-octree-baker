@@ -6,6 +6,8 @@ struct Controls: View {
     let document: StudioDocument
     let metrics: [(String,String)]
     let mesh: Bool
+    let canExport: Bool
+    let exportPair: () -> Void
     @Environment(\.undoManager) private var undo
     var body: some View {
         VStack(spacing: 0) {
@@ -39,6 +41,10 @@ struct Controls: View {
                     Text("Export").font(.headline)
                     Text(LocalizedStringKey(Workspace.details)).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    Button("Export Precise Ray Pair…",action:exportPair)
+                        .disabled(!canExport || document.project.metal == true || document.project.solid == true)
+                    Text("For triangle hits, turn off Metal surface bake and Solid interiors. The extra file contains the source geometry. The viewer still shows voxel coverage.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                     Label("." + Engine.outputExtension, systemImage: "doc").font(.system(.caption, design: .monospaced))
                 }.padding(18)

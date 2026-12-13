@@ -205,3 +205,28 @@ The 2 cm aqueduct had 16,198 surface and 12,356 interior cells. The 48 × 48 com
 Direct terrain bakes preserve the SVOB v1 header size, node, leaf and directory layout. ASCII `TRN1` at byte 60 introduces terrain-only provenance in the former reserved area. Bytes 64–95 store the 32-byte SHA-256 digest of the exact source manifest. The next six little-endian UInt32 values at offsets 96, 100, 104, 108, 112 and 116 are the original square sample width, subdivisions per metre, source minor version, removed centimetres summed across samples, removed voxel count and operation count. The remaining eight bytes stay zero. The source triangle count is zero. Readers that only traverse the tree may ignore this block.
 
 The first voxel starts at (−0.5, 0, −0.5) m. A terrain sample owns the square metre centred on its integer X,Z coordinates. One metre is divided into an integral number of voxel edges. The highest occupied boundary rounds the remaining ground height to the nearest voxel edge, ties upward. At a material boundary the lower stratum owns a voxel whose centre is exactly on that boundary.
+
+## Optional triangle refinement (SVOR 1)
+
+The CPU surface baker can emit `Scene.svorefine` beside `Scene.svo`. The snapshot keeps its normal SVOB 1 encoding, occupancy, attributes and traversal semantics. A reader with the extra data can ask a different question. Which triangle does the ray actually intersect first? Keep both files together and rebuild the pair after changing the mesh or its grid settings. A bare snapshot loses triangle membership and cannot reconstruct it.
+
+All integers are unsigned 32-bit little-endian. The header is 32 bytes.
+
+| Offset | Field |
+|---:|---|
+| 0 | Four ASCII bytes `SVOR` |
+| 4 | Version 1 |
+| 8 | Matched SVOB byte count |
+| 12 | CRC-32 of the complete SVOB |
+| 16 | Source triangle count T, 1–1,000,000 |
+| 20 | Leaf attribute count L, 1–2,000,000 |
+| 24 | Triangle reference count R, L–8,000,000 |
+| 28 | CRC-32 of the bytes after this header |
+
+The payload is exactly three contiguous arrays in the following order.
+
+1. L + 1 offsets into the reference array. Offset zero is 0. Each successive offset increases strictly, ending at R. A leaf's index is its zero-based SVOB **attribute index**.
+2. R triangle IDs. The half-open range for each leaf lists all overlapping source triangles once, in increasing order. IDs are zero-based in source order.
+3. T records of nine little-endian binary32 values. Each unindexed triangle is A.xyz, B.xyz, C.xyz in grid coordinates after the bake's scale and origin transform. Degenerate faces keep their place in this array but get no references.
+
+CRC-32 uses the same IEEE convention as SVOE. Checksums identify accidental corruption or mismatched pairs. They cannot establish provenance or prove that a malicious producer listed every triangle. The companion file contains recoverable geometry. Consider that when sharing it.

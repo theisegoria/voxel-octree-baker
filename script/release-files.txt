@@ -7,6 +7,7 @@ Examples/Crater.terrain/sediment.u16
 Examples/Crater.terrain/soil.u16
 Examples/Cube.obj
 Examples/Cube.svobake
+Examples/Grazing.obj
 Examples/History.svoproject
 Examples/Sample.svoproject
 Examples/receiver.c
@@ -17,9 +18,11 @@ Resources/IconArtwork/Previews/Default-128.png
 Runtime/studiolink.h
 Runtime/svo.hpp
 Runtime/svo_cast.metal
+Runtime/svo_refine.hpp
 Runtime/svo_stream.hpp
 THIRD_PARTY_NOTICES.md
 Tests/Runtime/check.cpp
+Tests/Runtime/refine.cpp
 Tests/Runtime/solid.cpp
 Tests/Runtime/stream.cpp
 docs/Benchmarks.md

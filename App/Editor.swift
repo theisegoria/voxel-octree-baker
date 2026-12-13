@@ -72,7 +72,8 @@ struct Editor: View {
             statusBar
         }
         .inspector(isPresented: $inspector) {
-            Controls(document:document,metrics:preview?.metrics ?? [],mesh:meshMode)
+            Controls(document:document,metrics:preview?.metrics ?? [],mesh:meshMode,
+                     canExport:!exporting && failure == nil && preview != nil,exportPair:{ save(pair:true) })
                 .inspectorColumnWidth(min: 245, ideal: 285, max: 380)
         }
         .navigationTitle(Studio.name)
@@ -87,7 +88,7 @@ struct Editor: View {
             }
             Button("Reset Camera", systemImage: "viewfinder") { reset() }
                 .keyboardShortcut("0", modifiers: .command)
-            Button("Export", systemImage: "square.and.arrow.up", action: save)
+            Button("Export", systemImage: "square.and.arrow.up") { save() }
                 .primaryStudioAction().keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(exporting || failure != nil || preview == nil)
             Button("Inspector", systemImage: "sidebar.right") { inspector.toggle() }
@@ -244,9 +245,12 @@ struct Editor: View {
         } catch { NSAlert(error: error).runModal() }
     }
 
-    private func save() {
+    private func save(pair: Bool = false) {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = document.project.name + "." + Engine.outputExtension
+        panel.nameFieldStringValue = document.project.name + (pair ? " - Rays" : "." + Engine.outputExtension)
+        if pair {
+            panel.message = String(localized:"Choose a new folder name. It will contain Scene.svo and Scene.svorefine.")
+        }
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let source = document.project
@@ -254,9 +258,15 @@ struct Editor: View {
         Task {
             defer { exporting = false }
             do {
-                try await Task.detached(priority: .userInitiated) { try Engine.export(source, to: url) }.value
+                try await Task.detached(priority: .userInitiated) {
+                    if pair { _ = try RefinedScene.export(source,to:url) }
+                    else { try Engine.export(source,to:url) }
+                }.value
                 if source == document.project { output = url }
-            } catch { NSAlert(error: error).runModal() }
+            } catch let issue as StudioError {
+                let message = Bundle.main.localizedString(forKey:issue.message,value:issue.message,table:nil)
+                NSAlert(error:StudioError(message)).runModal()
+            } catch { NSAlert(error:error).runModal() }
         }
     }
 }

@@ -14,6 +14,8 @@ Orbit the aqueduct and switch diagnostic views. Export the tree and inspect its 
 
 Drag to orbit, use the zoom slider to inspect details, and double-click to reset the camera. Save the project to preserve the inputs. Export creates a separate runtime artifact.
 
+For accurate mesh picking, choose **Inspector → Export Precise Ray Pair…**. This writes the same conservative octree and a separate triangle index. Try the [grazing-ray example](docs/Engine.md#precise-ray-hits) with the CLI or the portable C++23 reader.
+
 ## Solid interiors and edits
 
 Try **Inspector → Solid interiors** on the aqueduct, then **Cut sphere → Apply edit**. The default centre passes through the front of the left pier. **Mesh** and **Cutaway depth** show a coarse cross-section. Return to the ray view for the actual export resolution and edit counts. Save a project to keep the source and edits. Export creates a read-only SVOB v1 snapshot.

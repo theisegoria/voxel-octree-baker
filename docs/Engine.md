@@ -153,3 +153,76 @@ The current bundle contains no material-index raster. These fixed swatches encod
 The redistributable [Crater fixture](../Examples/Crater.terrain) contains the minimal five ground rasters and manifest. Its five-by-five landscape has a central empty cell, a protected corner and a 1 m stack elsewhere. Cutting the east neighbour by 100 cm at 5 cm resolution removed exactly 8,000 voxels or 1,000 L, leaving 184,000 occupied leaves. The portable in-memory and file-backed readers agreed on all 2,097,152 coordinates. The project replay and direct bake matched byte for byte.
 
 The initial interop run also exercised 65² v1.0 and 257² v1.1, scatter-only v1.2 and combined v1.2 exports. At a 1 m voxel edge, a 125 cm cut on the 257² sample produced 2,844,095 occupied leaves and a maximum column error of 50 cm. These fixtures do not cover all terrain configurations.
+
+## Precise ray hits
+
+A voxel can contain a triangle without the ray crossing that triangle. At a shallow angle the ray can travel many metres before hitting the surface. Use the regular SVOB caster for conservative occupancy. For picking or surface depth on a mesh, enable triangle refinement. It tests the candidates within each traversed leaf and continues past rejected cells. The closest intersection in the first matching cell wins. Both triangle windings count.
+
+**In the editor**, import a source mesh or combined Terrain 1.3 bundle. Turn off **Solid interiors** and **Metal surface bake**. In **Inspector → Export** choose **Export Precise Ray Pair…** and enter a new folder name. The CPU writes `Scene.svo` and `Scene.svorefine` off the main thread. The extra file contains recoverable source geometry. The Metal viewport, ordinary export and Studio Link still use the conservative tree.
+
+### Try three sheets
+
+The [Grazing fixture](../Examples/Grazing.obj) puts a half-width screen in front of a shallow ramp and a back sheet. Run from the repository root.
+
+```sh
+swift build -c release --product svo-bake
+cli=.build/release/svo-bake
+mkdir -p build
+out=$(mktemp -d "$PWD/build/rays.XXXXXXXX")
+"$cli" compare Examples/Grazing.obj --cell-cm 25 --width 128 --refine --json
+"$cli" refine Examples/Grazing.obj --cell-cm 25 --out "$out/Sheets"
+"$cli" bake Examples/Grazing.obj --cell-cm 25 --out "$out/Surface.svo"
+cmp "$out/Sheets/Scene.svo" "$out/Surface.svo"
+"$cli" cast "$out/Sheets" --ray 0.55,0.1,-1,0,0,1 --json
+"$cli" cast "$out/Sheets" --ray 0.55,0.26,-1,0,0,1 --json
+"$cli" cast "$out/Sheets" --ray 1.05,0.5,-1,0,0,1 --json
+```
+
+The first ray passes the screen and reaches the back sheet at 9 m. The second intersects the ramp at 2.96 m. The third misses. In the 128² comparison both paths matched 64 reference hits. Conservative traversal had 36 extra hits and 8.125 m p95 absolute error. Refinement had zero extras, zero misses and zero measured depth error on those 64 hits.
+
+### Use the portable reader
+
+The [index specification](SVO_FORMAT.md#optional-triangle-refinement-svor-1) describes the binding and storage limits. Open the pair once. Keep both byte spans alive and unchanged for the lifetime of the C++ object. Validate untrusted SVOB files with the full baker before mapping. The portable index reader checks snapshot identity, offsets, reference bounds, vertices and both CRCs.
+
+```cpp
+#include "svo_refine.hpp"
+
+std::optional<svo::surface_hit> pick(std::span<const std::uint8_t> snapshot,
+                                     std::span<const std::uint8_t> index) {
+    const svo::refined_tree surface(snapshot, index);
+    return surface.cast({0.55, 0.26, -1}, {0, 0, 1});
+}
+```
+
+In Swift, open `try RefinedScene(directory: folder)` and call `cast(from:direction:)`. Both APIs accept a world-space origin in scaled metres and a finite nonzero direction. They normalize internally and return distance in metres, a zero-based source triangle ID, barycentric weights in A/B/C order and the containing leaf's attribute index. Leaf colour still follows the voxel bake's last-face rule. Use the triangle ID and weights to interpolate surface attributes in the host. The original `svo::tree::cast` takes grid coordinates. Keep those units separate.
+
+```sh
+c++ -std=c++23 -O2 -Wall -Wextra -Werror Tests/Runtime/refine.cpp -o "$out/check"
+"$out/check" "$out/Sheets/Scene.svo" "$out/Sheets/Scene.svorefine" grazing
+"$out/check" "$out/Sheets/Scene.svo" "$out/Sheets/Scene.svorefine" camera
+SVO_REFINED_LONG=1 swift test -c release --filter refined
+```
+
+The [portable check](../Tests/Runtime/refine.cpp) and [Swift tests](../Tests/KitTests/RefinementTests.swift) cast 100,000 seeded rays against the analytic planes. Seed 0x2B6EF13 covers forward and reverse directions, interior starts, near-parallel slopes and offsets within 50 nanometres of the front edge. Both readers found 54,211 hits with no extra or missing intersections. Maximum measured error was under 0.00000001 m. The test fails above 0.0000001 m. The unrefined portable caster also covered 16,622 rays that missed the exact sheets.
+
+### Terrain measurements
+
+A separate local check used a 257 × 257 combined Terrain 1.3 scene after 24 water ticks, with 273,572 triangles at 1 m cell size. With a combined bundle of your own, substitute its path below. The smaller three-sheet check above needs no external files.
+
+```sh
+"$cli" compare Cut.terrain --width 256 --refine --json
+"$cli" refine Cut.terrain --out "$out/Terrain"
+"$out/check" "$out/Terrain/Scene.svo" "$out/Terrain/Scene.svorefine" camera
+```
+
+The existing projected Float32 triangle raster remains the reference for both sets of +Z depths. The original comparison fields still report raw voxel results. The additional fields begin with `refined_`. The p95 rank is floor(0.95 × (matched count − 1)), with absolute depth errors in metres. Neither path missed a reference hit on these grids.
+
+| Grid | Shared hits | Conservative extras | Conservative p95 | Refined extras | Refined p95 |
+|---|---:|---:|---:|---:|---:|
+| 128² | 539 | 24 | 23.58005 m | 0 | 0.00000832 m |
+| 256² | 2,145 | 102 | 26.19878 m | 0 | 0.00000825 m |
+| 512² | 8,619 | 390 | 16.00934 m | 0 | 0.00000830 m |
+
+The C++ camera check uses a different reference. It scans all stored triangles with independent ray–triangle intersections and bypasses the octree and leaf lists. It casts 1,024 seeded oblique rays towards the scene from 10, 50, 150 and 400 m beyond the two Z boundaries. On this terrain, 661 rays hit. Conservative traversal produced 19 additional hits and 12.7594 m p95 error, with no misses. Refined traversal produced no extras or misses and maximum absolute discrepancy below 0.000000000001 m against those same stored vertices. This measures the intersection algorithm. Mesh input, grid transforms and the stored vertices still have Float32 precision.
+
+**Storage and limits.** The 135,230-leaf SVOB remained byte-identical at 1,454,064 bytes. Its 1,031,172 triangle references plus vertex and offset tables added 14,514,236 bytes. The index is resident and uncompressed. Refinement is opt-in and CPU-only. Unsupported inputs include bare baked octrees, older terrain columns and solid edits. A conservative cut can still shift a capsule hit beyond one radial diagonal. See the [solid measurements](SVO_FORMAT.md#reference-checks). Coplanar rays do not count as surface crossings. Numerical results depend on scene scale and conditioning, and these tests do not establish performance for a production renderer.

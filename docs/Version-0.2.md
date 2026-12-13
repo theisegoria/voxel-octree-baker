@@ -30,6 +30,8 @@ The append-only `.svoedits` stream records sequence, operation, Float64 paramete
 
 ### 0.2-P1-1 · Terrain bundle import
 
+**Optional precise hits.** [SVOR 1](Engine.md#precise-ray-hits) adds triangle tests for CPU surface bakes, including combined Terrain 1.3 scenes. This leaves the conservative occupancy, edited-solid measurements and column checks unchanged.
+
 **Terrain 1.3.** The [combined mesh path](Engine.md#caves-and-overhangs) validates volume members and imports cave surfaces. Reading the signed distance field directly remains open. The following column measurements apply only to earlier bundles.
 
 **Implemented preview.** [Direct terrain columns](Engine.md#direct-terrain-columns) and [SVOB provenance](SVO_FORMAT.md#optional-terrain-provenance) support ground rasters from v1.0 through v1.2, protected top-down cuts, a saved project and exhaustive comparisons. [Terrain 1.3 caves](Engine.md#caves-and-overhangs) use the combined surface mesh. Direct distance-brick reconstruction and host-side water and scatter updates remain outside this preview.
