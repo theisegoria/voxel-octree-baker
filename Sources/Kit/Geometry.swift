@@ -163,7 +163,7 @@ struct Grid {
 
     init(_ source: [Triangle], size requested: Float, limit: Int, scale: Float = 1, fit: Bool = false,
          solid: Bool = false, edits: [VolumeEdit] = [], metal: Bool = false,
-         retainFaces: Bool = false) throws {
+         retainFaces: Bool = false, library: MetalVoxelizer.Library = .automatic) throws {
         guard !retainFaces || (!metal && !solid && source.count <= 1_000_000) else {
             throw StudioError("Triangle refinement requires a CPU surface bake with at most one million triangles.")
         }
@@ -189,7 +189,7 @@ struct Grid {
         while Float(1 << depth) < extent / cell + 1 { depth += 1 }
         let maxCoord = (1 << depth) - 1
         var result = [Int: Surface](), budget = 75_000_000
-        let voxelizer = metal ? try MetalVoxelizer() : nil
+        let voxelizer = metal ? try MetalVoxelizer(library) : nil
         for (index, tri) in source.enumerated() {
             if index % 256 == 0 { try Task.checkCancellation() }
             let a = (tri.a * scale - base) / cell

@@ -30,6 +30,8 @@ The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, cont
 
 Use **Metal surface bake** in the inspector or `svo-bake bake Examples/Cube.obj --gpu --out cube.svo`. Both paths produce the same SVOB format. The [comparison and repeatable timings](docs/Engine.md#metal-surface-voxelisation) explain when the CPU is faster.
 
+The native app and standalone Xcode CLI carry a precompiled coverage kernel. Try `svo-bake profile-surface --json` to check [first use and warm bakes](docs/Benchmarks.md#first-use-of-metal). SwiftPM compiles the same kernel from source at runtime.
+
 ## Import a terrain bundle
 
 For Terrain 1.0–1.2, choose **Import** and select a `.terrain` folder. Set the cell size and dig by X, Z and depth in centimetres. The source project embeds the ground arrays and keeps the cuts editable. Export writes a read-only sparse octree.

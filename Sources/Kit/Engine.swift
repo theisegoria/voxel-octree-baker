@@ -19,6 +19,7 @@ public enum Engine {
       svo-bake compare <folder.terrain|ground.svoproject> [--dig x,z,cm] [--json]
       Terrain 1.0–1.2 uses height columns and repeatable digs. Terrain 1.3 uses its combined cave mesh.
       Surface path for bake, demo, compare, pack and recipe: --gpu or --cpu (default CPU).
+      svo-bake profile-surface [--source] [--samples 9] [--json]
       Mesh scale: --scale 0.001...4 (default 1).
       svo-bake pack <scene.obj|scene.gltf> [--cell-cm 5] [--solid] [--edit op,x,y,z,r] --out <new.svobake>
       svo-bake pack <source.svoproject> --scene <matching.obj|matching.gltf> --out <new.svobake>
@@ -46,10 +47,10 @@ public enum Engine {
       svo-bake render <file.svo> [--width 256] --out view.ppm
     """
 
-    static func grid(_ project: Project, preview: Bool) throws -> Grid {
+    static func grid(_ project: Project, preview: Bool, library: MetalVoxelizer.Library = .automatic) throws -> Grid {
         try Grid(Triangle.scene(project), size: Float(project["cell"]) / 100,
                  limit: preview ? 40 : 1024, scale: Float(project["scale"]), fit: preview || project["fit"] > 0.5,
-                 solid: project.solid == true, edits: project.edits ?? [], metal: project.metal == true)
+                 solid: project.solid == true, edits: project.edits ?? [], metal: project.metal == true,library:library)
     }
 
     /// Decode the candidate before replacing the active document. A mesh may
@@ -177,7 +178,7 @@ public enum Engine {
 
     public static func run(_ arguments: [String]) throws -> String {
         if arguments.contains("--help") { return help }
-        guard let command = arguments.first, arguments.count >= 2 || command == "compare" else { throw StudioError(help) }
+        guard let command = arguments.first, arguments.count >= 2 || command == "compare" || command == "profile-surface" else { throw StudioError(help) }
         func format(_ data: [String:Any]) throws -> String {
             if arguments.contains("--json") {
                 let result = try JSONSerialization.data(withJSONObject:data,options:[.prettyPrinted,.sortedKeys])
@@ -364,6 +365,12 @@ public enum Engine {
             try Task.checkCancellation()
             try EditLog.publish(result,to:destination)
             return out
+        case "profile-surface":
+            try validateFlags(after:1,values:["--samples"],switches:["--json","--source"])
+            let count = arguments.contains("--samples") ? Int(try value("--samples")) : 9
+            guard let count, (1...101).contains(count) else { throw StudioError("Use 1–101 warm samples.") }
+            return try format(MetalVoxelizer.profile(arguments.contains("--source") ? .source:.automatic,
+                                                     samples:count))
         case "refine":
             try validateFlags(after:2,values:["--out","--cell-cm","--scale"],switches:["--fit","--cpu"])
             var project = try load(URL(fileURLWithPath:arguments[1]))

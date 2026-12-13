@@ -92,6 +92,8 @@ SVO_EXTENDED_METAL=1 swift test -c release -j 3 --no-parallel --filter MetalBake
 
 The CPU computes the triangle bounds and separating-axis intervals once. A Metal threadgroup examines up to 256 candidate centres. Each cell owns one output slot containing a Morton key, a rejection sentinel or a request to recheck a projection close to an interval limit. A batch holds at most 1,048,576 candidates and 8,192 triangle segments. CPU arbitration at the boundary avoids differences from dot-product contraction. The CPU assigns colours and normals in source order so the last overlapping triangle wins. Solid filling, edits, sorting and encoding still run on the CPU. Comparison JSON reports the path and candidate counts without changing canonical SVOB bytes.
 
+The Xcode kit build compiles the coverage kernel once and embeds the resulting Metal library into each binary. The app, its nested tool and a standalone copy of that tool all use the same code. No adjacent file is needed for coverage. The compiler uses `-fmetal-math-mode=safe`, matching the runtime source compiler's `.safe` option. Both keep the normal default single-precision math functions. SwiftPM compiles the same source on demand. See the [startup comparison](Benchmarks.md#first-use-of-metal) for the separate first-use cost. `compare --gpu --json` reports the selected path in `metal_library`.
+
 The extended Release test on an Apple M5 checked 1,000 seeded scenes with coincident and reversed faces. Across 3,057,564 candidates and 326,452 occupied cells, 27 candidates required a CPU recheck. Every occupied key and every output byte matched. A separate test crosses a batch boundary inside a single large triangle.
 
 | Fixture | Occupied cells | CPU median | Metal median |

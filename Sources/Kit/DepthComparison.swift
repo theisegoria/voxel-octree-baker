@@ -82,6 +82,7 @@ struct DepthComparison {
             }
         }
         if let checked = grid.gpuRechecks {
+            result["metal_library"] = try MetalVoxelizer().startup.library
             result["metal_batches"] = grid.gpuBatches
             result["cpu_boundary_checks"] = checked
         }

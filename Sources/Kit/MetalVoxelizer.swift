@@ -1,30 +1,64 @@
 import Foundation
 import Metal
 import simd
+import CryptoKit
 
 /// Bounded, source-ordered batches. Every candidate has its own output slot, so
 /// overlapping faces have the same winner as a sequential CPU bake.
 final class MetalVoxelizer {
+    enum Library: Sendable { case automatic, source }
+
+    struct Startup: Sendable {
+        let library: String
+        let deviceMS, libraryMS, pipelineMS: Double
+    }
+
     private struct Resources: Sendable {
         let device: any MTLDevice
         let queue: any MTLCommandQueue
         let pipeline: any MTLComputePipelineState
+        let startup: Startup
 
-        init() throws {
+        init(_ policy: Library) throws {
+            let begin = DispatchTime.now().uptimeNanoseconds
             guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
                 throw StudioError("Metal voxelisation needs a GPU. Choose CPU to bake this project.")
             }
+            let ready = DispatchTime.now().uptimeNanoseconds
+            self.device = device
+            self.queue = queue
+            var path = "source"
+            #if SVO_EMBEDDED_COVERAGE
+            if policy == .automatic {
+                if let bytes = Data(base64Encoded:EmbeddedCoverage.base64),
+                   let lib = try? device.makeLibrary(data:bytes.withUnsafeBytes { DispatchData(bytes:$0) }),
+                   let fn = lib.makeFunction(name:"cover") {
+                    let loaded = DispatchTime.now().uptimeNanoseconds
+                    if let pipeline = try? device.makeComputePipelineState(function:fn) {
+                        self.pipeline = pipeline
+                        startup = Startup(library:"embedded",deviceMS:Double(ready-begin)/1e6,
+                                          libraryMS:Double(loaded-ready)/1e6,
+                                          pipelineMS:Double(DispatchTime.now().uptimeNanoseconds-loaded)/1e6)
+                        return
+                    }
+                }
+                path = "source-fallback"
+            }
+            #endif
             let options = MTLCompileOptions()
             options.mathMode = .safe
             let lib = try device.makeLibrary(source: kernel, options: options)
             guard let fn = lib.makeFunction(name: "cover") else { throw StudioError("Missing Metal coverage kernel.") }
-            self.device = device
-            self.queue = queue
+            let loaded = DispatchTime.now().uptimeNanoseconds
             pipeline = try device.makeComputePipelineState(function: fn)
+            startup = Startup(library:path,deviceMS:Double(ready-begin)/1e6,
+                              libraryMS:Double(loaded-ready)/1e6,
+                              pipelineMS:Double(DispatchTime.now().uptimeNanoseconds-loaded)/1e6)
         }
     }
 
-    private static let shared = Result { try Resources() }
+    private static let shared = Result { try Resources(.automatic) }
+    private static let source = Result { try Resources(.source) }
     private let resources: Resources
     private struct Segment {
         let range: Range<Int>
@@ -41,7 +75,43 @@ final class MetalVoxelizer {
     private static let batchSize = 1 << 20
     private static let tileSize = 256
 
-    init() throws { resources = try Self.shared.get() }
+    init(_ policy: Library = .automatic) throws {
+        resources = try (policy == .automatic ? Self.shared : Self.source).get()
+    }
+
+    var startup: Startup { resources.startup }
+
+    /// Diagnostic only. The persistent benchmark keeps its single first-use
+    /// measurement and schema. Run this command in a fresh process for each pair.
+    static func profile(_ policy: Library,samples: Int) throws -> [String:Any] {
+        var project = Project()
+        project.metal = true
+        func bake() throws -> (Grid,Double) {
+            let start = DispatchTime.now().uptimeNanoseconds
+            let surface = try Engine.grid(project,preview:false,library:policy)
+            return (surface,Double(DispatchTime.now().uptimeNanoseconds-start)/1e6)
+        }
+        let (grid,first) = try bake()
+        let details = try MetalVoxelizer(policy).startup
+        let canonical = Octree.encode(grid)
+        var warm = [Double]()
+        for _ in 0..<samples {
+            try Task.checkCancellation()
+            let (candidate,time) = try bake()
+            guard Octree.encode(candidate) == canonical else { throw StudioError("Metal coverage changed between bakes.") }
+            warm.append(time)
+        }
+        project.metal = false
+        guard try Octree.encode(Engine.grid(project,preview:false)) == canonical else {
+            throw StudioError("Metal and CPU surface bytes disagree.")
+        }
+        let ordered = warm.sorted()
+        let median = (ordered[(samples-1)/2]+ordered[samples/2])/2
+        return ["library":details.library, "device_queue_ms":details.deviceMS, "library_ms":details.libraryMS,
+                "pipeline_ms":details.pipelineMS, "first_ms":first, "warm_ms":warm, "warm_median_ms":median,
+                "candidates":grid.candidates, "cells":grid.cells.count, "cpu_rechecks":grid.gpuRechecks ?? 0,
+                "bytes":canonical.count, "sha256":SHA256.hash(data:canonical).map { String(format:"%02x",$0) }.joined()]
+    }
 
     func append(_ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, _ zs: ClosedRange<Int>,
                 test: BoxTest, sample: Surface, cells: inout [Int: Surface]) throws {

@@ -15,6 +15,44 @@ mkdir -p build
 
 Open `index.html` or `index.md` in the result directory. Both work offline. The HTML trend covers at most the last 30 values in each group. To combine tools, supply multiple JSONL paths or project directories after `bench report`. Use `--out other.jsonl` on a measurement to choose another history. Existing histories are validated before appending. Avoid putting personal or unrelated data in a history file.
 
+## First use of Metal
+
+Run the native CLI in a fresh process for each measurement. The default command uses the coverage library compiled into the Xcode binary. The second command compiles the same source at runtime for comparison.
+
+```sh
+svo-bake profile-surface --json
+svo-bake profile-surface --source --samples 9 --json
+```
+
+The `library` field reports `embedded` for a successful native load, `source` for SwiftPM or explicit source testing, or `source-fallback` if the native library or pipeline could not load. The diagnostic performs one complete aqueduct surface bake followed by 1–101 warm bakes, nine by default. It checks each encoded snapshot against the first and compares the final bytes with a CPU bake. Encoding, hashing and parity checks are outside the timed regions. The command writes no benchmark history.
+
+The persistent `bench --gate gpu` metric still times the first call to `Engine.grid`. It includes geometry preparation, device and command queue creation, library loading, pipeline creation, GPU work, synchronization and CPU merging. The existing threshold and timing boundary are unchanged.
+
+### Local measurements
+
+On one Apple M5 Mac, two independent Release CLI builds used the same 2 cm aqueduct, 47,468 candidates and 16,198 occupied cells. The first build used the earlier source path at revision `bec56ec`. The second embedded the kernel. Across 16 alternating pairs of fresh processes, after one discarded pair, the ordinary GPU gate's median went from **19.598 ms to 17.604 ms**. The newer executable was faster in 13 pairs. The median within-pair saving was **0.435 ms**. Device startup varied enough that the 10.2% difference between the two medians should not be treated as a guaranteed saving.
+
+A second, separate 16-pair test compared both library paths within the newer executable. Each row below gives the median over independent launches. The warm row takes the median of each launch's nine warm bakes before comparing launches.
+
+| Phase | Source (ms) | Embedded (ms) |
+|---|---:|---:|
+| Device and queue | 9.376 | 8.946 |
+| Library and function | 0.333 | 0.033 |
+| Pipeline | 0.285 | 0.329 |
+| First complete surface | 12.527 | 11.748 |
+| Warm surface | 1.167 | 1.155 |
+
+Library loading improved in all 16 pairs. The first surface improved in 15, with a median paired saving of 0.259 ms. Warm results were mixed, with seven faster pairs. These are fresh launches using the existing OS caches. No system cache was cleared. A first installation, concurrent workloads and a different GPU can yield different results.
+
+For a repeatable comparison in a source checkout, supply the actual native Release executable. The optional previous build must support the same benchmark. The script runs isolated copies in a temporary directory and compares their full SVOB SHA-256 digest.
+
+```sh
+python3 script/measure_startup.py /path/to/current/svo-bake --pairs 16
+python3 script/measure_startup.py /path/to/current/svo-bake --before /path/to/prior/svo-bake
+```
+
+The extended native test compared CPU, embedded and source-compiled coverage on 1,000 seeded scenes with overlapping and reversed triangles. All occupancy, ordering and attribute bytes matched. The workload checked 3,057,564 candidates and 326,452 occupied cells. Three additional sheets touching a grid plane or offset by one Float32 step exercised 26,700 boundary checks. The tests also cross a dispatch batch boundary. These are small-scene checks, separate from the large-scene throughput target.
+
 ## Interpreting the report
 
 - Each row is scoped by the originating tool, local installation, hardware, OS, build configuration, gate, seed, metric, unit and direction. Seed zero denotes a deterministic fixture without a dedicated random seed. Histories never require a network connection.

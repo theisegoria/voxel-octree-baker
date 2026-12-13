@@ -69,8 +69,22 @@ targets:
     platform: macOS
     sources:
       - path: Sources/Kit
+      - path: "$(DERIVED_FILE_DIR)/EmbeddedCoverage.swift"
+        type: file
+        optional: true
+        buildPhase: sources
+    preBuildScripts:
+      - name: Embed Metal coverage kernel
+        script: |
+          /bin/bash "$SRCROOT/script/embed-coverage.sh" "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+        inputFiles:
+          - "$(SRCROOT)/Sources/Kit/MetalVoxelizer.swift"
+          - "$(SRCROOT)/script/embed-coverage.sh"
+        outputFiles:
+          - "$(DERIVED_FILE_DIR)/EmbeddedCoverage.swift"
     settings:
       base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SVO_EMBEDDED_COVERAGE"
         SKIP_INSTALL: YES
         PRODUCT_MODULE_NAME: VoxelOctreeBakerKit
         DEFINES_MODULE: YES
