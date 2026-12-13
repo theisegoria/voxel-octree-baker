@@ -16,6 +16,68 @@ struct hit {
     std::uint32_t attribute;
     float distance;
 };
+// Optional counters for one or more casts. cells counts grid steps and lookups
+// counts octree descents. Clearing skip_empty restores one lookup per cell.
+struct cast_stats {
+    std::uint64_t cells{}, lookups{};
+    bool skip_empty = true;
+};
+
+namespace detail {
+// Uniform-grid DDA shared by the CPU readers. probe(cell, level) returns true
+// for an occupied cell. On a miss it sets level to k when the descent found an
+// absent child of side 2^k, so every cell of that node is known to be empty.
+// The walk still steps cell by cell, so distances are bit-identical with and
+// without skipping; only the descents inside a known empty node are dropped.
+template<class Probe>
+std::optional<float> march(int side, point p, point d, Probe&& probe, cast_stats* stats) {
+    constexpr auto infinity = std::numeric_limits<float>::infinity();
+    float enter = 0, leave = infinity;
+    point next{infinity,infinity,infinity}, delta = next;
+    coord position{}, step{};
+    for (int k = 0; k < 3; ++k) {
+        if (!std::isfinite(p[k]) || !std::isfinite(d[k])) return {};
+        if (d[k] == 0) {
+            if (p[k] < 0 || p[k] >= side) return {};
+            continue;
+        }
+        const auto a = -p[k]/d[k], b = (side-p[k])/d[k];
+        enter = std::max(enter, std::min(a,b));
+        leave = std::min(leave, std::max(a,b));
+        step[k] = d[k] > 0 ? 1 : -1;
+        delta[k] = std::abs(1.f/d[k]);
+    }
+    if (!(enter < leave) || !std::isfinite(leave)) return {};
+    for (int k = 0; k < 3; ++k) {
+        const float x = p[k] + (enter + 0.0001f) * d[k];
+        if (!std::isfinite(x)) return {};
+        position[k] = int(std::clamp(x, 0.f, float(side-1)));
+        if (step[k]) next[k] = (position[k] + (step[k]>0) - p[k])/d[k];
+    }
+    const bool skip = !stats || stats->skip_empty;
+    int empty = 0;
+    coord box{};
+    for (int i = 0; i <= 3*side; ++i) {
+        if (stats) ++stats->cells;
+        if (!empty || (position[0] >> empty) != box[0] || (position[1] >> empty) != box[1]
+            || (position[2] >> empty) != box[2]) {
+            if (stats) ++stats->lookups;
+            int level = 0;
+            if (probe(position, level)) return enter;
+            empty = skip ? level : 0;
+            for (int k = 0; k < 3; ++k) box[k] = position[k] >> empty;
+        }
+        enter = std::min({next[0],next[1],next[2]});
+        if (enter >= leave) break;
+        for (int k = 0; k < 3; ++k) if (next[k] <= enter) {
+            position[k] += step[k];
+            if (position[k] < 0 || position[k] >= side) return {};
+            next[k] += delta[k];
+        }
+    }
+    return {};
+}
+} // namespace detail
 
 // The caller retains ownership of an immutable mapping for the lifetime of tree.
 class tree {
@@ -50,6 +112,13 @@ public:
         return bytes.subspan(attributes_ + std::size_t(index)*8, 8);
     }
     std::optional<std::uint32_t> lookup(coord p) const {
+        int level = 0;
+        return find(p, level);
+    }
+    // As lookup. On a miss, level is k when the cell lies in an absent child of
+    // side 2^k, so the whole node is empty, and zero otherwise.
+    std::optional<std::uint32_t> find(coord p, int& level) const {
+        level = 0;
         for (int v : p) if (v < 0 || v >= side()) return {};
         std::uint32_t index = 0;
         for (int k = int(depth_) - 1; k >= 0; --k) {
@@ -57,7 +126,11 @@ public:
             const auto child = ((p[0] >> k)&1) | (((p[1] >> k)&1)<<1) | (((p[2] >> k)&1)<<2);
             const auto bit = 1u << child;
             const auto mask = bytes[offset];
-            if (!(mask & bit) || bytes[offset+1] != (k == 0 ? mask : 0)) return {};
+            if (bytes[offset+1] != (k == 0 ? mask : 0)) return {};
+            if (!(mask & bit)) {
+                level = k;
+                return {};
+            }
             const auto slot = std::uint64_t(word(offset+4)) + std::popcount(mask & (bit-1));
             if (slot >= (k == 0 ? leaves_ : nodes_)) return {};
             index = std::uint32_t(slot);
@@ -65,41 +138,16 @@ public:
         return index;
     }
     // Input is in grid space. For a normalized direction distance is measured in cells.
-    std::optional<hit> cast(point p, point d) const {
-        constexpr auto infinity = std::numeric_limits<float>::infinity();
-        float enter = 0, leave = infinity;
-        point next{infinity,infinity,infinity}, delta = next;
-        coord position{}, step{};
-        for (int k = 0; k < 3; ++k) {
-            if (!std::isfinite(p[k]) || !std::isfinite(d[k])) return {};
-            if (d[k] == 0) {
-                if (p[k] < 0 || p[k] >= side()) return {};
-                continue;
-            }
-            const auto a = -p[k]/d[k], b = (side()-p[k])/d[k];
-            enter = std::max(enter, std::min(a,b));
-            leave = std::min(leave, std::max(a,b));
-            step[k] = d[k] > 0 ? 1 : -1;
-            delta[k] = std::abs(1.f/d[k]);
-        }
-        if (!(enter < leave) || !std::isfinite(leave)) return {};
-        for (int k = 0; k < 3; ++k) {
-            const float x = p[k] + (enter + 0.0001f) * d[k];
-            if (!std::isfinite(x)) return {};
-            position[k] = int(std::clamp(x, 0.f, float(side()-1)));
-            if (step[k]) next[k] = (position[k] + (step[k]>0) - p[k])/d[k];
-        }
-        for (int i = 0; i <= 3*side(); ++i) {
-            if (auto sample = lookup(position)) return hit{*sample,enter};
-            enter = std::min({next[0],next[1],next[2]});
-            if (enter >= leave) break;
-            for (int k = 0; k < 3; ++k) if (next[k] <= enter) {
-                position[k] += step[k];
-                if (position[k] < 0 || position[k] >= side()) return {};
-                next[k] += delta[k];
-            }
-        }
-        return {};
+    // Lookups are skipped inside nodes already found empty; hits are unchanged.
+    std::optional<hit> cast(point p, point d, cast_stats* stats = nullptr) const {
+        std::uint32_t found = 0;
+        const auto distance = detail::march(side(), p, d, [&](coord cell, int& level) {
+            const auto index = find(cell, level);
+            if (index) found = *index;
+            return index.has_value();
+        }, stats);
+        if (!distance) return {};
+        return hit{found, *distance};
     }
 };
 } // namespace svo

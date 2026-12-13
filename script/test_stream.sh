@@ -36,3 +36,10 @@ xcrun clang++ -std=c++23 -Wall -Wextra -Werror -O2 Tests/Runtime/chunks.cpp -o "
 "$out/chunks" "$out/demo.svo" "$out/demo-stream.svo"
 "$out/chunks" "$out/cut.svo" "$out/next.svo"
 "$out/chunks" "$out/base.svo" "$out/live.svo" "$out/cut.svo" "$out/next.svo"
+# The multi-subtree reader, rays with empty-space skipping, and version 2 read without flattening.
+xcrun clang++ -std=c++23 -Wall -Wextra -Werror -O2 Tests/Runtime/paged.cpp -o "$out/paged"
+"$out/paged" "$out/crater.svo" "$out/crater-stream.svo"
+"$out/paged" "$out/demo.svo" "$out/demo-stream.svo"
+# The rename above left the second generation at live.svo.
+"$out/paged" "$out/cut.svo" "$out/live.svo"
+"$out/paged" "$out/base.svo"

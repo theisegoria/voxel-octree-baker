@@ -32,10 +32,13 @@ class chunk_stream {
         const auto size = 8ull*(std::uint64_t(e.nodes)+e.leaves);
         const auto required = 160ull + table.size() + (index ? root.size() : 0) + size;
         if (required > limit) throw std::length_error("resident data and chunk exceed the SVOB byte budget");
-        read(target,e.offset,std::size_t(size));
-        if (crc32(target) != e.crc) throw std::invalid_argument("SVOB chunk checksum mismatch");
+        checked_read(target,e);
         high_water = std::max(high_water,std::size_t(required));
         ++reads;
+    }
+    void checked_read(bytes& target, const auto& e) {
+        read(target,e.offset,std::size_t(8ull*(std::uint64_t(e.nodes)+e.leaves)));
+        if (crc32(target) != e.crc) throw std::invalid_argument("SVOB chunk checksum mismatch");
     }
 public:
     struct record {
@@ -103,6 +106,19 @@ public:
     std::uint32_t interior_materials() const { return shells; }
     std::size_t peak_bytes() const { return high_water; }
     std::size_t chunk_reads() const { return reads; }
+    // Bytes kept by the reader before any subtree chunk: header, directory,
+    // material table and resident chunk.
+    std::size_t resident_bytes() const { return 160 + table.size() + root.size(); }
+    // The resident chunk: nodes of entry 0 followed by its leaves.
+    std::span<const std::uint8_t> resident() const { return root; }
+    // Read a live subtree chunk into target and check its CRC. This leaves the
+    // replaceable chunk, peak_bytes and chunk_reads alone, and does not apply
+    // the byte budget: a caller that keeps chunks accounts for them itself.
+    void load(std::uint32_t index, std::vector<std::uint8_t>& target) {
+        const auto e = entry(index);
+        if (!index || e.empty()) throw std::invalid_argument("missing Morton subtree");
+        checked_read(target,e);
+    }
     record entry(std::size_t index) const {
         const auto at = 32*index;
         if (index >= records) throw std::out_of_range("SVOB directory index");

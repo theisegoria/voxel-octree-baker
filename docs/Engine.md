@@ -71,6 +71,46 @@ clang++ -std=c++23 -Wall -Wextra -Werror -O2 Tests/Runtime/stream.cpp -o /tmp/sv
 
 The reference tool checks every coordinate against an in-memory reader. On a terrain fixture with 1,007 chunks, 2,097,152 lookups agreed. The file contained 192,120 bytes and peak resident payload was 35,504 bytes. The exhaustive scan caused 10,113 reads. Accessing nearby Morton prefixes together reduces that overhead. The root-only aqueduct required all 162,712 bytes.
 
+### Multi-subtree cache
+
+`svo::paged_tree`, also in `Runtime/svo_stream.hpp`, keeps many depth-five prefix subtrees inside one byte budget, 64 MiB by default. It opens version 1 files and version 2 streams. The budget covers the header, directory, resident levels, a 128 KiB prefix table and the subtrees it holds. When the next subtree would not fit, the reader evicts the least recently used subtrees until it does. A subtree larger than the budget less the resident data throws `std::length_error`. `stats()` reports subtree hits, misses, evictions and every byte read from the file. `peak_bytes()` and `resident_bytes()` follow the same accounting as `disk_tree`. `disk_tree` and `chunk_stream` keep their single-subtree behaviour.
+
+Least recently used eviction suits the measured access patterns. Rays and nearby lookups revisit the subtrees they have just left, and subtrees have similar sizes, so a size-aware policy has little to gain. No policy helps queries with no locality whose working set exceeds the budget.
+
+A version 2 stream is read directly through `chunk_stream`, without flattening. Each subtree chunk is checked against its CRC when loaded, and explicitly empty entries are never read. On every test scene, version 2 lookups and rays match the flattened version 1 tree.
+
+`disk_tree::cast` and `paged_tree::cast` take grid-space rays and use the same traversal as `tree::cast`. They return a `svo::sample_hit` with a copy of the attribute bytes and the distance.
+
+`tree::cast` and the file-backed casts skip empty space. When a lookup finds an absent child of side 2^k, the walk skips the lookups for the remaining cells of that node. The traversal still steps one cell at a time, so hits and distances are bit-identical to the original traversal. Pass a `svo::cast_stats` to count grid steps and lookups, and clear `skip_empty` to look up every cell. Against the previous header, 200,000 seeded rays per scene on six scenes gave bit-identical hits and distances. The Metal kernel is unchanged.
+
+```sh
+clang++ -std=c++23 -Wall -Wextra -Werror -O2 Tests/Runtime/paged.cpp -o /tmp/svo-paged
+/tmp/svo-paged scene.svo scene-stream.svo
+/tmp/svo-paged --bench scene.svo scene-stream.svo
+```
+
+The check compares the in-memory tree, `disk_tree` and `paged_tree` with 400,000 seeded lookups and 36,384 seeded rays. A version 2 stream of the same scene is compared as well, along with every cell up to 256 cells per axis. The check also confirms that every cell of a reported empty node is empty. `script/test_stream.sh` runs it on its fixtures.
+
+The measurements below were taken with two partitioned bakes on an Apple M5 with the file in the operating system cache. *Shell* is `Examples/Cube.obj` at `--scale 4 --cell-cm 0.5`. It has 1,024 cells per axis and 3,840,002 leaves in 3,753 subtrees, for a total of 41,049,488 bytes. *Solid* is the cube with `--solid --scale 1.25 --cell-cm 0.5 --edit cut,0.6,0.6,0.6,0.4`. It has 256 cells per axis and 13,608,014 leaves in 29,275 subtrees, for a total of 125,441,536 bytes. Subtree reads and bytes are deterministic. Times varied by up to a factor of two between runs on the shared machine. `disk_tree` used its 8 MiB default.
+
+| Scene and pattern | Queries | `disk_tree` reads, MB read | `paged_tree` budget | Reads, hit rate, MB read |
+| --- | ---: | ---: | ---: | ---: |
+| Shell, 256 × 256 camera rays | 65,536 | 15,101, 164.9 | 4 MiB | 1,994, 97.5 %, 22.1 |
+| Shell, scattered rays | 20,000 | 24,964, 269.5 | 16 MiB | 13,464, 89.3 %, 146.2 |
+| Shell, scattered rays | 20,000 | 24,964, 269.5 | 64 MiB | 3,690, 97.1 %, 40.3 |
+| Shell, four XZ slab scans | 4,194,304 | 7,200, 79.2 | 1 MiB | 300, 99.8 %, 3.4 |
+| Shell, surface random walk | 2,000,000 | 2,040, 22.4 | 1 MiB | 219, 99.7 %, 2.5 |
+| Shell, shuffled surface cells | 15,671 | 15,667, 174.4 | 16 MiB | 9,447, 39.7 %, 105.0 |
+| Shell, uniform random cells | 2,000,000 | 114,718, 1,276 | 16 MiB | 68,996, 39.9 %, 760.5 |
+| Shell, uniform random cells | 2,000,000 | 114,718, 1,276 | 64 MiB | 3,752, 96.7 %, 41.0 |
+| Solid, camera rays | 65,536 | 12,966, 47.1 | 4 MiB | 2,969, 93.3 %, 11.7 |
+| Solid, surface random walk | 2,000,000 | 207,445, 904.7 | 16 MiB | 34,195, 97.9 %, 145.0 |
+| Solid, uniform random cells | 2,000,000 | 1,666,350, 7,414 | 64 MiB | 794,416, 52.3 %, 3,467 |
+
+Coherent rays, scans and walks gain the most. Camera rays on the shell took 38 to 46 ms with a 4 MiB budget against 119 ms for `disk_tree`. Slab scans of the solid took 15 to 29 ms against 126 ms. Random lookups gain only once the budget holds most of the scene. With 1 to 4 MiB, shuffled surface cells and uniform cells miss on 83 to 98 % of subtree visits. They then read nearly as much as `disk_tree`, and their times were within run-to-run noise of it, up to 30 % slower in some runs. Version 2 streams gave the same reads and hit rates. They ran 2 to 8 times slower than version 1 on miss-heavy patterns because the bitwise CRC-32 in `chunk_stream` checks every loaded byte. Uniform cells with a 4 MiB budget took 9.2 s against 1.6 s for version 1.
+
+Empty-space skipping on the shell cut 14,777,367 ray lookups to 389,392. Camera rays took 17 ms instead of 40 ms, and scattered rays took 38 ms instead of 100 ms. On the solid, lookups fell from 314,275 to 148,407. The grid step count is unchanged.
+
 ## Reference depth comparison
 
 `svo-bake compare` traces a square grid of positive-Z rays through the baked tree and separately projects the source triangles onto the same sample positions. Include a source OBJ, embedded glTF or project path to replace the default scene. Use the same `--cell-cm` and `--fit` options as the bake, or pass a saved project to reproduce its grid settings. The 64 × 64 aqueduct run matched 1,152 occupied samples, missed zero triangle samples and included 165 additional voxel hits. Those additional hits include the conservative shell. Mean absolute depth error on shared hits was 1.53 cm and the 95th percentile was 2.00 cm.
