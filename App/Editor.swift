@@ -17,7 +17,7 @@ struct Editor: View {
     @State private var flight = false
     @State private var eye = SIMD3<Float>(0.5,0.5,1.9)
     @FocusState private var focused: Bool
-    private let displays = ["Shaded","Level","Normal","Chunks"]
+    private let displays = ["Shaded","Level","Normal","Chunks","Roughness"]
     private var meshMode: Bool { mesh && !document.project.isOctree && !document.project.isTerrain }
     @State private var preview: StudioKit.Preview?
     @State private var revision = 0
@@ -211,7 +211,10 @@ struct Editor: View {
         busy = true
         do {
             if !playing { try await Task.sleep(for: .milliseconds(65)) }
-            let job = Task.detached(priority: .userInitiated) { try Engine.preview(input.project, mode: input.mode, time: input.time) }
+            let prior = preview
+            let job = Task.detached(priority: .userInitiated) {
+                try Engine.preview(input.project,mode:input.mode,time:input.time,previous:prior)
+            }
             let result = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
             try Task.checkCancellation()
             rendererFailure = nil

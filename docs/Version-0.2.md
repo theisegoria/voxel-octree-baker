@@ -17,7 +17,7 @@ Port the triangle–box test in `Geometry.swift` to a compute kernel. Reuse arit
 
 ### 0.2-P0-2 · Solid interiors and local edits
 
-**Implemented preview.** [Solid authoring](SVO_FORMAT.md) supports CPU fill, ordered sphere and cube edits, three materials, a saved source project and immutable SVOB v1 snapshots. [SVOE v1](SVO_FORMAT.md#binary-edit-logs) supports checked append and full recipe replay. The v2 streaming layout, copy-on-write commits, additional shapes and runtime chunk updates remain proposed.
+**Implemented preview.** [Solid authoring](SVO_FORMAT.md) supports CPU fill, ordered sphere, cube and capsule edits, three colours, roughness painting and immutable SVOB v1 snapshots. Appended colour and roughness edits reuse the ray preview. The [timing study](SVO_FORMAT.md#edit-timings) separates local paint from new process and rebuild costs. [SVOE v1](SVO_FORMAT.md#binary-edit-logs) supports checked append and full recipe replay. The v2 streaming layout, signed distance brick brushes, versioned topology commits and runtime chunk updates remain proposed.
 
 Build this on validated subtree chunks. The CPU path must work independently of P0-1. Specify `SVO_FORMAT.md` for SVOB v2 with a solid flag, per-mesh interior materials, chunk versions and explicitly empty entries. Fill closed meshes by parity on one axis and use a darkened base colour as the initial interior material. Detect open meshes and retain surface-only mode. Explain how to rebake an unsupported v1, open or shared-subtree asset before editing.
 
@@ -32,7 +32,7 @@ The append-only `.svoedits` stream records sequence, operation, Float64 paramete
 
 **Terrain 1.3.** The [combined mesh path](Engine.md#caves-and-overhangs) validates volume members and imports cave surfaces. Reading the signed distance field directly remains open. The following column measurements apply only to earlier bundles.
 
-**Implemented preview.** [Direct terrain columns](Engine.md#direct-terrain-columns) and [SVOB provenance](SVO_FORMAT.md#optional-terrain-provenance) support ground rasters from v1.0 through v1.2, protected top-down cuts, a saved project and exhaustive comparisons. The current exporter has no material index or volume bricks. Those extensions and host-side water and scatter updates remain outside this preview.
+**Implemented preview.** [Direct terrain columns](Engine.md#direct-terrain-columns) and [SVOB provenance](SVO_FORMAT.md#optional-terrain-provenance) support ground rasters from v1.0 through v1.2, protected top-down cuts, a saved project and exhaustive comparisons. [Terrain 1.3 caves](Engine.md#caves-and-overhangs) use the combined surface mesh. Direct distance-brick reconstruction and host-side water and scatter updates remain outside this preview.
 
 The existing importer accepts OBJ, embedded glTF and SVOB. Add a direct column reader after P0-2, using the published terrain bundle and deformation contracts. Validate the manifest and record its hash. For v1 read `height.u16`, `bedrock.u16`, `soil.u16` and `sediment.u16` in centimetres. Define an explicit stratum-to-material mapping when no index exists. Fill from bedrock upward and optionally apply documented `volume/` bricks. Translate a top-down dig into an equivalent voxel edit. Leave under-overhang digging outside the contract.
 

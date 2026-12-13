@@ -2,9 +2,9 @@
 
 The first solid authoring preview keeps [SVOB version 1](Engine.md) as a read-only occupancy snapshot. A solid contributes ordinary occupied leaves. Readers cannot infer whether they came from a filled mesh or from a surface. The binary has no new flags or offsets. Import the original OBJ, embedded glTF or saved source project for editing.
 
-An editable `.svoproject` stores an optional Boolean `solid` and up to 128 ordered `edits`. Each edit stores `operation` (cut, add, paint, cut-box or add-box), `center` (three numbers in scaled world metres) and `radius` in metres (half-extent for boxes). For additions and paint, an optional `material` selects amber, slate or chalk. Absent material keeps the original amber default. Leaving `solid` and `edits` out reproduces the original project bytes. Disabled solid mode retains edits but does not apply them. Keep the source project for later edits. Older tools ignore these optional fields and would re-export a shell.
+An editable `.svoproject` stores an optional Boolean `solid` and up to 128 ordered `edits`. Each edit stores `operation`, `center` (three numbers in scaled world metres) and `radius` in metres (half-extent for boxes). A capsule uses `center` and `end` for the centres of its two caps. For additions and colour paint, an optional `material` selects amber, slate or chalk. Absent material keeps the original amber default. Leaving `solid` and `edits` out reproduces the original project bytes. Disabled solid mode retains edits but does not apply them. Keep the source project for later edits. Older tools ignore these optional fields and would re-export a shell.
 
-Optional [SVOE v1 logs](#binary-edit-logs) carry ordered operations separately from the recipe. SVOB v2 flags, interior tables and copy-on-write chunk versions remain future work. The current editor rebuilds the full tree from the source and ordered operations before writing the completed snapshot atomically.
+Optional [SVOE v1 logs](#binary-edit-logs) carry ordered operations separately from the recipe. SVOB v2 flags, interior tables and copy-on-write chunk versions remain future work. The editor can reuse the current ray preview for appended attribute strokes. Export rebuilds the full tree from the source and ordered operations before writing the completed snapshot atomically.
 
 ## Reproduce a bake
 
@@ -18,7 +18,36 @@ cli="$(swift build --show-bin-path)/svo-bake"
 "$cli" inspect cavity.svo --json
 ```
 
-The `recipe` command saves a normal source project with embedded mesh bytes. Append more edits by passing the saved project as input and a new project as output. The same `--solid` and repeatable `--edit` options work with `bake`, `demo` and `compare`. An edit enables solid mode. Each argument has the form `operation,x,y,z,radius`. For add, add-box or paint you can append `,amber`, `,slate` or `,chalk`. Comparison uses the original triangles as its depth reference. A deliberate opening can produce missed triangle hits. The report separates surface cells, cells filled before edits, counts removed, added and painted across operations, and final occupancy.
+The `recipe` command saves a normal source project with embedded mesh bytes. Append more edits by passing the saved project as input and a new project as output. The same `--solid` and repeatable `--edit` options work with `bake`, `demo` and `compare`. An edit enables solid mode. Each argument has the form `operation,x,y,z,radius`. For additions or colour painting you can append `,amber`, `,slate` or `,chalk`. Comparison uses the original triangles as its depth reference. A deliberate opening can produce missed triangle hits. The report separates surface cells, cells filled before edits, counts removed, added and painted across operations, and final occupancy.
+
+## Capsule and attribute brushes
+
+Choose **Solid interiors** in the inspector and select a brush. Coordinates use the scaled world space of the baked scene, in metres. For a capsule supply both endpoints and the radius. Identical endpoints give a sphere. Use the **Roughness** ray display to inspect the byte channel directly. Dark means smooth and light means rough. Switch back to **Shaded** for colours. Roughness is a diagnostic channel here. The preview does not simulate a physical surface finish.
+
+| Action | Sphere | Cube | Capsule | Last argument |
+|---|---|---|---|---|
+| Remove occupancy | `cut` | `cut-box` | `cut-capsule` | None |
+| Add occupancy | `add` | `add-box` | `add-capsule` | Optional material |
+| Change RGB | `paint` | `paint-box` | `paint-capsule` | Optional material |
+| Change roughness | `roughness` | `roughness-box` | `roughness-capsule` | Required byte from 0 to 255 |
+
+```sh
+cli=.build/release/svo-bake
+mkdir -p build
+work=$(mktemp -d "$PWD/build/stroke.XXXXXXXX")
+"$cli" recipe Examples/Cube.obj --solid --cell-cm 1.5 \
+    --edit cut-capsule,0.42,0.44,0.5,0.58,0.56,0.5,0.2 --out "$work/Base.svoproject"
+"$cli" repaint "$work/Base.svoproject" \
+    --edit paint-capsule,0.2,0.5,0.02,0.8,0.5,0.02,0.04,chalk \
+    --edit roughness-capsule,0.2,0.5,0.02,0.8,0.5,0.02,0.04,32 \
+    --json --out "$work/Painted.svo"
+```
+
+Use `recipe` with the same edits and a fresh `.svoproject` path to keep editing. `repaint` accepts only colour and roughness edits on a solid `.svoproject` or `.svobake`. It refuses baked input and existing destinations. The CLI first builds the source once. The local phase tests only the brush bounds, resolves occupied Morton keys through the existing nodes and writes only the requested attribute bytes in a detached copy of the contiguous snapshot. An empty brush has no effect. Nodes, occupancy, unrelated attributes and the chunk directory remain byte-identical. The previous snapshot stays valid.
+
+The app uses this path when edits extend the same ray-view recipe with paint alone. Undo, a changed mesh, modified grid controls, cuts and additions still rebuild from the source. The mesh preview uses a coarser grid. For both paths the capsule test minimises segment-to-cell-box squared distance on the intervals between the six box planes. This covers oblique crossings and tangencies. Exposed cut faces point toward the nearest point on the segment.
+
+`written_chunks` counts distinct leaf chunks receiving changes. `leaf_writes` counts changed leaves per stroke, so two channels on the same leaf may count twice. The directory has one root chunk for trees up to depth six. Deeper trees group leaves under depth-five prefixes. The patch path still copies the whole byte buffer and the viewer uploads a whole buffer. It provides no mutable file or versioned streaming protocol.
 
 ## Portable scene recipes
 
@@ -121,33 +150,53 @@ Integers are unsigned little-endian. All CRCs use CRC-32/ISO-HDLC as in zlib. Th
 | 12 | UInt64 target byte count |
 | 20 | UInt32 CRC of header bytes 0 through 19 |
 
-One to 128 records immediately follow, each exactly 56 bytes. The maximum file size is 7,192 bytes.
+The header is followed by up to 128 logical edits. Each occupies one 56-byte record, or two for a capsule. The largest extended file is 14,360 bytes. Existing single-record operations retain their original encoding. Older readers must reject unknown operation codes.
 
 | Record offset | Contents |
 | ---: | --- |
 | 0 | UInt64 sequence, starting at 1 and increasing by exactly 1 |
-| 8 | UInt16 operation, 1 cut, 2 add, 3 paint, 4 cut-box or 5 add-box |
-| 10 | UInt16 material, 0 for either cut, 1 amber, 2 slate or 3 chalk for additions and paint |
+| 8 | UInt16 operation, 1 cut, 2 add, 3 paint, 4 cut-box, 5 add-box, 6 paint-box, 7 cut-capsule, 8 add-capsule, 9 paint-capsule, 10 roughness, 11 roughness-box, 12 roughness-capsule, 13 endpoint |
+| 10 | UInt16 payload, 0 for cuts and endpoint records, 1 amber, 2 slate or 3 chalk for additions and colour, 0…255 for roughness |
 | 12 | UInt32 target CRC matching the header |
 | 16, 24, 32 | Three little-endian IEEE 754 Float64 centre coordinates in scaled world metres |
 | 40 | Float64 radius or cube half-extent in metres |
 | 48 | UInt32 previous record CRC, or the header CRC for the first record |
 | 52 | UInt32 CRC of this record's bytes 0 through 51 |
 
+A capsule record stores its first endpoint in the centre fields and requires a following type 13 record containing the second endpoint at offsets 16, 24 and 32. It repeats the radius bit for bit. The two records have consecutive physical sequence numbers and independent chained checksums. An isolated endpoint or an incomplete capsule is invalid. The CLI reports logical edit counts, including for `--expect-count`. Appending a capsule never rewrites the existing prefix.
+
+The editable JSON adds optional `end` (three world coordinates) only for capsule operations and `roughness` (integer 0…255) only for roughness operations. A roughness edit replaces byte 3 of existing leaf attributes. Colour paint replaces bytes 0…2. Neither alters the other channels or occupancy. SVOB snapshot layout and read-only semantics are unchanged.
+
 Centres are finite and limited to ±4 × 10¹² metres per axis. Size must be positive, finite and at most 4 × 10¹² metres. Palette RGB values before quantisation are amber (0.88, 0.43, 0.17), slate (0.27, 0.42, 0.52) and chalk (0.85, 0.82, 0.74).
 
-`Engine.validateEditLog(_:)` checks the structure and returns the record count. A Swift host with the original SVOB can use `Engine.validateEditLog(_:against:expectedCount:)` to verify the target and count before accepting a transfer. CRCs detect accidental damage and mismatches. They provide no authentication. `Engine.replayEditLog(_:onto:expected:)` builds a checked project from the source and ordered edits. [Regression tests](../Tests/KitTests/EditLogTests.swift) cover byte-identical replay, unsupported fields with recomputed checksums, missing records, conflicting recipes, concurrent writers and unchanged files on validation failure.
+`Engine.validateEditLog(_:)` checks the structure and returns the logical edit count. A Swift host with the original SVOB can use `Engine.validateEditLog(_:against:expectedCount:)` to verify the target and count before accepting a transfer. CRCs detect accidental damage and mismatches. They provide no authentication. `Engine.replayEditLog(_:onto:expected:)` builds a checked project from the source and ordered edits. [Regression tests](../Tests/KitTests/EditLogTests.swift) cover byte-identical replay, unsupported fields with recomputed checksums, missing records, conflicting recipes, concurrent writers and unchanged files on validation failure.
 
 ## Rules and limits
 
 - Use a triangulated, watertight mesh with exactly two incident triangles per undirected edge. Vertex positions are welded by exact coordinate equality after import. Open, non-manifold and degenerate inputs fail explicit solid requests. Disable **Solid interiors** to bake a surface. Edge pairing alone cannot detect every self-intersection or a non-manifold vertex.
 - A positive-Z scan through XY cell centres pairs crossings within each edge-connected shell. Half-open projected triangle edges assign a shared diagonal to one face. Independent shells combine by union. A separate nested shell will not create a cavity. Original surface attributes win. Interiors take 62% of the entry face’s base colour and a placeholder negative-Z normal. Cut faces use the shape’s inward normal.
-- Sphere and axis-aligned cube operations touch cells whose boxes overlap the primitive, including tangencies. Cuts only remove occupied cells, additions populate empty cells with the selected material, and sphere painting recolours existing cells. Operations outside the power-of-two root have no effect. The preview uses its own coarser grid, so inspect the full ray view before export. An entirely empty result is rejected.
-- The baker limits total occupancy to two million leaves, projected crossings to four million per component and combined fill spans and edit candidates to 75 million. It still applies the original triangle test budget. Raise cell size or split large scenes. This preview has no GPU fill, capsules, distance bricks, custom material definitions, dynamic host updates or incremental chunk rebuild.
+- Sphere, capsule and axis-aligned cube operations touch cells whose boxes overlap the primitive, including tangencies. Cuts only remove occupied cells, additions populate empty cells with the selected material, and painting affects only existing cells. Operations outside the power-of-two root have no effect. The preview uses its own coarser grid, so inspect the full ray view before export. An entirely empty result is rejected.
+- The baker limits total occupancy to two million leaves, projected crossings to four million per component and combined fill spans and edit candidates to 75 million. It still applies the original triangle test budget. Raise cell size or split large scenes. GPU fill, signed distance brick edits, custom material definitions, dynamic host updates and incremental topology rebuilds remain open.
 
 ## Reference checks
 
 `script/test_solids.sh` compares a saved project replay against direct export, then tests the portable C++ reader on the one-metre cube with 2 cm cells. The 20 cm cavity removed 5,233 of 132,651 cells. All 100,000 directions from its centre reached solid material. The maximum absolute hit error was 3.1941 cm, below the 3.4641 cm voxel diagonal. These results cover this particular cavity.
+
+The same test casts 100,000 directions from the middle of a tilted capsule with a 20 cm radius and a 20 cm segment. The analytic reference independently intersects the cylindrical side or the forward hemisphere. No ray escaped. Mean absolute radial error was 16.032 mm and maximum was 34.723 mm. One oblique ray exceeded the 34.641 mm diagonal by 0.082 mm. All rays met the geometric bound for a conservative cut, between the original shape and that shape expanded by one diagonal. Expansion is measured normal to the surface and can give a longer distance along an oblique ray.
+
+A separate 1.5 cm cube fixture painted chalk and roughness 32 into 1,263 of 314,432 leaves across 47 of 4,914 chunks. The C++ reader confirmed RGB and roughness changes and unchanged normal, metalness and emission bytes. A full rebake, local repaint and appended-log replay produced identical files. The Swift test also checks every unaffected chunk, immutable source data and invalidation after a topology or cell-size change.
+
+### Edit timings
+
+Build the Release CLI, then run `python3 script/measure_edits.py`. Set `SVO_METAL_SURFACE=1` to repeat the cut with the Metal triangle path and compare output bytes. Each number below is the median of three Apple M5 runs in milliseconds. Each sphere sat at the centre of a closed 5 × 0.2 × 5 m slab at the default 2 cm cell size. All radii cross the slab faces.
+
+| Radius | Local roughness | Source bake | Full roughness command | CPU cut command | Metal surface cut command |
+|---|---:|---:|---:|---:|---:|
+| 0.5 m | 1.782 | 198.258 | 214.710 | 209.450 | 224.121 |
+| 1 m | 8.066 | 194.852 | 220.339 | 215.213 | 223.284 |
+| 2 m | 45.776 | 196.306 | 289.747 | 332.501 | 276.189 |
+
+The first two columns time separate phases inside `repaint` and exclude file publication. The last three include process startup, geometry construction, editing, encoding and disk output. Metal accelerates the initial triangle pass only. Solid fill and all brush operations run on CPU. CPU and Metal-assisted cuts matched byte for byte in these trials. The local phase is relevant to a cached editor preview. It cannot predict display refresh or total command time.
 
 The 2 cm aqueduct had 16,198 surface and 12,356 interior cells. The 48 × 48 comparison missed zero source hits. With solid mode off the aqueduct export and sample project matched their pre-change bytes. The Swift tests also cover add-back occupancy, paint, open and non-manifold failures, invalid edits, masked edits and read-only imports.
 

@@ -13,8 +13,8 @@ private extension Data {
 
 /// Sparse tree. The first six node levels stay together. Lower levels occupy
 /// consecutive subtrees, each grouped by its depth-five Morton prefix.
-struct Octree {
-    let bytes: Data
+struct Octree: Sendable {
+    private(set) var bytes: Data
     let depth: Int
     let nodes: Int
     let leaves: Int
@@ -138,6 +138,16 @@ struct Octree {
         self.bytes = data
         self.origin = origin
         self.cell = cell
+    }
+
+    /// Pass just the leaf byte span. The node and chunk tables are immutable.
+    func copyingAttributes(_ update: (UnsafeMutableRawBufferPointer) throws -> Void) rethrows -> Self {
+        var copy = self
+        let range = attributeStart..<(attributeStart+leaves*8)
+        try copy.bytes.withUnsafeMutableBytes { (all: UnsafeMutableRawBufferPointer) in
+            try update(UnsafeMutableRawBufferPointer(rebasing:all[range]))
+        }
+        return copy
     }
 
     func attribute(_ key: Int) -> Int? {

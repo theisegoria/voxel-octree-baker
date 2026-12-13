@@ -3,7 +3,15 @@ import simd
 
 public struct VolumeEdit: Codable, Equatable, Sendable {
     public enum Operation: String, Codable, CaseIterable, Sendable {
-        case cut, add, paint, cutBox = "cut-box", addBox = "add-box"
+        case cut, add, paint, cutBox = "cut-box", addBox = "add-box", paintBox = "paint-box"
+        case cutCapsule = "cut-capsule", addCapsule = "add-capsule", paintCapsule = "paint-capsule"
+        case roughness, roughnessBox = "roughness-box", roughnessCapsule = "roughness-capsule"
+
+        public var isCapsule: Bool { rawValue.hasSuffix("-capsule") }
+        public var isBox: Bool { rawValue.hasSuffix("-box") }
+        public var isRoughness: Bool { rawValue.hasPrefix("roughness") }
+        public var isCut: Bool { rawValue.hasPrefix("cut") }
+        public var isPaint: Bool { isRoughness || rawValue.hasPrefix("paint") }
     }
     public enum Material: String, Codable, CaseIterable, Sendable {
         case amber, slate, chalk
@@ -20,25 +28,37 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
     public let operation: Operation
     public let center: SIMD3<Double>
     public let radius: Double
+    public let end: SIMD3<Double>?
+    public let roughness: UInt8?
     /// A missing material keeps the original amber default for add and paint.
     public let material: Material?
     var effectiveMaterial: Material? {
         switch operation {
-        case .cut, .cutBox: nil
-        case .add, .addBox, .paint: material ?? .amber
+        case .cut, .cutBox, .cutCapsule, .roughness, .roughnessBox, .roughnessCapsule: nil
+        case .add, .addBox, .paint, .paintBox, .addCapsule, .paintCapsule: material ?? .amber
         }
     }
 
-    public init(operation: Operation, center: SIMD3<Double>, radius: Double, material: Material? = nil) {
+    public init(operation: Operation, center: SIMD3<Double>, radius: Double, material: Material? = nil,
+                end: SIMD3<Double>? = nil, roughness: UInt8? = nil) {
         self.operation = operation
         self.center = center
         self.radius = radius
         self.material = material
+        self.end = end
+        self.roughness = roughness
     }
 
     static func validate(_ edits: [Self]) throws {
+        for edit in edits {
+            guard edit.operation.isCapsule == (edit.end != nil),
+                  edit.operation.isRoughness == (edit.roughness != nil),
+                  edit.end.map({ value in (0...2).allSatisfy { abs(value[$0]) <= 4e12 } }) ?? true else {
+                throw StudioError("Capsules require an endpoint. Roughness edits require an integer byte from 0 to 255.")
+            }
+        }
         guard !edits.contains(where: { $0.effectiveMaterial == nil && $0.material != nil }) else {
-            throw StudioError("Cut operations do not accept a material.")
+            throw StudioError("Cut and roughness operations do not accept a material.")
         }
         guard edits.count <= 128, edits.allSatisfy({ edit in
             (0...2).allSatisfy { abs(edit.center[$0]) <= 4e12 } &&
@@ -48,20 +68,31 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
 
     static func parse(_ raw: String) throws -> Self {
         let fields = raw.split(separator: ",", omittingEmptySubsequences: false)
-        guard (5...6).contains(fields.count), let op = Operation(rawValue: String(fields[0])),
-              let x = Double(fields[1]), let y = Double(fields[2]), let z = Double(fields[3]),
-              let radius = Double(fields[4]) else {
-            throw StudioError("Expected --edit cut,x,y,z,radius in metres.")
+        guard fields.count >= 5, let op = Operation(rawValue:String(fields[0])) else {
+            throw StudioError("Expected --edit operation,x,y,z,radius in metres.")
         }
-        let material = fields.count == 6 ? Material(rawValue:String(fields[5])) : nil
-        guard fields.count == 5 || material != nil else { throw StudioError("Choose amber, slate or chalk.") }
-        let edit = Self(operation: op, center: SIMD3(x,y,z), radius: radius, material:material)
+        let base = op.isCapsule ? 8 : 5
+        guard fields.count == base || fields.count == base+1 else {
+            throw StudioError("Use three centre coordinates or six capsule endpoint coordinates, then the radius and optional material.")
+        }
+        let numbers = fields[1..<base].compactMap { Double($0) }
+        guard numbers.count == base-1 else { throw StudioError("Expected numeric coordinates and radius.") }
+        let tail = fields.count == base ? nil : String(fields[base])
+        let material = tail.flatMap(Material.init(rawValue:))
+        let roughness = op.isRoughness ? tail.flatMap { UInt8($0) } : nil
+        guard tail == nil || material != nil || roughness != nil else {
+            throw StudioError("Choose amber, slate or chalk, or provide a roughness byte from 0 to 255.")
+        }
+        let end = op.isCapsule ? SIMD3(numbers[3],numbers[4],numbers[5]) : nil
+        let edit = Self(operation:op,center:SIMD3(numbers[0],numbers[1],numbers[2]),
+                        radius:numbers[base-2],material:material,end:end,roughness:roughness)
         try validate([edit])
         return edit
     }
 }
 
-struct SolidStats {
+struct SolidStats: Sendable {
+    var remainingBudget = 75_000_000
     var shell = 0, filled = 0, removed = 0, added = 0, painted = 0
 }
 
@@ -175,57 +206,36 @@ enum Solid {
         stats.filled = cells.count - stats.shell
         for edit in edits {
             let accent = (edit.effectiveMaterial ?? .amber).color
-            let center = (edit.center-D(origin))/Double(cell), r = edit.radius/Double(cell)
-            let box = edit.operation == .cutBox || edit.operation == .addBox
-            func range(_ k: Int) -> ClosedRange<Int> { clip(center[k]-r-0.00001)...clip(center[k]+r+0.00001) }
-            let xs = range(0), ys = range(1), zs = range(2)
-            budget -= xs.count * ys.count * zs.count
-            guard budget >= 0 else { throw StudioError("Edit bounds exceed the bake budget. Reduce the radius or edit count.") }
-            func normal(_ p: D) -> V3 {
-                let direction = p-center
-                if simd_length_squared(direction) < 1e-16 { return V3(0,1,0) }
-                if !box { return V3(simd_normalize(direction)) }
-                let d = simd_abs(direction)
-                let axis = d.x >= max(d.y,d.z) ? 0 : (d.y >= d.z ? 1 : 2)
-                var vector = V3.zero
-                vector[axis] = direction[axis] >= 0 ? 1 : -1
-                return vector
-            }
-            for z in zs {
-                try Task.checkCancellation()
-                for y in ys { for x in xs {
-                    let p = D(Double(x)+0.5,Double(y)+0.5,Double(z)+0.5)
-                    let delta = simd_max(simd_abs(p-center)-D(repeating:0.5),D.zero)
-                    if box ? simd_reduce_max(delta)>r : simd_length_squared(delta)>r*r { continue }
-                    let key = Grid.morton(x,y,z)
-                    switch edit.operation {
-                    case .cut, .cutBox:
-                        guard cells.removeValue(forKey:key) != nil else { continue }
-                        stats.removed += 1
-                        for axis in 0...2 { for sign in [-1,1] {
-                            var q = SIMD3(x,y,z)
-                            q[axis] += sign
-                            guard (0..<side).contains(q[axis]) else { continue }
-                            let neighbor = Grid.morton(q.x,q.y,q.z)
-                            if let old = cells[neighbor] {
-                                cells[neighbor] = Surface(color:old.color,normal:-normal(D(q)+D(repeating:0.5)))
-                            }
-                        } }
-                    case .add, .addBox:
-                        if cells[key] == nil {
-                            cells[key] = Surface(color:accent,normal:normal(p))
-                            stats.added += 1
-                            guard cells.count <= limit else { throw StudioError("Edit exceeds two million cells.") }
+            let shape = EditShape(edit,origin:origin,cell:cell,side:side)
+            try shape.visit(budget:&budget) { coordinate,key,p in
+                if edit.operation.isCut {
+                    guard cells.removeValue(forKey:key) != nil else { return }
+                    stats.removed += 1
+                    for axis in 0...2 { for sign in [-1,1] {
+                        var q = coordinate
+                        q[axis] += sign
+                        guard (0..<side).contains(q[axis]) else { continue }
+                        let neighbor = Grid.morton(q.x,q.y,q.z)
+                        if var old = cells[neighbor] {
+                            old.normal = -shape.normal(D(q)+D(repeating:0.5))
+                            cells[neighbor] = old
                         }
-                    case .paint:
-                        if let old = cells[key] {
-                            cells[key] = Surface(color:accent,normal:old.normal)
-                            stats.painted += 1
-                        }
+                    } }
+                } else if edit.operation.isPaint {
+                    if var old = cells[key] {
+                        if let roughness = edit.roughness { old.roughness = roughness }
+                        else { old.color = accent }
+                        cells[key] = old
+                        stats.painted += 1
                     }
-                } }
+                } else if cells[key] == nil {
+                    cells[key] = Surface(color:accent,normal:shape.normal(p))
+                    stats.added += 1
+                    guard cells.count <= limit else { throw StudioError("Edit exceeds two million cells.") }
+                }
             }
         }
+        stats.remainingBudget = budget
         guard !cells.isEmpty else { throw StudioError("The edits remove the entire scene. Undo the last edit or reduce its size.") }
         return stats
     }

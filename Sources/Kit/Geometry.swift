@@ -114,15 +114,16 @@ struct BoxTest {
 }
 
 struct Surface {
-    let color: V3
-    let normal: V3
+    var color: V3
+    var normal: V3
+    var roughness: UInt8 = 184
     var bytes: [UInt8] {
         func byte(_ value: Float) -> UInt8 { UInt8(clamping: Int((value * 255).rounded())) }
         var p = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z))
         if p.z < 0 {
             p = V3((1 - abs(p.y)) * (p.x < 0 ? -1 : 1), (1 - abs(p.x)) * (p.y < 0 ? -1 : 1), p.z)
         }
-        return [byte(color.x), byte(color.y), byte(color.z), 184, byte(p.x * 0.5 + 0.5), byte(p.y * 0.5 + 0.5), 0, 0]
+        return [byte(color.x), byte(color.y), byte(color.z), roughness, byte(p.x * 0.5 + 0.5), byte(p.y * 0.5 + 0.5), 0, 0]
     }
 }
 

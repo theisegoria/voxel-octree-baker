@@ -28,6 +28,7 @@
 		6C66601674933D16DEA7F979 /* TerrainSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3D2B78EAA4198078DBD694B /* TerrainSource.swift */; };
 		6ECC75AC1850D186482FB8FE /* ProjectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 248FDE1941F156EBA5590781 /* ProjectTests.swift */; };
 		72747FD22FEE9957BEA37464 /* MetalBakeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C608904E26C6BC9923D00C3 /* MetalBakeTests.swift */; };
+		7393CFF58241B46AC6C3B834 /* EditShape.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AC48C0A6707BA7F0AECE2A /* EditShape.swift */; };
 		740B098F58D6F132DDF77161 /* HistoryReference.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18036832276B2888651580E6 /* HistoryReference.swift */; };
 		794021A5156ED0D4B242CD23 /* CommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38704E78E81001B67A926ECD /* CommandTests.swift */; };
 		7B51F1907AE3861E4B46F0B3 /* TerrainColumns.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43348133A0BF21DB4A372E3C /* TerrainColumns.swift */; };
@@ -36,6 +37,7 @@
 		875F6FBE182A10B9308D5C29 /* Scene.metal in Sources */ = {isa = PBXBuildFile; fileRef = 8B9B9F6394E839D27A587219 /* Scene.metal */; };
 		8BA247F7CB99B93723B8699D /* BenchMeasurements.swift in Sources */ = {isa = PBXBuildFile; fileRef = E67CF46577C47736D61DD695 /* BenchMeasurements.swift */; };
 		8BD47473A8888C8ABC9581AA /* EditLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6407BC7229A93EE619698F4 /* EditLogTests.swift */; };
+		8F051886EA3201FE3F2FB9C3 /* SolidPaint.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0FEF8D8084DED8C3CEDEA6D /* SolidPaint.swift */; };
 		91ECF86C2EB59454AE33864C /* DepthComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E7228C80EA27BCFC3918CB /* DepthComparison.swift */; };
 		97EA823F03711B5DDBB8A873 /* Solid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F94F7BEA06418D6710F6F98 /* Solid.swift */; };
 		99F6B95E9103B15A83A8651B /* Editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 900466304DF3096BC2E712BA /* Editor.swift */; };
@@ -184,6 +186,7 @@
 		A4FFC0C0098B1374C7ACEE41 /* test_release_inputs.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = test_release_inputs.sh; sourceTree = "<group>"; };
 		A5E7228C80EA27BCFC3918CB /* DepthComparison.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DepthComparison.swift; sourceTree = "<group>"; };
 		A6407BC7229A93EE619698F4 /* EditLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditLogTests.swift; sourceTree = "<group>"; };
+		A6AC48C0A6707BA7F0AECE2A /* EditShape.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditShape.swift; sourceTree = "<group>"; };
 		A73BA0642FF8EE947BD61CD3 /* studio-link-1.0.sha256 */ = {isa = PBXFileReference; path = "studio-link-1.0.sha256"; sourceTree = "<group>"; };
 		AED28CA2B6FD4D534A4A4A4F /* ProjectHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectHistoryTests.swift; sourceTree = "<group>"; };
 		AFDBD99572FB58F866CB599C /* Engine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Engine.swift; sourceTree = "<group>"; };
@@ -198,6 +201,7 @@
 		CF508271F0EF5FF89605E0E1 /* test.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = test.sh; sourceTree = "<group>"; };
 		D0E454A701829DF515E0E6CD /* stream.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = stream.cpp; sourceTree = "<group>"; };
 		DB932304CC187DA0249443FD /* CONTRIBUTING.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CONTRIBUTING.md; sourceTree = "<group>"; };
+		E0FEF8D8084DED8C3CEDEA6D /* SolidPaint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SolidPaint.swift; sourceTree = "<group>"; };
 		E67CF46577C47736D61DD695 /* BenchMeasurements.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchMeasurements.swift; sourceTree = "<group>"; };
 		E688038AE402A3175137A785 /* Octree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Octree.swift; sourceTree = "<group>"; };
 		E6AA9BCBDFA44A34DDF0C71B /* height.u16 */ = {isa = PBXFileReference; path = height.u16; sourceTree = "<group>"; };
@@ -437,6 +441,7 @@
 				E67CF46577C47736D61DD695 /* BenchMeasurements.swift */,
 				A5E7228C80EA27BCFC3918CB /* DepthComparison.swift */,
 				7D62A483192B575030C79A7C /* EditLog.swift */,
+				A6AC48C0A6707BA7F0AECE2A /* EditShape.swift */,
 				AFDBD99572FB58F866CB599C /* Engine.swift */,
 				263BE6A64D772659D95E7E8F /* Geometry.swift */,
 				863878757937D64B94E31BF5 /* GLTF.swift */,
@@ -447,6 +452,7 @@
 				E688038AE402A3175137A785 /* Octree.swift */,
 				F680920682A5C2DBA116640B /* PortableRecipe.swift */,
 				0F94F7BEA06418D6710F6F98 /* Solid.swift */,
+				E0FEF8D8084DED8C3CEDEA6D /* SolidPaint.swift */,
 				F4D8B75D7CACBB475EC8D5D4 /* Studio.swift */,
 				893CBAA211D014733783A0BC /* StudioBench.swift */,
 				49886D981D8958FFC9913022 /* StudioLink.swift */,
@@ -654,6 +660,7 @@
 				8BA247F7CB99B93723B8699D /* BenchMeasurements.swift in Sources */,
 				91ECF86C2EB59454AE33864C /* DepthComparison.swift in Sources */,
 				A88EBBEBC485B4A628E1D52D /* EditLog.swift in Sources */,
+				7393CFF58241B46AC6C3B834 /* EditShape.swift in Sources */,
 				1EAC66A185B964D2DE013663 /* Engine.swift in Sources */,
 				AA79A0823716076A7A6B04C2 /* GLTF.swift in Sources */,
 				FD0A04FC4D54EE51ECD83035 /* Geometry.swift in Sources */,
@@ -664,6 +671,7 @@
 				459965289E358BD31DBC6146 /* Octree.swift in Sources */,
 				4AACE9957E1D90C48364AB8B /* PortableRecipe.swift in Sources */,
 				97EA823F03711B5DDBB8A873 /* Solid.swift in Sources */,
+				8F051886EA3201FE3F2FB9C3 /* SolidPaint.swift in Sources */,
 				30EE8CEDBD982B9EADCAF040 /* Studio.swift in Sources */,
 				4C431981BA9C798F8B1E712A /* StudioBench.swift in Sources */,
 				85DEBAB576DA221FF435A2C3 /* StudioLink.swift in Sources */,

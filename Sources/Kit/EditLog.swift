@@ -6,7 +6,7 @@ import zlib
 /// No mutable flags, counts or offsets are stored in the header.
 struct EditLog: Sendable {
     static let headerSize = 24, recordSize = 56, limit = 128
-    static let maxBytes = headerSize + limit * recordSize
+    static let maxBytes = headerSize + limit * 2 * recordSize
 
     let targetCRC: UInt32
     let targetBytes: UInt64
@@ -24,6 +24,13 @@ struct EditLog: Sendable {
         case .paint: 3
         case .cutBox: 4
         case .addBox: 5
+        case .paintBox: 6
+        case .cutCapsule: 7
+        case .addCapsule: 8
+        case .paintCapsule: 9
+        case .roughness: 10
+        case .roughnessBox: 11
+        case .roughnessCapsule: 12
         }
     }
     private static func materialID(_ material: VolumeEdit.Material?) -> UInt16 {
@@ -67,17 +74,22 @@ struct EditLog: Sendable {
         data.putLE(targetBytes)
         var previous = Self.checksum(data)
         data.putLE(previous)
-        for (i,edit) in edits.enumerated() {
+        func appendRecord(_ operation: UInt16, _ payload: UInt16, _ point: SIMD3<Double>, _ radius: Double) {
             var record = Data()
-            record.putLE(UInt64(i+1))
-            record.putLE(Self.operationID(edit.operation))
-            record.putLE(Self.materialID(edit.effectiveMaterial))
+            record.putLE(UInt64((data.count-Self.headerSize)/Self.recordSize+1))
+            record.putLE(operation)
+            record.putLE(payload)
             record.putLE(targetCRC)
-            for value in [edit.center.x,edit.center.y,edit.center.z,edit.radius] { record.putLE(value.bitPattern) }
+            for value in [point.x,point.y,point.z,radius] { record.putLE(value.bitPattern) }
             record.putLE(previous)
             previous = Self.checksum(record)
             record.putLE(previous)
             data.append(record)
+        }
+        for edit in edits {
+            let payload = edit.roughness.map { UInt16($0) } ?? Self.materialID(edit.effectiveMaterial)
+            appendRecord(Self.operationID(edit.operation),payload,edit.center,edit.radius)
+            if let end = edit.end { appendRecord(13,0,end,edit.radius) }
         }
         try self.init(data)
     }
@@ -99,6 +111,7 @@ struct EditLog: Sendable {
             throw StudioError("Invalid SVOE base size.")
         }
         var previous = data.getLE(20,UInt32.self), edits = [VolumeEdit]()
+        var pending: (VolumeEdit.Operation,SIMD3<Double>,Double,UInt16)?
         for index in 0..<(size/Self.recordSize) {
             let pos = Self.headerSize + index*Self.recordSize
             guard data.getLE(pos,UInt64.self) == UInt64(index+1) else {
@@ -109,19 +122,36 @@ struct EditLog: Sendable {
                 throw StudioError("Wrong target or invalid SVOE checksum at sequence \(index+1).")
             }
             let opID = data.getLE(pos+8,UInt16.self), materialID = data.getLE(pos+10,UInt16.self)
-            guard let op = VolumeEdit.Operation.allCases.first(where:{ Self.operationID($0) == opID }) else {
-                throw StudioError("Unknown SVOE edit operation.")
-            }
-            let material = VolumeEdit.Material.allCases.first { Self.materialID($0) == materialID }
+            previous = data.getLE(pos+52,UInt32.self)
             func number(_ at: Int) -> Double { Double(bitPattern:data.getLE(pos+at,UInt64.self)) }
-            let edit = VolumeEdit(operation:op,center:SIMD3(number(16),number(24),number(32)),
-                                  radius:number(40),material:material == .amber ? nil : material)
-            guard materialID == Self.materialID(edit.effectiveMaterial) else {
-                throw StudioError("Invalid SVOE material for \(op.rawValue).")
+            let position = SIMD3(number(16),number(24),number(32)), radius = number(40)
+            let op: VolumeEdit.Operation, center: SIMD3<Double>, end: SIMD3<Double>?, payload: UInt16
+            if let (first,start,expectedRadius,firstPayload) = pending {
+                guard opID == 13, materialID == 0, expectedRadius.bitPattern == radius.bitPattern else {
+                    throw StudioError("Missing or inconsistent SVOE capsule endpoint.")
+                }
+                (op,center,end,payload) = (first,start,position,firstPayload)
+                pending = nil
+            } else {
+                guard let kind = VolumeEdit.Operation.allCases.first(where:{ Self.operationID($0) == opID }) else {
+                    throw StudioError("Unknown SVOE edit operation or unexpected capsule endpoint.")
+                }
+                if kind.isCapsule {
+                    pending = (kind,position,radius,materialID)
+                    continue
+                }
+                (op,center,end,payload) = (kind,position,nil,materialID)
+            }
+            let material = VolumeEdit.Material.allCases.first { Self.materialID($0) == payload }
+            let edit = VolumeEdit(operation:op,center:center,radius:radius,
+                                  material:op.isRoughness || material == .amber ? nil : material,
+                                  end:end,roughness:op.isRoughness ? UInt8(exactly:payload) : nil)
+            guard op.isRoughness ? edit.roughness != nil : payload == Self.materialID(edit.effectiveMaterial) else {
+                throw StudioError("Invalid SVOE attribute for \(op.rawValue).")
             }
             edits.append(edit)
-            previous = data.getLE(pos+52,UInt32.self)
         }
+        guard pending == nil else { throw StudioError("Incomplete SVOE capsule. Restore its endpoint before replay.") }
         try VolumeEdit.validate(edits)
         self.edits = edits
         targetCRC = crc
@@ -135,7 +165,7 @@ struct EditLog: Sendable {
         let existing = source.edits ?? []
         guard existing.count <= edits.count, zip(existing,edits).allSatisfy({ a,b in
             a.operation == b.operation && a.center == b.center && a.radius == b.radius &&
-            a.effectiveMaterial == b.effectiveMaterial
+            a.effectiveMaterial == b.effectiveMaterial && a.end == b.end && a.roughness == b.roughness
         }) else {
             throw StudioError("The source contains conflicting edits. Use the original solid recipe.")
         }

@@ -79,3 +79,104 @@ private func cube() throws -> Project {
     #expect(try json["occupied_cells"] as? Int == Octree(data:original).leaves)
     #expect(throws: StudioError.self) { try Engine.run(["recipe",recipe.path,"--out",recipe.path]) }
 }
+
+@Test func capsuleConservativeGeometryAndOrderedRestore() throws {
+    let cut = try VolumeEdit.parse("cut-capsule,0.24,0.37,0.25,0.76,0.62,0.7,0.075")
+    let reverse = try VolumeEdit.parse("cut-capsule,0.76,0.62,0.7,0.24,0.37,0.25,0.075")
+    let add = try VolumeEdit.parse("add-capsule,0.24,0.37,0.25,0.76,0.62,0.7,0.075,slate")
+    var p = try cube()
+    p.solid = true
+    p["cell"] = 5
+    let base = try Engine.grid(p,preview:false)
+    p.edits = [cut]
+    let carved = try Engine.grid(p,preview:false)
+    p.edits = [reverse]
+    let backward = try Engine.grid(p,preview:false)
+    #expect(Set(carved.cells.keys) == Set(backward.cells.keys))
+    #expect((carved.solidStats?.removed ?? 0)>40)
+    p.edits = [cut,add]
+    let filled = try Engine.grid(p,preview:false)
+    #expect(Set(filled.cells.keys) == Set(base.cells.keys))
+    let key = Grid.morton(10,10,10)
+    #expect(filled.cells[key]?.color == VolumeEdit.Material.slate.color)
+
+    let tangent = try VolumeEdit.parse("cut-capsule,0,0,0,3,0,0,0.5")
+    let shape = EditShape(tangent,origin:.zero,cell:1,side:8)
+    #expect(shape.intersects([1.5,1,0]))
+    #expect(!shape.intersects([1.5,1.000001,0]))
+    #expect(!shape.intersects([4.1,0,0]))
+    let degenerate = try VolumeEdit.parse("cut-capsule,0.5,0.5,0.5,0.5,0.5,0.5,0.16")
+    p.edits = [degenerate]
+    let capsule = try Engine.baked(p).bytes
+    p.edits = [try VolumeEdit.parse("cut,0.5,0.5,0.5,0.16")]
+    #expect(try Engine.baked(p).bytes == capsule)
+}
+
+@Test func localizedRepaintPreservesSourceCellsAndUnrelatedChunkBytes() throws {
+    var p = try cube()
+    p.solid = true
+    p["cell"] = 1.5
+    let prior = try Engine.preview(p,mode:4,time:0)
+    let base = try #require(prior.solidPaint)
+    let original = base.tree.bytes
+    let edits = try ["paint-box,0.51,0.51,0.03,0.055,chalk",
+                     "roughness-capsule,0.2,0.51,0.03,0.8,0.51,0.03,0.03,37",
+                     "roughness-box,0.51,0.51,0.03,0.03,0"].map(VolumeEdit.parse)
+    p.edits = edits
+    let updated = try Engine.preview(p,mode:4,time:0,previous:prior)
+    let cache = try #require(updated.solidPaint), jobs = try #require(cache.work)
+    let next = cache.tree
+    #expect(jobs.prefixes.count > 1 && jobs.prefixes.count < next.chunks)
+    #expect(jobs.leafWrites > 0)
+    #expect(base.tree.bytes == original && prior.octree == original)
+    #expect(try Engine.baked(p).bytes == next.bytes)
+    let first = next.attributeStart
+    #expect(Data(original.prefix(first)) == Data(next.bytes.prefix(first)))
+    let tail = first+8*next.leaves
+    #expect(Data(original[tail...]) == Data(next.bytes[tail...]))
+    func word(_ i: Int) -> Int { original.withUnsafeBytes { Int(UInt32(littleEndian:$0.loadUnaligned(fromByteOffset:i,as:UInt32.self))) } }
+    var changed = Set<Int>()
+    for i in 1..<next.chunks {
+        let dir = tail+24*i, prefix = word(dir)
+        let offset = first+8*word(dir+16), end = offset+8*word(dir+20)
+        if original[offset..<end] != next.bytes[offset..<end] { changed.insert(prefix) }
+    }
+    #expect(changed == jobs.prefixes)
+    let leaf = try #require(next.attribute(Grid.morton(34,34,2)))
+    #expect(next.bytes[leaf+3] == 0)
+    #expect(next.bytes[leaf+4...leaf+7] == original[leaf+4...leaf+7])
+    p.edits?.append(try VolumeEdit.parse("cut-box,0.25,0.25,0.25,0.05"))
+    #expect(try cache.extending(to:p) == nil)
+    p.edits = edits
+    p["cell"] = 2
+    #expect(try base.extending(to:p) == nil)
+}
+
+@Test func capsuleLogPairsCannotBeSplitOrBoundToDifferentEndpoints() throws {
+    var p = try cube()
+    p.solid = true
+    let commands = ["cut-capsule,0.1,0.5,0.5,0.9,0.5,0.5,0.1",
+                    "add-capsule,0.1,0.5,0.5,0.9,0.5,0.5,0.05,chalk",
+                    "paint-capsule,0.3,0.4,0.5,0.7,0.4,0.5,0.1,slate",
+                    "roughness,0.1,0.2,0.3,0.08,255",
+                    "roughness-capsule,0.3,0.4,0.5,0.7,0.4,0.5,0.1,0"]
+    p.edits = try commands.map(VolumeEdit.parse)
+    let log = try EditLog(project:p)
+    #expect(log.edits == p.edits)
+    #expect(log.bytes.count == 24+9*56)
+    #expect(try Engine.validateEditLog(log.bytes) == 5)
+    #expect(throws:StudioError.self) { try EditLog(log.bytes.prefix(24+56)) }
+    #expect(throws:StudioError.self) { try EditLog(log.bytes.dropLast(56)) }
+    var bad = log.bytes
+    let last = bad.count-56
+    bad[last+40] ^= 1
+    var crc = EditLog.checksum(bad[last..<(last+52)]).littleEndian
+    bad.replaceSubrange((last+52)..<bad.count,with:withUnsafeBytes(of:&crc){Data($0)})
+    #expect(throws:StudioError.self) { try EditLog(bad) }
+    p.edits = [try VolumeEdit.parse("cut-capsule,0.1,0.5,0.5,0.8,0.5,0.5,0.1")]
+    #expect(throws:StudioError.self) { try log.checkedProject(p) }
+    for bad in ["roughness,0,0,0,0.1","roughness-box,0,0,0,0.1,256","cut-capsule,0,0,0,1",
+                "cut-capsule,0,0,0,nan,1,1,0.1","paint-box,1,2,3,4,42","cut-capsule,1,2,3,4,5,6,7,chalk"] {
+        #expect(throws:StudioError.self) { try VolumeEdit.parse(bad) }
+    }
+}

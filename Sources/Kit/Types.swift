@@ -68,6 +68,7 @@ public struct Project: Codable, Sendable, Equatable {
     }
 
     public func encoded() throws -> Data {
+        try VolumeEdit.validate(edits ?? [])
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
         return try encoder.encode(self)
@@ -136,6 +137,7 @@ public struct Mesh: Sendable {
 }
 
 public struct Preview: Sendable {
+    var solidPaint: SolidPaint?
     public var octree: Data?
     public let mesh: Mesh
     public let metrics: [(String,String)]

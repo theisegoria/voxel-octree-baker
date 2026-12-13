@@ -110,6 +110,10 @@ private struct SolidControls: View {
     @State private var y = 0.28
     @State private var z = -0.15
     @State private var radius = 0.09
+    @State private var endX = -0.1
+    @State private var endY = 0.28
+    @State private var endZ = -0.15
+    @State private var roughness = 184.0
     private var edits: [VolumeEdit] { document.project.edits ?? [] }
 
     private func update(_ title: String, _ action: (inout Project) -> Void) {
@@ -125,6 +129,13 @@ private struct SolidControls: View {
         case .paint: "Paint sphere"
         case .cutBox: "Cut box"
         case .addBox: "Add box"
+        case .paintBox: "Paint box"
+        case .cutCapsule: "Cut capsule"
+        case .addCapsule: "Add capsule"
+        case .paintCapsule: "Paint capsule"
+        case .roughness: "Roughness sphere"
+        case .roughnessBox: "Roughness box"
+        case .roughnessCapsule: "Roughness capsule"
         }
     }
 
@@ -138,31 +149,48 @@ private struct SolidControls: View {
                 Picker("Shape",selection:$operation) {
                     ForEach(VolumeEdit.Operation.allCases,id:\.self) { op in Text(label(op)).tag(op) }
                 }
-                if operation != .cut && operation != .cutBox {
+                if operation.isRoughness {
+                    LabeledContent("Roughness",value:String(Int(roughness)))
+                    Slider(value:$roughness,in:0...255,step:1) { Text("Roughness") }
+                    Text("Inspect roughness in the ray view. Dark is smooth and light is rough.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else if !operation.isCut {
                     Picker("Edit material",selection:$material) {
                         Text("Amber").tag(VolumeEdit.Material.amber)
                         Text("Slate").tag(VolumeEdit.Material.slate)
                         Text("Chalk").tag(VolumeEdit.Material.chalk)
                     }
                 }
+                if operation.isCapsule { Text("Start point").font(.caption) }
                 HStack {
                     TextField("X",value:$x,format:.number)
                     TextField("Y",value:$y,format:.number)
                     TextField("Z",value:$z,format:.number)
                 }.textFieldStyle(.roundedBorder)
+                if operation.isCapsule {
+                    Text("End point").font(.caption)
+                    HStack {
+                        TextField("End X",value:$endX,format:.number)
+                        TextField("End Y",value:$endY,format:.number)
+                        TextField("End Z",value:$endZ,format:.number)
+                    }.textFieldStyle(.roundedBorder)
+                }
                 LabeledContent {
                     TextField("Size",value:$radius,format:.number).labelsHidden()
                         .frame(width:88).textFieldStyle(.roundedBorder)
                 } label: {
-                    if operation == .addBox || operation == .cutBox { Text("Half-extent") }
+                    if operation.isBox { Text("Half-extent") }
                     else { Text("Radius") }
                 }
                 HStack {
                     Button("Apply edit") {
-                        let selected = operation == .cut || operation == .cutBox || material == .amber ? nil : material
-                        let edit = VolumeEdit(operation:operation,center:SIMD3(x,y,z),radius:radius,material:selected)
+                        let selected = operation.isCut || operation.isRoughness || material == .amber ? nil : material
+                        let edit = VolumeEdit(operation:operation,center:SIMD3(x,y,z),radius:radius,material:selected,
+                            end:operation.isCapsule ? SIMD3(endX,endY,endZ) : nil,
+                            roughness:operation.isRoughness ? UInt8(roughness) : nil)
                         update("Apply edit") { $0.edits = edits + [edit] }
-                    }.disabled(radius <= 0 || edits.count >= 128 || ![x,y,z,radius].allSatisfy { abs($0) <= 4e12 })
+                    }.disabled(radius <= 0 || edits.count >= 128 || ![x,y,z,radius].allSatisfy { abs($0) <= 4e12 }
+                                || (operation.isCapsule && ![endX,endY,endZ].allSatisfy { abs($0) <= 4e12 }))
                     Button("Remove last") {
                         update("Remove last") { $0.edits = edits.count > 1 ? Array(edits.dropLast()) : nil }
                     }.disabled(edits.isEmpty)

@@ -110,7 +110,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
               let options = object["options"] as? [String:Any],
               Set(options.keys) == ["cellCM","sourceScale","fit","solid","surface","edits"],
               let edits = options["edits"] as? [[String:Any]], edits.count <= 128,
-              edits.allSatisfy({ Set($0.keys).isSubset(of:["operation","center","radius","material"]) }) else {
+              edits.allSatisfy({ Set($0.keys).isSubset(of:["operation","center","radius","material","end","roughness"]) }) else {
             throw StudioError("Unsupported portable recipe layout. Expected one scene and no journal.")
         }
         let recipe = try JSONDecoder().decode(Self.self,from:data)

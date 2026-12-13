@@ -18,9 +18,11 @@ Drag to orbit, use the zoom slider to inspect details, and double-click to reset
 
 Try **Inspector → Solid interiors** on the aqueduct, then **Cut sphere → Apply edit**. The default centre passes through the front of the left pier. **Mesh** and **Cutaway depth** show a coarse cross-section. Return to the ray view for the actual export resolution and edit counts. Save a project to keep the source and edits. Export creates a read-only SVOB v1 snapshot.
 
+Choose **Cut capsule** to carve between two endpoints. Try **Paint capsule** to colour a strip, then **Roughness capsule** to change the finish without touching colour or normals. Select **Roughness** above the ray view to inspect the result. The [brush guide](docs/SVO_FORMAT.md#capsule-and-attribute-brushes) covers coordinates, the `repaint` command and local updates.
+
 Use **Save Log** to write ordered edits separately and **Replay Log** to apply them to the original solid recipe. The [binary edit log guide](docs/SVO_FORMAT.md#binary-edit-logs) includes CLI append, base verification and a byte-for-byte replay check.
 
-The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, controls, measurements and limits. To reproduce a cavity and check its depth with 100,000 rays, run `./script/test_solids.sh`.
+The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, controls, measurements and limits. To reproduce the sphere and capsule cavities and test 100,000 rays per shape, run `./script/test_solids.sh`.
 
 ## Metal baking
 

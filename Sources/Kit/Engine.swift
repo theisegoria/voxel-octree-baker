@@ -29,8 +29,10 @@ public enum Engine {
       Portable recipes also work with compare, edit-log, append and replay.
       svo-bake recipe <scene.obj|scene.gltf|source.svoproject> --solid [--edit cut,x,y,z,r] --out edited.svoproject
       Solid options for bake, demo, compare and recipe: --solid, repeatable --edit op,x,y,z,r in metres.
-      Operations: cut, add, paint, cut-box, add-box. A box uses r as the half-extent.
-      Append ,amber (default), ,slate or ,chalk to add, add-box or paint to choose the material.
+      Operations: cut, add, paint or roughness. Append -box for a cube with half-extent r.
+      For -capsule use op,x,y,z,endX,endY,endZ,r. Coordinates are in scaled world metres.
+      Append ,amber (default), ,slate or ,chalk for additions or colour paint. Roughness requires ,0 to ,255.
+      svo-bake repaint <solid.svoproject|solid.svobake> --edit paint,x,y,z,r,slate [--json] --out <new.svo>
       svo-bake edit-log <solid.svoproject> [--edit op,x,y,z,r] --out <new.svoedits>
       svo-bake append <solid.svoproject> <log.svoedits> --edit op,x,y,z,r [--expect-count N]
       svo-bake replay <solid.svoproject> <log.svoedits> [--expect-count N] --out <new.svo|new.svoproject>
@@ -63,9 +65,12 @@ public enum Engine {
         return next
     }
 
-    public static func preview(_ project: Project, mode: Int, time: Double) throws -> Preview {
+    public static func preview(_ project: Project, mode: Int, time: Double, previous: Preview? = nil) throws -> Preview {
         if mode == 4 || project.isOctree || project.isTerrain {
-            let (tree, stats) = try bakeWithStats(project)
+            let painted = try previous?.solidPaint?.extending(to:project)
+            let (tree, stats): (Octree,SolidStats?)
+            if let painted { (tree,stats) = (painted.tree,painted.stats) }
+            else { (tree,stats) = try bakeWithStats(project) }
             var metrics: [(String,String)] = [
                 ("Occupied cells", String(tree.leaves)),
                 ("Cell size", String(format:"%.2f cm",tree.cell * 100)),
@@ -86,7 +91,12 @@ public enum Engine {
                 metrics.append(("Added cells", String(stats.added)))
                 metrics.append(("Painted cells", String(stats.painted)))
             }
+            if let work = painted?.work {
+                metrics.append(("Painted chunks", String(work.prefixes.count)))
+                metrics.append(("Leaf writes", String(work.leafWrites)))
+            }
             var view = Preview(mesh: Mesh(), metrics: metrics)
+            if let stats { view.solidPaint = painted ?? SolidPaint(recipe:project,tree:tree,stats:stats) }
             view.octree = tree.bytes
             return view
         }
@@ -280,6 +290,16 @@ public enum Engine {
             return out
         }
         switch command {
+        case "repaint":
+            try validateFlags(after:2,values:["--edit","--out"],switches:["--json"])
+            let source = URL(fileURLWithPath:arguments[1])
+            guard [Studio.projectExtension,"svobake"].contains(source.pathExtension.lowercased()) else {
+                throw StudioError("Choose a solid .svoproject or .svobake. A baked .svo is read-only.")
+            }
+            let changes = try arguments.indices.filter { arguments[$0] == "--edit" }.map {
+                try VolumeEdit.parse(arguments[$0+1])
+            }
+            return try format(repaint(load(source),edits:changes,to:URL(fileURLWithPath:value("--out"))))
         case "relink","resolve":
             try validateFlags(after:2,values:command == "relink" ? ["--out","--scene"] : ["--out"],switches:[])
             let input = PortableRecipe.location(arguments[1]), out = try value("--out")
@@ -393,8 +413,12 @@ public enum Engine {
             if command == "inspect", input.pathExtension.lowercased() == "svoedits" {
                 let log = try EditLog.read(input)
                 let records: [[String:Any]] = log.edits.enumerated().map { i, edit in
-                    ["sequence":i+1,"operation":edit.operation.rawValue,"material":edit.effectiveMaterial?.rawValue ?? "none",
-                     "center_m":[edit.center.x,edit.center.y,edit.center.z],"radius_m":edit.radius]
+                    var row: [String:Any] = ["sequence":i+1,"operation":edit.operation.rawValue,
+                        "material":edit.effectiveMaterial?.rawValue ?? "none",
+                        "center_m":[edit.center.x,edit.center.y,edit.center.z],"radius_m":edit.radius]
+                    if let end = edit.end { row["end_m"] = [end.x,end.y,end.z] }
+                    if let value = edit.roughness { row["roughness"] = Int(value) }
+                    return row
                 }
                 return try format(["format":"SVOE","version":1,"target_crc32":log.targetCRC,"target_bytes":log.targetBytes,
                                    "edit_count":log.edits.count,"records":records])

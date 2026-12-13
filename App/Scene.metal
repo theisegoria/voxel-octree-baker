@@ -83,6 +83,12 @@ kernel void rayViewport(device const uint *tree [[buffer(0)]],
                 if (n.z < 0) n.xy = (1.f-abs(n.yx))*select(float2(1),float2(-1),n.xy<0);
                 rgb = 0.5f*normalize(n)+0.5f;
             }
+        } else if (mode == 4) {
+            const uint index = svo_lookup(tree,voxel);
+            if (index != 0xffffffffu) {
+                const uint sample = tree[tree[12]/4 + index*2];
+                rgb = float3(float(sample >> 24)/255.f);
+            }
         } else if (mode == 3) {
             if (tree[3] <= 6u) rgb = light*float3(0.08f,0.70f,0.85f);
             else {
