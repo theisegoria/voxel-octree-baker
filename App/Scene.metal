@@ -42,6 +42,7 @@ static float3 unrotate(float3 p, float4 camera) {
 // A bounded off-screen grid keeps camera drags responsive on Retina windows.
 kernel void rayViewport(device const uint *tree [[buffer(0)]],
                         constant float4 &camera [[buffer(1)]],
+                        constant float4 &eye [[buffer(2)]],
                         texture2d<float,access::write> frame [[texture(0)]],
                         uint2 id [[thread_position_in_grid]]) {
     float2 size(frame.get_width(),frame.get_height());
@@ -51,6 +52,10 @@ kernel void rayViewport(device const uint *tree [[buffer(0)]],
     uv.y *= -1;
     float3 dir = unrotate(float3(0,0,-1), camera);
     float3 origin = (float3(0.5f) + unrotate(float3(uv * (1.5f/camera.z),2.0f),camera))*side;
+    if (eye.w > 0.5f) {
+        origin = eye.xyz*side;
+        dir = unrotate(normalize(float3(uv * (1.05f/camera.z),-1.f)),camera);
+    }
     float4 hit = svo_trace(tree,origin,dir);
     float3 rgb = float3(0.085f,0.11f,0.15f);
     if (hit.w >= 0) {
@@ -58,7 +63,34 @@ kernel void rayViewport(device const uint *tree [[buffer(0)]],
         float3 dist = abs(fract(cell + 0.5f) - 0.5f);
         float3 shade = abs(unrotate(float3(0,1,0),camera));
         float axis = dist.x < dist.y && dist.x < dist.z ? shade.x : dist.y < dist.z ? shade.y : shade.z;
-        rgb = hit.xyz * (0.72f + axis*0.32f) * clamp(1.35f - hit.w/(5*side),0.55f,1.f);
+        const int mode = int(camera.w);
+        const float light = (0.72f + axis*0.32f);
+        rgb = hit.xyz * light * clamp(1.35f - hit.w/(5*side),0.55f,1.f);
+        const int3 voxel = clamp(int3(floor(cell)),int3(0),int3(side-1));
+        if (mode == 1) {
+            // Uniform-depth leaves have identical tree depths. Visualize the
+            // projected level of detail in discrete distance bands instead.
+            float d = saturate(hit.w/side - (eye.w > 0.5f ? 0.8f : 1.5f));
+            float t = round(d*float(tree[3]))/float(tree[3]);
+            float3 nearColor(0.10f,0.86f,0.99f), midColor(0.56f,0.33f,0.91f), farColor(1.f,0.61f,0.12f);
+            rgb = light*(t < 0.5f ? mix(nearColor,midColor,t*2) : mix(midColor,farColor,t*2-1));
+        } else if (mode == 2) {
+            const uint index = svo_lookup(tree,voxel);
+            if (index != 0xffffffffu) {
+                const uint packedNormal = tree[tree[12]/4 + index*2 + 1];
+                const float2 oct = float2(packedNormal & 255u,(packedNormal >> 8) & 255u)/127.5f-1;
+                float3 n = float3(oct,1.f-abs(oct.x)-abs(oct.y));
+                if (n.z < 0) n.xy = (1.f-abs(n.yx))*select(float2(1),float2(-1),n.xy<0);
+                rgb = 0.5f*normalize(n)+0.5f;
+            }
+        } else if (mode == 3) {
+            if (tree[3] <= 6u) rgb = light*float3(0.08f,0.70f,0.85f);
+            else {
+                const uint3 prefix = uint3(voxel) >> (tree[3]-5u);
+                const uint hash = prefix.x*73856093u ^ prefix.y*19349663u ^ prefix.z*83492791u;
+                rgb = light*(float3(hash & 255u,(hash>>8) & 255u,(hash>>16) & 255u)/340.f + 0.2f);
+            }
+        }
     }
     frame.write(float4(rgb,1),id);
 }

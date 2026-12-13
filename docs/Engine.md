@@ -5,21 +5,24 @@ The bundled scene is an aqueduct assembled from 3D blocks. Start with the 2 cm b
 ```sh
 swift run svo-bake demo --out aqueduct.svo
 swift run svo-bake inspect aqueduct.svo --json
+swift run svo-bake compare --width 64 --json
 swift run -c release svo-bake render aqueduct.svo --width 512 --out aqueduct.ppm
 swift run -c release svo-bake bake scene.gltf --cell-cm 10 --out scene.svo
 ```
 
-Choose **Raycast** in the app to bake the full-resolution tree and inspect it directly with the Metal compute renderer. Drag to orbit, zoom with the slider and double-click to reset. You can also import an existing `.svo` file as a read-only view. Exporting that file copies the original validated bytes. To change its voxel size, import the source mesh again.
+The app opens the full-resolution octree in a Metal compute viewport. Drag to orbit, zoom with the slider and double-click to reset. You can also import an existing `.svo` file as a read-only view. Exporting that file copies the original validated bytes. To change its voxel size, import the source mesh again.
 
 Use a self-contained glTF 2.0 file or a UTF-8 Wavefront OBJ. The glTF reader applies scene hierarchy transforms and reads indexed or unindexed triangle primitives, dense float positions and material base colors. Supply embedded base64 buffers. Skins, required extensions, textures, external resources and GLB containers are outside this importer. OBJ polygons are triangulated as fans, so triangulate concave faces before importing them.
 
-Coordinates are in metres with Y up. The four mesh diagnostic modes cap their preview at 40 cells per axis and displays the effective cell size. Shaded shows surface color, Normals shows the original triangle normal, Morton colors spatial prefixes, and Depth shows the Z coordinate. Cutaway and cell separation affect the preview only. Export uses the requested resolution. Fit allows a larger effective step for scenes exceeding 1024 cells per axis. A single bake is bounded to two million occupied cells and 75 million candidate box tests. For terrain from Terrain Studio, try 100 cm cells on a 65 × 65 or 257 × 257 map.
+Coordinates are in metres with Y up. The **Shaded** view shows surface colors. **Level** shows discrete near-to-far distance bands calibrated to the tree depth. All leaves in this file version have the same depth. **Normal** decodes the octahedral surface normals. **Chunks** assigns colors to the depth-five Morton prefixes, with a single cyan color for a root-only file. The GPU renderer keeps all chunks resident.
+
+Enable **Fly** to switch to a perspective camera. Drag or use the arrow keys to turn. W and S move along the view direction, A and D strafe, Q and E move vertically, and Shift increases the step size. Double-click to return to the initial view. Select **Mesh** to edit cutaway depth and cell separation, with a preview limited to 40 cells per axis. Cutaway and cell separation affect the preview only. Export uses the requested resolution. Fit allows a larger effective step for scenes exceeding 1024 cells per axis. A single bake is bounded to two million occupied cells and 75 million candidate box tests. For terrain from Terrain Studio, try 100 cm cells on a 65 × 65 or 257 × 257 map.
 
 ## Pipeline
 
 1. Transform static triangles, discard degeneracies and compute a grid around the scene with a half-cell margin. For each candidate cell, test overlap against the triangle normal, nine edge cross products and the three box axes. This produces a conservative surface shell. Overlaps use the last triangle in source order.
 2. Interleave X, Y and Z bits into Morton keys. Sort them and partition the ranges recursively by successive three-bit prefixes. Allocate siblings consecutively, starting with six resident node levels. Group deeper subtrees by their five-digit parent prefix.
-3. Validate reachability, child ranges, uniform leaf depth, unique ownership of every node and attribute, and section bounds before writing. The reader currently loads the entire file. The directory describes ranges for future on-demand streaming.
+3. Validate reachability, child ranges, uniform leaf depth, unique ownership of every node and attribute, and section bounds before writing. The app validates the full file. The portable CPU runtime can load subtree ranges on demand.
 
 ## SVOB version 1
 
@@ -43,7 +46,7 @@ The directory holds six u32 values per entry. These give the Morton prefix, pref
 
 `Runtime/svo.hpp` is a non-owning C++23 tree view over the mapped bytes. Keep them alive while looking up cells or casting rays. The Swift, C++ and Metal casters walk a uniform grid with a 3D DDA and use octree lookup per visited cell. Rays use grid coordinates. With a unit direction, the returned distance is in cells. To get a raster depth, transform the hit point by the same view-projection matrix used for triangle rendering and divide clip Z by W. The PPM renderer uses an orthographic camera and distance shading.
 
-`Runtime/svo_cast.metal` takes the validated SVOB bytes, two float4 values per ray (origin and direction), a float4 output buffer and a u32 ray count at indices 0 through 3. RGB is normalized sRGB. A negative W marks a miss, otherwise W is the ray parameter. The Raycast view uses the same traversal in a separate compute kernel. The other four diagnostics use a Metal triangle viewport.
+`Runtime/svo_cast.metal` takes the validated SVOB bytes, two float4 values per ray (origin and direction), a float4 output buffer and a u32 ray count at indices 0 through 3. RGB is normalized sRGB. A negative W marks a miss, otherwise W is the ray parameter. The four diagnostic views share this traversal in a separate compute kernel. Mesh uses a triangle viewport.
 
 ```sh
 swift test
@@ -52,3 +55,18 @@ clang++ -std=c++23 -O2 Tests/Runtime/check.cpp -o /tmp/svo-check
 ```
 
 Tests cover Morton round trips, an unbroken single-sheet surface, invalid file rejection, transformed glTF, and CPU versus Metal depth and color for 4,096 rays when a GPU is available. The C++ check exhaustively scans fixtures up to 256 cells per axis and compares ray hits to occupied cells.
+
+## File-backed runtime
+
+Use `svo::disk_tree` from `Runtime/svo_stream.hpp` for individual cell queries from a local file. The constructor accepts a path and a maximum payload size in bytes. The default budget is 8 MiB. The reader retains the header budget, directory and root levels plus one replaceable prefix subtree. If the next subtree would exceed the byte limit, it throws `std::length_error`. The measured byte count excludes allocator overhead, stream buffers and operating system caches. Queries return copies of the 8-byte attributes. Use a separate reader per thread.
+
+```sh
+clang++ -std=c++23 -Wall -Wextra -Werror -O2 Tests/Runtime/stream.cpp -o /tmp/svo-stream
+/tmp/svo-stream aqueduct.svo
+```
+
+The reference tool checks every coordinate against an in-memory reader. On a terrain fixture with 1,007 chunks, 2,097,152 lookups agreed. The file contained 192,120 bytes and peak resident payload was 35,504 bytes. The exhaustive scan caused 10,113 reads. Accessing nearby Morton prefixes together reduces that overhead. The root-only aqueduct required all 162,712 bytes.
+
+## Reference depth comparison
+
+`svo-bake compare` traces a square grid of positive-Z rays through the baked tree and separately projects the source triangles onto the same sample positions. Include a source OBJ, embedded glTF or project path to replace the default scene. The 64 × 64 aqueduct run matched 1,152 occupied samples, missed zero triangle samples and included 165 additional voxel hits. Those additional hits include the conservative shell. Mean absolute depth error on shared hits was 1.53 cm and the 95th percentile was 2.00 cm.

@@ -84,6 +84,8 @@ func rayViewportMatchesCPUOccupancy() throws {
     encoder.setComputePipelineState(pipeline)
     encoder.setBuffer(mapping,offset:0,index:0)
     encoder.setBytes(&camera,length:16,index:1)
+    var eye = SIMD4<Float>.zero
+    encoder.setBytes(&eye,length:16,index:2)
     encoder.setTexture(texture,index:0)
     encoder.dispatchThreads(MTLSize(width:side,height:side,depth:1),threadsPerThreadgroup:MTLSize(width:8,height:8,depth:1))
     encoder.endEncoding()

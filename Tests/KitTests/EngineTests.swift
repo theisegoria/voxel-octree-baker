@@ -70,3 +70,14 @@ import Testing
     project.input = bytes.dropLast()
     #expect(throws: StudioError.self) { try Engine.preview(project,mode:0,time:0) }
 }
+
+@Test func triangleReferenceAndJSONStatistics() throws {
+    let output = try Engine.run(["compare","--width","40","--json"])
+    let metrics = try #require(JSONSerialization.jsonObject(with:Data(output.utf8)) as? [String:Any])
+    #expect(metrics["rays"] as? Int == 1600)
+    #expect((metrics["matched_hits"] as? Int ?? 0) > 0)
+    #expect(metrics["missed_triangle_hits"] as? Int == 0)
+    let tree = try Engine.baked(Project())
+    #expect(tree.levelCounts.count == tree.depth)
+    #expect(tree.levelCounts.reduce(0,+) == tree.nodes)
+}

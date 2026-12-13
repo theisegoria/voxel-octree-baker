@@ -16,6 +16,7 @@ public enum Engine {
       svo-bake demo --out demo.svo
       svo-bake bake <scene.gltf|scene.obj> [--cell-cm 2] [--fit] --out file.svo
       svo-bake inspect <file.svo> [--json]
+      svo-bake compare [scene.obj|scene.gltf|sample.svoproject] [--width 128] [--json]
       svo-bake render <file.svo> [--width 256] --out view.ppm
     """
 
@@ -31,7 +32,8 @@ public enum Engine {
                 ("Occupied cells", String(tree.leaves)),
                 ("Cell size", String(format:"%.2f cm",tree.cell * 100)),
                 ("Tree depth", String(tree.depth)),
-                ("Chunks", String(tree.chunks))
+                ("Chunks", String(tree.chunks)),
+                ("Nodes",String(tree.nodes)), ("Bytes",String(tree.bytes.count))
             ])
             view.octree = tree.bytes
             return view
@@ -97,12 +99,33 @@ public enum Engine {
     }
 
     public static func run(_ arguments: [String]) throws -> String {
-        guard let command = arguments.first, arguments.count >= 2 else { throw StudioError(help) }
+        if arguments.contains("--help") { return help }
+        guard let command = arguments.first, arguments.count >= 2 || command == "compare" else { throw StudioError(help) }
+        func format(_ data: [String:Any]) throws -> String {
+            if arguments.contains("--json") {
+                let result = try JSONSerialization.data(withJSONObject:data,options:[.prettyPrinted,.sortedKeys])
+                return String(decoding:result,as:UTF8.self)
+            }
+            return data.keys.sorted().map { key in
+                key.replacingOccurrences(of:"_",with:" ").capitalized + "\t" + String(describing:data[key]!)
+            }.joined(separator:"\n")
+        }
         func value(_ flag: String) throws -> String {
             guard let i = arguments.firstIndex(of: flag), i + 1 < arguments.count else { throw StudioError(help) }
             return arguments[i + 1]
         }
         switch command {
+        case "compare":
+            var project = Project()
+            if arguments.count > 1 && !arguments[1].hasPrefix("--") {
+                let url = URL(fileURLWithPath:arguments[1])
+                let bytes = try Data(contentsOf:url)
+                if url.pathExtension == Studio.projectExtension { project = try Project.read(bytes) }
+                else { project.inputName = url.lastPathComponent; project.input = bytes }
+            }
+            let width = arguments.contains("--width") ? Int(try value("--width")) : 128
+            guard let width, (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
+            return try format(DepthComparison.run(project,width:width))
         case "bake","demo":
             var project = Project()
             if command == "bake" {
@@ -121,12 +144,11 @@ public enum Engine {
         case "inspect", "render":
             let tree = try Octree(data: Data(contentsOf: URL(fileURLWithPath: arguments[1])))
             if command == "inspect" {
-                let object: [String:Any] = ["version":1, "depth":tree.depth, "nodes":tree.nodes,
+                let object: [String:Any] = ["version":1, "depth":tree.depth, "nodes":tree.nodes, "nodes_per_level":tree.levelCounts,
                                             "voxels":tree.leaves, "chunks":tree.chunks, "voxel_size_m":tree.cell,
                                             "bytes_per_voxel":Double(tree.bytes.count) / Double(tree.leaves),
                                             "origin_m":[tree.origin.x,tree.origin.y,tree.origin.z]]
-                let data = try JSONSerialization.data(withJSONObject: object,options: [.prettyPrinted,.sortedKeys])
-                return String(decoding:data,as:UTF8.self)
+                return try format(object)
             }
             let out = try value("--out")
             let width = arguments.contains("--width") ? Int(try value("--width")) : 256

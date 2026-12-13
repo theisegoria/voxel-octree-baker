@@ -13,13 +13,19 @@ struct Editor: View {
     let document: StudioDocument
     @Environment(\.undoManager) private var undo
     @State private var mode = 0
+    @State private var mesh = false
+    @State private var flight = false
+    @State private var eye = SIMD3<Float>(0.5,0.5,1.9)
+    @FocusState private var focused: Bool
+    private let displays = ["Shaded","Level","Normal","Chunks"]
+    private var meshMode: Bool { mesh && !document.project.isOctree }
     @State private var preview: StudioKit.Preview?
     @State private var revision = 0
     @State private var time = 0.25
     @State private var playing = false
     @State private var camera = Camera()
     @State private var dragStart: Camera?
-    @State private var inspector = true
+    @SceneStorage("showInspector") private var inspector = false
     @State private var importing = false
     @State private var failure: String?
     @State private var rendererFailure: String?
@@ -29,50 +35,58 @@ struct Editor: View {
     @AppStorage("metrics") private var showMetrics = true
     @AppStorage("hints") private var hints = true
 
-    private var request: Request { Request(project: document.project, mode: mode, time: time) }
+    private var request: Request { Request(project: document.project, mode: meshMode ? 0 : 4, time: time) }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: Studio.symbol).foregroundStyle(Color.studio).font(.title2)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(document.project.name).font(.headline).lineLimit(1)
-                    Text(document.project.inputName ?? Workspace.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing:10) {
+                if !document.project.isOctree {
+                    Toggle("Mesh",isOn:$mesh).toggleStyle(.button)
+                        .help("Switch to the editable cutaway mesh")
+                        .keyboardShortcut("m",modifiers:[.option,.command])
                 }
-                Spacer()
-                if document.project.isOctree {
-                    Label("Raycast",systemImage:"viewfinder")
+                if meshMode {
+                    Text("Cutaway preview").font(.headline)
                 } else {
-                Picker("Display", selection: $mode) {
-                    ForEach(Engine.modes, id: \.self) { title in
-                        Text(title).tag(Engine.modes.firstIndex(of: title) ?? 0)
-                    }
-                }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                    Picker("Display",selection:$mode) {
+                        ForEach(displays,id:\.self) { title in
+                            Text(LocalizedStringKey(title)).tag(displays.firstIndex(of:title) ?? 0)
+                        }
+                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
-            }.padding(.horizontal, 18).padding(.vertical, 12)
-            Divider()
-            stage
-            if let preview, !preview.curves.isEmpty {
-                Signals(data: preview.curves, labels: preview.labels, time: $time)
-                    .frame(height: 106).padding(.horizontal, 16).padding(.vertical, 10)
-                Divider()
-            }
+                Spacer(minLength:0)
+                if !meshMode {
+                    Toggle("Fly",systemImage:"airplane",isOn:$flight)
+                        .toggleStyle(.button).keyboardShortcut("f",modifiers:[.command,.option])
+                }
+            }.padding(.horizontal,12).padding(.top,8).controlSize(.small)
+            stage.clipShape(RoundedRectangle(cornerRadius:Theme.Radius.viewportPanel))
+                .padding(Theme.Spacing.content)
+                .focusable().focused($focused).focusEffectDisabled()
+                .onKeyPress(phases:[.down,.repeat]) { press in navigate(press) }
+                .onChange(of:flight) { _,enabled in
+                    if enabled { startFlight() }
+                    focused = true
+                }
+                .onChange(of:mesh) { _,enabled in if enabled { flight = false; inspector = true } }
             statusBar
         }
         .inspector(isPresented: $inspector) {
-            Controls(document: document)
+            Controls(document:document,metrics:preview?.metrics ?? [],mesh:meshMode)
                 .inspectorColumnWidth(min: 245, ideal: 285, max: 380)
         }
+        .navigationTitle(Studio.name)
+        .navigationSubtitle(document.project.inputName ?? document.project.name)
         .toolbar {
             if !Engine.inputExtensions.isEmpty {
                 Button("Import", systemImage: "square.and.arrow.down") { importing = true }
                     .help("Import " + Engine.inputExtensions.joined(separator: ", "))
                     .keyboardShortcut("i", modifiers: [.command, .shift])
             }
-            Button("Reset Camera", systemImage: "viewfinder") { camera = Camera() }
+            Button("Reset Camera", systemImage: "viewfinder") { reset() }
                 .keyboardShortcut("0", modifiers: .command)
             Button("Export", systemImage: "square.and.arrow.up", action: save)
-                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .primaryStudioAction().keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(exporting || failure != nil || preview == nil)
             Button("Inspector", systemImage: "sidebar.right") { inspector.toggle() }
         }
@@ -83,70 +97,99 @@ struct Editor: View {
             } catch { failure = error.localizedDescription }
         }
         .task(id: request) { await refresh(request) }
-        .task(id: playing) {
-            guard playing else { return }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
-                if !busy { time = (time + 0.01).truncatingRemainder(dividingBy: 1) }
+        .tint(Theme.accent)
+    }
+    private var forward: SIMD3<Float> {
+        let y = Float(camera.yaw), p = Float(camera.pitch)
+        return SIMD3(sin(y)*cos(p), -sin(p), -cos(y)*cos(p))
+    }
+    private func startFlight() { eye = SIMD3<Float>(repeating:0.5) - forward * 1.4 }
+    private func reset() { camera = Camera(); startFlight() }
+    private func navigate(_ press: KeyPress) -> KeyPress.Result {
+        guard press.modifiers.intersection([.command,.control,.option]).isEmpty else { return .ignored }
+        switch press.key {
+        case .leftArrow: camera.yaw -= 0.075
+        case .rightArrow: camera.yaw += 0.075
+        case .upArrow: camera.pitch = max(-1.55,camera.pitch - 0.075)
+        case .downArrow: camera.pitch = min(1.55,camera.pitch + 0.075)
+        default:
+            guard flight && !meshMode else { return .ignored }
+            let y = Float(camera.yaw), distance: Float = press.modifiers.contains(.shift) ? 0.12 : 0.035
+            let right = SIMD3<Float>(cos(y),0,sin(y))
+            switch press.characters.lowercased() {
+            case "w": eye += forward * distance
+            case "s": eye -= forward * distance
+            case "a": eye -= right * distance
+            case "d": eye += right * distance
+            case "e": eye.y += distance
+            case "q": eye.y -= distance
+            default: return .ignored
             }
         }
-        .tint(Color.studio)
+        return .handled
     }
-
     private var stage: some View {
         ZStack {
-            Color(white: 0.10)
+            Theme.viewportBackground
             if let preview {
                 Group {
                     if let tree = preview.octree {
-                        RayViewport(tree:tree, revision:revision, camera:camera) { rendererFailure = $0 }
+                        RayViewport(tree:tree,revision:revision,camera:camera,mode:mode,flight:flight,eye:eye) { rendererFailure = $0 }
                     } else {
                         Viewport(mesh:preview.mesh, revision:revision, camera:camera) { rendererFailure = $0 }
                     }
                 }
-                    .accessibilityLabel("\(document.project.name), \(preview.octree == nil ? Engine.modes[mode] : "Raycast")")
+                    .accessibilityLabel("\(document.project.name), \(preview.octree == nil ? "Mesh" : displays[mode])")
                     .gesture(DragGesture().onChanged { value in
+                        focused = true
                         let start = dragStart ?? camera
                         dragStart = start
                         camera.yaw = start.yaw + value.translation.width * 0.008
                         camera.pitch = max(-1.55, min(1.55, start.pitch + value.translation.height * 0.008))
                     }.onEnded { _ in dragStart = nil })
-                    .onTapGesture(count: 2) { camera = Camera() }
+                    .onTapGesture(count: 2) { reset() }
             }
             if let issue = rendererFailure ?? failure {
                 ContentUnavailableView("Preview unavailable", systemImage: "exclamationmark.triangle", description: Text(issue))
                     .preferredColorScheme(.dark)
             } else if preview == nil { ProgressView().controlSize(.large) }
         }
-        .overlay(alignment: .topLeading) {
-            if showMetrics, let preview, failure == nil {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(preview.metrics, id: \.0) { pair in
-                        HStack(spacing: 12) {
-                            Text(pair.0).foregroundStyle(.white.opacity(0.68))
-                            Text(pair.1).monospacedDigit().foregroundStyle(.white)
-                        }
-                    }
-                }
-                .font(.caption).padding(12)
-                .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10)).padding(14).allowsHitTesting(false)
+        .overlay(alignment:.topLeading) {
+            if showMetrics, preview != nil, failure == nil {
+                StudioHUD(text:flight ? "Fly camera" : "Orbit camera").padding(12).allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .bottomLeading) {
+        .overlay(alignment:.topTrailing) {
+            if showMetrics, preview?.octree != nil {
+                Text("Root chunk resident").font(.caption.bold()).foregroundStyle(Theme.accentLight)
+                    .padding(.horizontal,10).padding(.vertical,5).background(Theme.viewportPanel,in:Capsule()).padding(12)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment:.bottomLeading) {
             if hints, preview != nil, failure == nil {
-                Text("Drag to orbit  ·  Double-click to reset").font(.caption)
-                    .foregroundStyle(.white.opacity(0.65)).padding(14).allowsHitTesting(false)
+                StudioHUD(text:flight ? "WASD · Q/E height · Arrow keys to turn" : "Drag to orbit · Double-click to reset")
+                    .padding(12).allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment:.bottomTrailing) {
+            if mode == 1, !meshMode {
+                HStack(spacing:6) {
+                    Text("Near")
+                    LinearGradient(colors:[.cyan,.purple,.orange],startPoint:.leading,endPoint:.trailing)
+                        .frame(width:64,height:6).clipShape(Capsule())
+                    Text("Far")
+                }.font(.caption).foregroundStyle(Theme.hudText).padding(8).background(Theme.hudFill,in:Capsule())
+                    .padding(12).allowsHitTesting(false)
             }
         }
     }
 
     private var statusBar: some View {
         HStack(spacing: 12) {
-            if Workspace.animated {
-                Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") { playing.toggle() }
-                    .labelStyle(.iconOnly).keyboardShortcut(.space, modifiers: [])
-                Slider(value: $time, in: 0...1) { Text("Playback") }.frame(maxWidth: 220)
-                Text(time, format: .percent.precision(.fractionLength(0))).monospacedDigit()
+            if let preview, !busy, !exporting, !meshMode {
+                Text("\(preview.metrics.first?.1 ?? "") cells").monospacedDigit()
+                if preview.metrics.count > 2 { Text("Depth \(preview.metrics[2].1)") }
             }
             if busy || exporting { ProgressView().controlSize(.small) }
             if exporting { Text("Exporting…") }
@@ -216,6 +259,9 @@ private struct RayViewport: NSViewRepresentable {
     let tree: Data
     let revision: Int
     let camera: Camera
+    let mode: Int
+    let flight: Bool
+    let eye: SIMD3<Float>
     let onError: @MainActor (String) -> Void
 
     func makeCoordinator() -> RayRenderer { RayRenderer() }
@@ -244,6 +290,9 @@ private struct RayViewport: NSViewRepresentable {
             if renderer.mapping == nil { Task { @MainActor in onError("Unable to allocate the octree buffer.") } }
         }
         renderer.camera = camera
+        renderer.mode = mode
+        renderer.flight = flight
+        renderer.eye = eye
         view.needsDisplay = true
     }
 }
@@ -261,6 +310,9 @@ private final class RayView: MTKView {
 @MainActor private final class RayRenderer: NSObject, MTKViewDelegate {
     var revision = -1
     var camera = Camera()
+    var mode = 0
+    var flight = false
+    var eye = SIMD3<Float>.zero
     var mapping: MTLBuffer?
     private var queue: MTLCommandQueue?
     private var pipeline: MTLComputePipelineState?
@@ -279,10 +331,12 @@ private final class RayView: MTKView {
     func draw(in view: MTKView) {
         guard let mapping, let pipeline, let drawable = view.currentDrawable,
               let command = queue?.makeCommandBuffer(), let encoder = command.makeComputeCommandEncoder() else { return }
-        var uniforms = SIMD4<Float>(Float(camera.yaw),Float(camera.pitch),Float(camera.zoom),0)
+        var uniforms = SIMD4<Float>(Float(camera.yaw),Float(camera.pitch),Float(camera.zoom),Float(mode))
+        var position = SIMD4<Float>(eye,flight ? 1 : 0)
         encoder.setComputePipelineState(pipeline)
         encoder.setBuffer(mapping,offset:0,index:0)
         encoder.setBytes(&uniforms,length:16,index:1)
+        encoder.setBytes(&position,length:16,index:2)
         encoder.setTexture(drawable.texture,index:0)
         let size = MTLSize(width:drawable.texture.width,height:drawable.texture.height,depth:1)
         encoder.dispatchThreads(size,threadsPerThreadgroup:MTLSize(width:8,height:8,depth:1))

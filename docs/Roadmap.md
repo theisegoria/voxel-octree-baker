@@ -8,6 +8,6 @@ A `.svoproject` project is a versioned JSON document with the tool identifier, a
 
 These are targets for continued development. A passing demo covers only the included fixture.
 
-1. Verify thin walls, sparse traversal and depth against independent references.
-2. Measure resident and streamed memory on large scenes.
+1. Expand the [triangle comparison](Engine.md) beyond the current orthographic positive-Z view.
+2. Evaluate multi-entry caches against the measured single-subtree file-backed reader on larger scenes.
 3. Evaluate compressed leaves and irradiance import.

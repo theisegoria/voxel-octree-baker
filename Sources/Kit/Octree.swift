@@ -19,6 +19,7 @@ struct Octree {
     let nodes: Int
     let leaves: Int
     let chunks: Int
+    let levelCounts: [Int]
     let cell: Float
     let origin: V3
     var attributeStart: Int { 128 + nodes * 8 }
@@ -109,11 +110,13 @@ struct Octree {
             l += data.word(at + 20)
         }
         guard n == nodes, l == leaves else { throw invalid }
+        var counts = [Int](repeating:0,count:depth)
         var seen = [Bool](repeating: false, count: nodes)
         var used = [Bool](repeating: false, count: leaves)
         func validate(_ node: Int, _ level: Int) throws {
             guard !seen[node] else { throw invalid }
             seen[node] = true
+            counts[level] += 1
             let at = 128 + node * 8
             let mask = data[at], leaf = level == depth - 1
             let first = data.word(at + 4), end = first + mask.nonzeroBitCount
@@ -127,6 +130,7 @@ struct Octree {
         }
         try validate(0, 0)
         guard !seen.contains(false), !used.contains(false) else { throw invalid }
+        self.levelCounts = counts
         self.depth = depth
         self.nodes = nodes
         self.leaves = leaves
