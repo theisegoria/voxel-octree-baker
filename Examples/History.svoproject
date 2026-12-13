@@ -1,0 +1,34 @@
+{"suite":{"createdWith":"0.1.0","format":"studio.project","history":{"head":{"activeSHA256":"62594859f1897c457daf29976661a1308b9d3c099ead90e8bd09c0cbabef8ae4","base":{"bytes":195,"parts":["322cc651e7761f38bcc97c519dd1d90ddbc31ba3df2339f3ceb34db67b5eff8c"],"references":[],"sha256":"322cc651e7761f38bcc97c519dd1d90ddbc31ba3df2339f3ceb34db67b5eff8c"},"budget":2147483648,"cursor":3,"highWater":4,"journalSHA256":"571b6f42db433514115b91c9575c25a28c06c8e76ef9729ddb3fc48366ceaf44","lineHashes":["2e132ff2df0ea8db3c96491b6541039456d9ad62418a8a91d6a99e3e04d88a73","131cad53efb51075e9721405b6b1cfbea0ed151df25d288df5be8952e696aa8e","40b5765a6606adbbe46a8106440e0f390a52cb7dc2d85cb25452ae25b7f4e7bd","498639e9f6ec11a50d92db26f8f97b1e10248b820da60a3f5116fda3a2e43519"],"original":{"bytes":195,"parts":["322cc651e7761f38bcc97c519dd1d90ddbc31ba3df2339f3ceb34db67b5eff8c"],"references":[],"sha256":"322cc651e7761f38bcc97c519dd1d90ddbc31ba3df2339f3ceb34db67b5eff8c"},"stepCount":4},"journal":"{\"after\":{\"bytes\":204,\"parts\":[\"24c1b02afe6f44b190d9644cd70088e7bd97c6883048d8cfa2e72c61f72196bd\"],\"references\":[],\"sha256\":\"24c1b02afe6f44b190d9644cd70088e7bd97c6883048d8cfa2e72c61f72196bd\"},\"before\":{\"bytes\":195,\"parts\":[\"322cc651e7761f38bcc97c519dd1d90ddbc31ba3df2339f3ceb34db67b5eff8c\"],\"references\":[],\"sha256\":\"322cc651e7761f38bcc97c519dd1d90ddbc31ba3df2339f3ceb34db67b5eff8c\"},\"op\":\"Fill the aqueduct interior\",\"params\":{},\"seq\":1}\n{\"after\":{\"bytes\":349,\"parts\":[\"f9507099d162e40767470c8a0cc755610621af7446261e2f7f3d2f12b46cc27e\"],\"references\":[],\"sha256\":\"f9507099d162e40767470c8a0cc755610621af7446261e2f7f3d2f12b46cc27e\"},\"before\":{\"bytes\":204,\"parts\":[\"24c1b02afe6f44b190d9644cd70088e7bd97c6883048d8cfa2e72c61f72196bd\"],\"references\":[],\"sha256\":\"24c1b02afe6f44b190d9644cd70088e7bd97c6883048d8cfa2e72c61f72196bd\"},\"op\":\"Cut a recess in the right pillar\",\"params\":{},\"seq\":2}\n{\"after\":{\"bytes\":507,\"parts\":[\"62594859f1897c457daf29976661a1308b9d3c099ead90e8bd09c0cbabef8ae4\"],\"references\":[],\"sha256\":\"62594859f1897c457daf29976661a1308b9d3c099ead90e8bd09c0cbabef8ae4\"},\"before\":{\"bytes\":349,\"parts\":[\"f9507099d162e40767470c8a0cc755610621af7446261e2f7f3d2f12b46cc27e\"],\"references\":[],\"sha256\":\"f9507099d162e40767470c8a0cc755610621af7446261e2f7f3d2f12b46cc27e\"},\"op\":\"Paint the left pillar with chalk\",\"params\":{},\"seq\":3}\n{\"after\":{\"bytes\":662,\"parts\":[\"e7d2e4f1094618fd44cbd4268b2353f65b7f724d6dc0c420af5a9466cc7823c7\"],\"references\":[],\"sha256\":\"e7d2e4f1094618fd44cbd4268b2353f65b7f724d6dc0c420af5a9466cc7823c7\"},\"before\":{\"bytes\":507,\"parts\":[\"62594859f1897c457daf29976661a1308b9d3c099ead90e8bd09c0cbabef8ae4\"],\"references\":[],\"sha256\":\"62594859f1897c457daf29976661a1308b9d3c099ead90e8bd09c0cbabef8ae4\"},\"op\":\"Add a slate cap to the arch\",\"params\":{},\"seq\":4}\n","objects":{"24c1b02afe6f44b190d9644cd70088e7bd97c6883048d8cfa2e72c61f72196bd":"ewogICJmb3JtYXQiOiAiaW8uZ2l0aHViLnRoZWlzZWdvcmlhLnZveGVsb2N0cmVlYmFrZXIiLAogICJuYW1lIjogIkFxdWVkdWN0IiwKICAic29saWQiOiB0cnVlLAogICJ2YWx1ZXMiOiB7CiAgICAiY2VsbCI6IDIsCiAgICAiY2xpcCI6IDEsCiAgICAiZml0IjogMCwKICAgICJnYXAiOiAwLAogICAgInNjYWxlIjogMQogIH0sCiAgInZlcnNpb24iOiAxCn0K","322cc651e7761f38bcc97c519dd1d90ddbc31ba3df2339f3ceb34db67b5eff8c":"ewogICJmb3JtYXQiIDogImlvLmdpdGh1Yi50aGVpc2Vnb3JpYS52b3hlbG9jdHJlZWJha2VyIiwKICAibmFtZSIgOiAiQXF1ZWR1Y3QiLAogICJ2YWx1ZXMiIDogewogICAgImNlbGwiIDogMiwKICAgICJjbGlwIiA6IDEsCiAgICAiZml0IiA6IDAsCiAgICAiZ2FwIiA6IDAsCiAgICAic2NhbGUiIDogMQogIH0sCiAgInZlcnNpb24iIDogMQp9","62594859f1897c457daf29976661a1308b9d3c099ead90e8bd09c0cbabef8ae4":"ewogICJlZGl0cyI6IFsKICAgIHsKICAgICAgImNlbnRlciI6IFsKICAgICAgICAwLjM4LAogICAgICAgIDAuMywKICAgICAgICAwLjE2CiAgICAgIF0sCiAgICAgICJvcGVyYXRpb24iOiAiY3V0IiwKICAgICAgInJhZGl1cyI6IDAuMDY1CiAgICB9LAogICAgewogICAgICAiY2VudGVyIjogWwogICAgICAgIC0wLjM4LAogICAgICAgIDAuMjIsCiAgICAgICAgMC4xNgogICAgICBdLAogICAgICAibWF0ZXJpYWwiOiAiY2hhbGsiLAogICAgICAib3BlcmF0aW9uIjogInBhaW50IiwKICAgICAgInJhZGl1cyI6IDAuMTIKICAgIH0KICBdLAogICJmb3JtYXQiOiAiaW8uZ2l0aHViLnRoZWlzZWdvcmlhLnZveGVsb2N0cmVlYmFrZXIiLAogICJuYW1lIjogIkFxdWVkdWN0IiwKICAic29saWQiOiB0cnVlLAogICJ2YWx1ZXMiOiB7CiAgICAiY2VsbCI6IDIsCiAgICAiY2xpcCI6IDEsCiAgICAiZml0IjogMCwKICAgICJnYXAiOiAwLAogICAgInNjYWxlIjogMQogIH0sCiAgInZlcnNpb24iOiAxCn0K","e7d2e4f1094618fd44cbd4268b2353f65b7f724d6dc0c420af5a9466cc7823c7":"ewogICJlZGl0cyI6IFsKICAgIHsKICAgICAgImNlbnRlciI6IFsKICAgICAgICAwLjM4LAogICAgICAgIDAuMywKICAgICAgICAwLjE2CiAgICAgIF0sCiAgICAgICJvcGVyYXRpb24iOiAiY3V0IiwKICAgICAgInJhZGl1cyI6IDAuMDY1CiAgICB9LAogICAgewogICAgICAiY2VudGVyIjogWwogICAgICAgIC0wLjM4LAogICAgICAgIDAuMjIsCiAgICAgICAgMC4xNgogICAgICBdLAogICAgICAibWF0ZXJpYWwiOiAiY2hhbGsiLAogICAgICAib3BlcmF0aW9uIjogInBhaW50IiwKICAgICAgInJhZGl1cyI6IDAuMTIKICAgIH0sCiAgICB7CiAgICAgICJjZW50ZXIiOiBbCiAgICAgICAgMCwKICAgICAgICAwLjcwNSwKICAgICAgICAwCiAgICAgIF0sCiAgICAgICJtYXRlcmlhbCI6ICJzbGF0ZSIsCiAgICAgICJvcGVyYXRpb24iOiAiYWRkLWJveCIsCiAgICAgICJyYWRpdXMiOiAwLjA2NQogICAgfQogIF0sCiAgImZvcm1hdCI6ICJpby5naXRodWIudGhlaXNlZ29yaWEudm94ZWxvY3RyZWViYWtlciIsCiAgIm5hbWUiOiAiQXF1ZWR1Y3QiLAogICJzb2xpZCI6IHRydWUsCiAgInZhbHVlcyI6IHsKICAgICJjZWxsIjogMiwKICAgICJjbGlwIjogMSwKICAgICJmaXQiOiAwLAogICAgImdhcCI6IDAsCiAgICAic2NhbGUiOiAxCiAgfSwKICAidmVyc2lvbiI6IDEKfQo=","f9507099d162e40767470c8a0cc755610621af7446261e2f7f3d2f12b46cc27e":"ewogICJlZGl0cyI6IFsKICAgIHsKICAgICAgImNlbnRlciI6IFsKICAgICAgICAwLjM4LAogICAgICAgIDAuMywKICAgICAgICAwLjE2CiAgICAgIF0sCiAgICAgICJvcGVyYXRpb24iOiAiY3V0IiwKICAgICAgInJhZGl1cyI6IDAuMDY1CiAgICB9CiAgXSwKICAiZm9ybWF0IjogImlvLmdpdGh1Yi50aGVpc2Vnb3JpYS52b3hlbG9jdHJlZWJha2VyIiwKICAibmFtZSI6ICJBcXVlZHVjdCIsCiAgInNvbGlkIjogdHJ1ZSwKICAidmFsdWVzIjogewogICAgImNlbGwiOiAyLAogICAgImNsaXAiOiAxLAogICAgImZpdCI6IDAsCiAgICAiZ2FwIjogMCwKICAgICJzY2FsZSI6IDEKICB9LAogICJ2ZXJzaW9uIjogMQp9Cg=="}},"projectId":"B3BE523F-0033-4B4C-A5C5-AF7161656654","references":[],"schemaVersion":1,"tool":"svo-bake","toolFormatVersion":1},
+  "edits": [
+    {
+      "center": [
+        0.38,
+        0.3,
+        0.16
+      ],
+      "operation": "cut",
+      "radius": 0.065
+    },
+    {
+      "center": [
+        -0.38,
+        0.22,
+        0.16
+      ],
+      "material": "chalk",
+      "operation": "paint",
+      "radius": 0.12
+    }
+  ],
+  "format": "io.github.theisegoria.voxeloctreebaker",
+  "name": "Aqueduct",
+  "solid": true,
+  "values": {
+    "cell": 2,
+    "clip": 1,
+    "fit": 0,
+    "gap": 0,
+    "scale": 1
+  },
+  "version": 1
+}

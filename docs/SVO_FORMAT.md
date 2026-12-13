@@ -20,6 +20,65 @@ cli="$(swift build --show-bin-path)/svo-bake"
 
 The `recipe` command saves a normal source project with embedded mesh bytes. Append more edits by passing the saved project as input and a new project as output. The same `--solid` and repeatable `--edit` options work with `bake`, `demo` and `compare`. An edit enables solid mode. Each argument has the form `operation,x,y,z,radius`. For add, add-box or paint you can append `,amber`, `,slate` or `,chalk`. Comparison uses the original triangles as its depth reference. A deliberate opening can produce missed triangle hits. The report separates surface cells, cells filled before edits, counts removed, added and painted across operations, and final occupancy.
 
+## Portable scene recipes
+
+A `.svobake` is a small, external-scene recipe for the CLI. Keep it alongside its OBJ or embedded glTF 2.0 scene, or put the scene in a subfolder and move the full tree together. The [sample recipe](../Examples/Cube.svobake) uses [Cube.obj](../Examples/Cube.obj) at 5 cm, cuts a sphere, adds a slate box and paints a chalk inset. It produces 8,475 occupied cells.
+
+Use `resolve` to make a self-contained `.svoproject` for the native editor. The recipe keeps a stable UUID and the SHA-256 of exactly one scene. Its own format version is independent of SVOB and SVOE. The recipe has no undo journal. Resolution creates a new editor document, without the recipe envelope. Existing `.svoproject` files can still be baked directly.
+
+### Reproduce the sample
+
+Run these commands from the checkout root.
+
+```sh
+swift build -j 3
+cli="$(swift build --show-bin-path)/svo-bake"
+mkdir -p build
+work="$(mktemp -d "$PWD/build/portable.XXXXXXXX")"
+cp Examples/Cube.obj Examples/Cube.svobake "$work/"
+"$cli" inspect "$work/Cube.svobake" --json
+"$cli" bake "$work/Cube.svobake" --out "$work/Recipe.svo"
+"$cli" resolve "$work/Cube.svobake" --out "$work/Edited.svoproject"
+"$cli" bake "$work/Edited.svoproject" --out "$work/Embedded.svo"
+"$cli" bake "$work/Cube.obj" --cell-cm 5 --solid \
+  --edit cut,0.5,0.5,0.95,0.33 --edit add-box,0.5,0.5,0.745,0.14,slate \
+  --edit paint,0.5,0.5,0.89,0.07,chalk --out "$work/Direct.svo"
+cmp "$work/Recipe.svo" "$work/Embedded.svo"
+cmp "$work/Recipe.svo" "$work/Direct.svo"
+```
+
+Both comparisons should be silent. The three outputs have SHA-256 `f2a350a51c28697123d260f9a0b979cae20def11067109967e852499f50fc05a` on the supplied CPU fixture.
+
+### Pack, inspect and relink
+
+Use the same working folder to make a clean solid recipe, apply the example's ordered operations through SVOE, then convert the self-contained editor document back to an external recipe.
+
+```sh
+"$cli" pack "$work/Cube.obj" --cell-cm 5 --scale 1 --solid --out "$work/Base.svobake"
+"$cli" edit-log "$work/Cube.svobake" --out "$work/Changes.svoedits"
+"$cli" replay "$work/Base.svobake" "$work/Changes.svoedits" --expect-count 3 --out "$work/Replay.svo"
+cmp "$work/Direct.svo" "$work/Replay.svo"
+"$cli" pack "$work/Edited.svoproject" --scene "$work/Cube.obj" --out "$work/Converted.svobake"
+cp "$work/Cube.obj" "$work/Replacement.obj"
+"$cli" relink "$work/Converted.svobake" --scene "$work/Replacement.obj" --out "$work/Relinked.svobake"
+"$cli" inspect "$work/Relinked.svobake" --json
+```
+
+`pack` creates a new identity. For an existing editor project the named source must match its embedded mesh byte for byte. Packing an OBJ or glTF directly also accepts `--fit`, `--cpu` or `--gpu`, and repeated `--edit` arguments. The `recipe` command also selects this format when its output ends in `.svobake`. A recipe can be used as input to `compare`, `edit-log`, `append` and `replay`.
+
+`inspect` reports `current`, `changed`, `missing` or `unsafe`. Even a comment changes the source hash. A stale, missing or unsafe scene blocks resolution and baking. After reviewing a new scene, run `relink` with the file to accept, even if its name stayed the same. Relinking validates the replacement using the saved options, preserves the UUID, requires the same scene kind and writes a new recipe. Keep the previous recipe until its replacement is checked. Portable outputs require fresh paths.
+
+### JSON layout and limits
+
+| Field | Meaning |
+| --- | --- |
+| `format`, `version` | `io.github.theisegoria.voxeloctreebaker.recipe`, integer 1 |
+| `suite` | `studio.project` schema 1, UUID `projectId`, tool `svo-bake`, `toolFormatVersion` 1, `createdWith` version and one reference |
+| `suite.references[0]` | Role `scene`, kind `obj` or `gltf`, relative path and lowercase SHA-256 of the source bytes |
+| `options` | `cellCM` in 0.5–100, `sourceScale` in 0.001–4, Boolean `fit` and `solid`, `surface` set to `cpu` or `metal` and up to 128 ordered `edits` with the editor's operation and material semantics |
+
+Recipes are limited to 512 KiB and scenes to 256 MiB. Use local regular files. Absolute stored paths, parent traversal, links, hidden files and credential paths are rejected. Only the selected mesh is referenced. Embedded glTF buffers are required. OBJ sidecars, terrain folders, procedural demos and baked SVOB files cannot act as portable scene sources. Viewer settings are omitted. Choosing a Metal surface still leaves solid filling and edits on the CPU.
+
 ## Binary edit logs
 
 **Inspector → Solid interiors → Save Log** writes the current edits to a new `.svoedits` file. Keep the original solid `.svoproject`. **Replay Log** validates the source and the resulting occupancy before changing the document. Undo restores the previous list. Replay accepts a clean source or a source whose existing edits are a matching prefix. It replaces that prefix with the full list exactly once. Conflicting edits are rejected.

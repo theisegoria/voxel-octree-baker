@@ -64,6 +64,24 @@ mkdir -p build
 
 [Engine guide](docs/Engine.md) · [Runtime](Runtime) · [Architecture and roadmap](docs/Roadmap.md) · [Contributing](CONTRIBUTING.md) · [Packaging](docs/Release.md)
 
+## Project history
+
+After an edit, choose **Keep History** to save undo and redo with the `.svoproject` file. Use **Project History** in the toolbar to inspect edits, change the storage limit or relink a moved asset. Save history in the editable viewer document. The smaller [portable bake recipe](docs/SVO_FORMAT.md) keeps a relative mesh path and SHA-256 without a journal. Try [Cube.svobake](Examples/Cube.svobake) beside [Cube.obj](Examples/Cube.obj).
+
+Open a writable copy of [History.svoproject](Examples/History.svoproject) to try it. Three edits are active. Choose **Edit → Redo** for “Add a slate cap to the arch”, then undo to return to the saved state.
+
+A project with history may contain deleted data. Use the [history commands](docs/STUDIO_PROJECT.md) to make a clean copy of the current content before sharing.
+
+```sh
+mkdir -p build
+work=$(mktemp -d "$PWD/build/history-demo.XXXXXXXX")
+swift build -c release --product svo-bake
+cli=.build/release/svo-bake
+"$cli" history init Examples/Sample.svoproject --out "$work/Working.svoproject"
+"$cli" history verify "$work/Working.svoproject"
+"$cli" history extract "$work/Working.svoproject" --out "$work/Current.svoproject"
+```
+
 ## Send to Game
 
 Use **Send to Game** (⌥⌘L) to publish a snapshot into a local development channel. The [Studio Link guide](docs/STUDIOLINK.md) covers optional sending after save, file transfer and host acknowledgements. This tool supports `.svo` octrees and `.svoedits` edit logs. An edit log needs a compatible solid source recipe. Check the base size, checksum and expected sequence before replay.

@@ -1,0 +1,58 @@
+{
+  "format" : "io.github.theisegoria.voxeloctreebaker.recipe",
+  "options" : {
+    "cellCM" : 5,
+    "edits" : [
+      {
+        "center" : [
+          0.5,
+          0.5,
+          0.95
+        ],
+        "operation" : "cut",
+        "radius" : 0.33
+      },
+      {
+        "center" : [
+          0.5,
+          0.5,
+          0.745
+        ],
+        "material" : "slate",
+        "operation" : "add-box",
+        "radius" : 0.14
+      },
+      {
+        "center" : [
+          0.5,
+          0.5,
+          0.89
+        ],
+        "material" : "chalk",
+        "operation" : "paint",
+        "radius" : 0.07
+      }
+    ],
+    "fit" : false,
+    "solid" : true,
+    "sourceScale" : 1,
+    "surface" : "cpu"
+  },
+  "suite" : {
+    "createdWith" : "0.1.0",
+    "format" : "studio.project",
+    "projectId" : "990E985F-DD22-4B39-AAE5-EF73400B3483",
+    "references" : [
+      {
+        "kind" : "obj",
+        "path" : "Cube.obj",
+        "role" : "scene",
+        "sha256" : "6c57dd9f004367c1a19c366d87aada7345a4cb72dc4e05bf623b7dfbc61045df"
+      }
+    ],
+    "schemaVersion" : 1,
+    "tool" : "svo-bake",
+    "toolFormatVersion" : 1
+  },
+  "version" : 1
+}

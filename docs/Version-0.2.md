@@ -38,7 +38,7 @@ Check every column to half a voxel of the source height, verify each depth’s m
 
 ## Shared suite work
 
-The transport and benchmark utilities originate in the local `studio-suite` project. This tool includes its own copies and builds independently. The proposed persistent history remains separate.
+Transport, benchmark and history code comes from the local `studio-suite` project. This tool includes its own copies and builds independently.
 
 ### 0.2-S1 · Local live link
 
@@ -56,14 +56,18 @@ The standalone `studio-bench` command emits deterministic Markdown and standalon
 
 Check every injected shift of at least four noise units on seeded histories. Target fewer than 1% false alarms across 100 noise-only series of 50 runs. Report misses and false alarms before adopting the rule. Test machine isolation, a single changed hash, absent metrics and renames via an alias map and byte-identical board regeneration.
 
-### 0.2-S3 · Portable bake recipes
+### 0.2-S3 · Project history
 
-Keep the existing `.svoproject` document and viewer. Introduce an optional `.svobake` recipe containing a relative scene path, hash and options. Apply the envelope to this recipe only. The recipe has no undo journal. The append-only `.svoedits` stream records runtime changes separately. Validate recipe round trips, stale sources and equal output to a direct CLI bake.
+**Available in the source preview.** The [portable project format](STUDIO_PROJECT.md) stores an optional versioned history block in each `.svoproject` document. The window’s undo manager and `svo-bake history` operate on the same saved cursor. The first edit offers to keep history. File links use relative paths and SHA-256 checks. Editing after undo discards the redo branch.
 
-Specify `STUDIO_PROJECT.md` with `studio.project` schema 1, project UUID, tool, tool format version, creating version and references by kind, role, relative path and SHA-256 of the file or folder manifest. Use CryptoKit for hashes. Identify stale references and offer explicit relinking.
+Save history in the editable viewer document. The smaller [portable bake recipe](SVO_FORMAT.md) keeps a relative mesh path and SHA-256 without a journal. Try [Cube.svobake](../Examples/Cube.svobake) beside [Cube.obj](../Examples/Cube.obj).
+
+The local history covers edits that change the document. A separate CLI export or training run is independent. Record an external model or dataset explicitly with a file or manifest reference. Updating a reference is an undoable action. The linked asset stays intact.
 
 ## Migration and release evidence
 
-Write format specifications before changing writers. Generate small golden fixtures with the existing project and asset writers. Load them in new readers, check equivalent results with optional sections absent and reject malformed lengths and unsupported versions. `Project.read` in [Types.swift](../Sources/Kit/Types.swift) currently requires `version == 1`. Preserve v1 projects unchanged and run them through both readers.
+The history schema has its own version. Existing readers still see their usual fields and tool format version. Test each reader against the included plain sample and an upgraded copy. Older writers can drop unknown fields on save. To keep the original project, use `history extract --original` with a fresh output path. For an inspection folder, use `history unpack`.
+
+Run `./script/test_history.sh` for CLI checks or pass both the new and old executable paths to compare readers. Run `STUDIO_HISTORY_LONG=1 swift test -c release --filter projectHistoryReplay` for 1,000 sequences of 50 edits. Each sequence checks intermediate payloads through undo, redo and reopening. The short suite checks corruption, partial journal recovery, pruning and unchanged source files after failed edits. The shared sources and tests are pinned in `script/studio-project-1.0.sha256`.
 
 Run the [release checks](Release.md), app and CLI fixtures, portable runtime tests and applicable hardware gates. Publish measured comparisons including failed targets, skipped gates and exact blockers. Keep the simpler reference as default when an approximation loses. List the pinned suite revision and observed feature status alongside the benchmark results. For comparisons needing an empirical limit, measure first and then allow 20% deterioration in the relevant direction. Keep hardware observations specific to the machine tested.

@@ -18,7 +18,15 @@ public enum Engine {
       svo-bake recipe <folder.terrain> [--dig x,z,cm] --out ground.svoproject
       svo-bake compare <folder.terrain|ground.svoproject> [--dig x,z,cm] [--json]
       Terrain digs are repeatable. Mesh-only options do not apply to direct terrain imports.
-      Surface path for bake, demo, compare and recipe: --gpu or --cpu (default CPU).
+      Surface path for bake, demo, compare, pack and recipe: --gpu or --cpu (default CPU).
+      Mesh scale: --scale 0.001...4 (default 1).
+      svo-bake pack <scene.obj|scene.gltf> [--cell-cm 5] [--solid] [--edit op,x,y,z,r] --out <new.svobake>
+      svo-bake pack <source.svoproject> --scene <matching.obj|matching.gltf> --out <new.svobake>
+      svo-bake inspect <recipe.svobake> [--json]
+      svo-bake resolve <recipe.svobake> --out <new.svoproject>
+      svo-bake relink <recipe.svobake> --scene <replacement.obj|replacement.gltf> --out <new.svobake>
+      svo-bake bake <recipe.svobake> --out <new.svo>
+      Portable recipes also work with compare, edit-log, append and replay.
       svo-bake recipe <scene.obj|scene.gltf|source.svoproject> --solid [--edit cut,x,y,z,r] --out edited.svoproject
       Solid options for bake, demo, compare and recipe: --solid, repeatable --edit op,x,y,z,r in metres.
       Operations: cut, add, paint, cut-box, add-box. A box uses r as the half-extent.
@@ -187,7 +195,7 @@ public enum Engine {
             guard !(gpu && cpu) else { throw StudioError("Choose either --gpu or --cpu.") }
             if project.isTerrain {
                 guard !gpu, !arguments.contains("--fit"), !arguments.contains("--edit"),
-                      !arguments.contains("--solid"), !arguments.contains("--width") else {
+                      !arguments.contains("--solid"), !arguments.contains("--width"), !arguments.contains("--scale") else {
                     throw StudioError("Terrain columns use the CPU. Choose --cell-cm or --dig instead of mesh controls.")
                 }
                 var digs = project.terrainDigs ?? []
@@ -203,6 +211,12 @@ public enum Engine {
             if gpu || cpu {
                 guard !project.isOctree else { throw StudioError("A baked octree has no triangle surface to process.") }
                 project.metal = gpu ? true : nil
+            }
+            if arguments.contains("--scale") {
+                guard !project.isOctree, let scale = Double(try value("--scale")), (0.001...4).contains(scale) else {
+                    throw StudioError("Use --scale between 0.001 and 4 on a source mesh.")
+                }
+                project["scale"] = scale
             }
             if arguments.contains("--cell-cm") {
                 guard let cm = Double(try value("--cell-cm")), (0.5...100).contains(cm) else { throw StudioError(help) }
@@ -235,6 +249,10 @@ public enum Engine {
             return out
         }
         func load(_ input: URL) throws -> Project {
+            if input.pathExtension.lowercased() == "svobake" {
+                let url = PortableRecipe.location(input.path)
+                return try PortableRecipe.load(url).resolve(at:url)
+            }
             if input.pathExtension.lowercased() == "terrain" {
                 return try TerrainSource.importing(input,into:Project())
             }
@@ -245,11 +263,42 @@ public enum Engine {
             project.input = bytes
             return project
         }
+        let portableOutput = command == "recipe" && arguments.firstIndex(of:"--out").map {
+            $0+1 < arguments.count && arguments[$0+1].lowercased().hasSuffix(".svobake")
+        } == true
+        if command == "pack" || portableOutput {
+            let input = PortableRecipe.location(arguments[1])
+            let embedded = input.pathExtension.lowercased() == Studio.projectExtension
+            var values: Set<String> = ["--out","--cell-cm","--scale","--edit"]
+            if embedded { values.insert("--scene") }
+            try validateFlags(after:2,values:values,switches:["--solid","--fit","--cpu","--gpu"])
+            let scene = try embedded ? PortableRecipe.location(value("--scene")) : input
+            var settings = try embedded ? load(input) : Project()
+            try applyGridOptions(&settings)
+            let out = try value("--out")
+            try PortableRecipe.pack(scene:scene,settings:settings,matchingEmbedded:embedded,to:PortableRecipe.location(out))
+            return out
+        }
         switch command {
+        case "relink","resolve":
+            try validateFlags(after:2,values:command == "relink" ? ["--out","--scene"] : ["--out"],switches:[])
+            let input = PortableRecipe.location(arguments[1]), out = try value("--out")
+            let recipe = try PortableRecipe.load(input), output = PortableRecipe.location(out)
+            if command == "relink" {
+                try recipe.relink(scene:PortableRecipe.location(value("--scene")),to:output)
+            } else {
+                guard output.pathExtension.lowercased() == Studio.projectExtension else {
+                    throw StudioError("Resolve to a new .svoproject file.")
+                }
+                let source = try recipe.resolve(at:input)
+                _ = try grid(source,preview:false)
+                try EditLog.publish(source.encoded(),to:output)
+            }
+            return out
         case "edit-log", "append", "replay":
             let input = URL(fileURLWithPath:arguments[1])
-            guard input.pathExtension.lowercased() == Studio.projectExtension else {
-                throw StudioError("Use a solid .svoproject source recipe. Baked .svo files are read-only.")
+            guard [Studio.projectExtension,"svobake"].contains(input.pathExtension.lowercased()) else {
+                throw StudioError("Use a solid .svoproject or .svobake recipe. Baked .svo files are read-only.")
             }
             let creating = command == "edit-log"
             guard creating || (arguments.count >= 4 && !arguments[2].hasPrefix("--")) else { throw StudioError(help) }
@@ -299,7 +348,7 @@ public enum Engine {
                 project = try load(url)
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width","--edit","--dig"],switches:["--fit","--json","--solid","--gpu","--cpu"])
+                              values:["--cell-cm","--width","--edit","--dig","--scale"],switches:["--fit","--json","--solid","--gpu","--cpu"])
             try applyGridOptions(&project)
             if project.isTerrain { return try format(TerrainColumns(project).comparison()) }
             let width = arguments.contains("--width") ? Int(try value("--width")) : 128
@@ -311,11 +360,18 @@ public enum Engine {
                 let input = URL(fileURLWithPath: arguments[1])
                 project = try load(input)
             }
-            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--dig"],switches:["--fit","--solid","--gpu","--cpu"])
+            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--dig","--scale"],switches:["--fit","--solid","--gpu","--cpu"])
             try applyGridOptions(&project)
             let out = try destination()
             let url = URL(fileURLWithPath: out)
-            if command == "recipe" {
+            if command != "demo" && arguments[1].lowercased().hasSuffix(".svobake") {
+                let expected = command == "recipe" ? Studio.projectExtension : "svo"
+                guard url.pathExtension.lowercased() == expected else {
+                    throw StudioError("Use a new .\(expected) destination.")
+                }
+                let snapshot = try baked(project).bytes
+                try EditLog.publish(command == "recipe" ? project.encoded() : snapshot,to:url)
+            } else if command == "recipe" {
                 guard url.pathExtension == Studio.projectExtension, !project.isOctree else {
                     throw StudioError("Save an editable mesh recipe to a .svoproject path.")
                 }
@@ -330,6 +386,10 @@ public enum Engine {
             try validateFlags(after:2,values:command == "render" ? ["--out","--width"] : [],
                               switches:command == "inspect" ? ["--json"] : [])
             let input = URL(fileURLWithPath:arguments[1])
+            if command == "inspect", input.pathExtension.lowercased() == "svobake" {
+                let url = PortableRecipe.location(arguments[1])
+                return try format(PortableRecipe.load(url).inspection(at:url))
+            }
             if command == "inspect", input.pathExtension.lowercased() == "svoedits" {
                 let log = try EditLog.read(input)
                 let records: [[String:Any]] = log.edits.enumerated().map { i, edit in
