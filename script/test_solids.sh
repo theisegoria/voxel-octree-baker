@@ -72,6 +72,23 @@ if cmp -s "$out/brick.svo" "$out/plain.svo"; then echo "The brick brush changed 
 before="$(shasum -a 256 "$out/test.svoedits")"
 if "$cli" append "$base" "$out/test.svoedits" "${brush[@]}" 2>/dev/null; then echo "Appended a brick to a version 1 log." >&2; exit 1; fi
 [[ "$(shasum -a 256 "$out/test.svoedits")" == "$before" ]]
+# Partitioned solids and edit logs reproduce the single-pass bytes. The base cube is seven levels deep.
+"$cli" bake "$base" --partitioned --out "$out/plain-partitioned.svo"
+cmp "$out/plain.svo" "$out/plain-partitioned.svo"
+"$cli" bake "$base" "${paint[@]}" --partitioned --out "$out/full-partitioned.svo"
+cmp "$out/full.svo" "$out/full-partitioned.svo"
+"$cli" bake "$base" "${brush[@]}" --edit cut-capsule,0.42,0.44,0.5,0.58,0.56,0.5,0.2 --out "$out/carved.svo"
+"$cli" bake "$base" "${brush[@]}" --edit cut-capsule,0.42,0.44,0.5,0.58,0.56,0.5,0.2 --partitioned --out "$out/carved-partitioned.svo"
+cmp "$out/carved.svo" "$out/carved-partitioned.svo"
+"$cli" recipe Examples/Cube.obj --solid --cell-cm 1.5 --partitioned --out "$out/partitioned.svoproject"
+"$cli" replay "$out/partitioned.svoproject" "$out/brick.svoedits" --expect-count 2 --out "$out/brick-partitioned.svo"
+cmp "$out/brick.svo" "$out/brick-partitioned.svo"
+# A solid past the two-million-cell limit of the single pass, with a cut.
+if "$cli" bake Examples/Cube.obj --solid --cell-cm 0.625 --out "$out/large.svo" 2>/dev/null; then echo "Baked four million cells in one pass." >&2; exit 1; fi
+"$cli" bake Examples/Cube.obj --solid --cell-cm 0.625 --partitioned --out "$out/large.svo"
+[[ "$("$cli" inspect "$out/large.svo" --json | plutil -extract voxels raw -o - -)" == 4173281 ]]
+"$cli" bake Examples/Cube.obj --solid --cell-cm 0.625 --partitioned --edit cut,0.5,0.5,0.5,0.3 --out "$out/large-cut.svo"
+[[ "$("$cli" compare Examples/Cube.obj --solid --cell-cm 0.625 --partitioned --edit cut,0.5,0.5,0.5,0.3 --width 64 --json | plutil -extract occupied_cells raw -o - -)" == "$("$cli" inspect "$out/large-cut.svo" --json | plutil -extract voxels raw -o - -)" ]]
 (cd "$out"; shasum -a 256 *.svo *.svoedits) > "$run/hashes.log"
 xcrun clang++ -std=c++23 -O2 -Wall -Wextra -Werror Tests/Runtime/solid.cpp -o "$out/solid"
 "$out/solid" "$out/direct.svo" "$out/capsule.svo" "$out/plain.svo" "$out/paint.svo" | tee "$run/portable.log"

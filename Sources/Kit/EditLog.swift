@@ -74,7 +74,7 @@ struct EditLog: Sendable {
         let edits = project.edits ?? []
         try Task.checkCancellation()
         // Never publish operations that cannot produce a valid occupied tree.
-        _ = try Engine.grid(project,preview:false)
+        try Engine.checkBake(project)
         var data = Data("SVOE".utf8)
         data.putLE(UInt32(edits.contains(where:{ $0.operation.isBrick }) ? 2 : 1))
         data.putLE(targetCRC)
@@ -335,7 +335,7 @@ extension Engine {
 
     public static func replayEditLog(_ url: URL, onto source: Project, expected: Int? = nil) throws -> Project {
         let project = try EditLog.read(url).checkedProject(source,expected:expected)
-        _ = try grid(project,preview:false)
+        try checkBake(project)
         return project
     }
 }

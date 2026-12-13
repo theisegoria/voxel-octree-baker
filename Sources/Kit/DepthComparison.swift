@@ -94,14 +94,14 @@ struct DepthComparison {
             result["metal_batches"] = grid.gpuBatches
             result["cpu_boundary_checks"] = checked
         }
-        if let grid, let stats = grid.solidStats {
+        if let stats = partitioned?.1.solid ?? grid?.solidStats {
             result["reference"] = "original_triangles"
             result["surface_cells"] = stats.shell
             result["interior_cells"] = stats.filled
             result["removed_cells"] = stats.removed
             result["added_cells"] = stats.added
             result["painted_cells"] = stats.painted
-            result["occupied_cells"] = grid.cells.count
+            result["occupied_cells"] = tree.leaves
         }
         if !errors.isEmpty {
             result["mean_absolute_depth_m"] = errors.reduce(0,+) / Float(errors.count)

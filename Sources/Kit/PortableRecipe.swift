@@ -167,7 +167,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
                 throw StudioError("The external scene must exactly match the mesh embedded in the source project.")
             }
         }
-        _ = try Engine.grid(project,preview:false)
+        try Engine.checkBake(project)
         try EditLog.publish(encoded(),to:output)
     }
 

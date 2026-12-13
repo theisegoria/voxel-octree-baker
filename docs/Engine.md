@@ -105,7 +105,7 @@ The nine warm measurements alternate backend order and include surface construct
 
 ## Partitioned CPU bakes
 
-A surface shell above two million cells needs the partitioned baker. In the inspector, enable **Partitioned CPU bake** for an editable mesh. The optional `partitioned` Boolean is saved in the source project. Leaving it out reproduces the original project bytes. The CLI offers `--partitioned` for demo, bake, recipe and compare.
+A surface shell or a solid above two million cells needs the partitioned baker, and so does a terrain above eight million. In the inspector, enable **Partitioned CPU bake** for an editable mesh. The optional `partitioned` Boolean is saved in the source project. Leaving it out reproduces the original project bytes. The CLI offers `--partitioned` for demo, bake, recipe, compare and stream. It combines with `--solid`, `--edit` and `--brick`, and a partitioned solid recipe works with `edit-log`, `append` and `replay`. It also applies to [terrain columns and distance bricks](#partitioned-terrain-columns-and-distance-bricks).
 
 ```sh
 swift build -c release -j 3 --product svo-bake
@@ -115,6 +115,7 @@ mkdir -p build
 "$cli" demo --cell-cm 0.5 --partitioned --out build/partitioned.svo
 cmp build/single.svo build/partitioned.svo
 "$cli" compare --cell-cm 0.5 --partitioned --json
+"$cli" bake Examples/Cube.obj --solid --cell-cm 0.625 --partitioned --edit cut,0.5,0.5,0.5,0.3 --out build/carved.svo
 swift test -j 3 --filter partitioned
 ```
 
@@ -128,11 +129,73 @@ The file format is unchanged and has no partition marker. A reader cannot tell w
 | Occupied cells | 2,000,000 | Bounded by the 4 GiB file |
 | Candidate box tests | 75,000,000 | 4,800,000,000 |
 | Triangle and block pairs | Not used | 64,000,000 |
-| Cells resident during the surface pass | All | 32,768 |
+| Cells resident during the surface pass | All | 32,768, or 39,304 with a cut in the edit log |
+| Solid column crossings | 4,000,000 per closed shell | 256,000,000 in total |
+| Filled span cells plus edit bounds | 75,000,000 | 4,800,000,000 |
 
-The partitioned path covers CPU surface shells. It rejects Metal surface generation, solid interiors and edits, triangle refinement, terrain columns and baked input. The 1,024-cell axis limit comes from the ten-level tree and is not lifted. The ray preview and `compare` assemble the tree in memory and stop above 24 million leaves. Export from the Mesh view or with `svo-bake bake` for larger scenes. The viewer still keeps a whole opened file resident.
+The partitioned path covers CPU surface shells, solid interiors, the edit log, terrain columns and distance bricks. It rejects Metal surface generation, triangle refinement and baked input. The 1,024-cell axis limit comes from the ten-level tree and is not lifted. The ray preview and `compare` assemble the tree in memory and stop above 24 million leaves. Export from the Mesh view or with `svo-bake bake` for larger scenes. The viewer still keeps a whole opened file resident.
 
 The [regression tests](../Tests/KitTests/PartitionedTests.swift) compare 48 seeded scenes at depths six through ten, with faces that cross many blocks, coincident reversed faces, a degenerate face, a source scale and Fit. Every file matched the single-pass bytes and candidate count. A 600-cell cube is rejected by the single-pass baker. Its streamed tree held 2,160,002 leaves, and 60,000 sampled cells matched direct per-cell triangle tests for occupancy and attribute bytes.
+
+### Partitioned solids and edit logs
+
+`--solid` fills closed meshes block by block. The connected shells are found once from the whole triangle list, as in the single pass. Each triangle is also binned by the 32 × 32 column tiles under its projection. For a tile, the baker scan-converts those triangles with the single-pass arithmetic, sorts the crossings of every column by shell, height and triangle, and pairs them into spans. One pass over all tiles checks that every column has an even number of crossings per shell, charges the budget and marks the blocks a span enters. An interior block holds no triangle, so this mark is the only reason it is baked. The spans of a tile are rebuilt for each block above it and fill the cells the shell left empty, the first shell and the lowest span first. More than two million crossings in one tile are sorted in halves of the tile, down to single columns, so memory does not follow the scene.
+
+The edit log then runs over each block in log order: sphere, cube and capsule cuts, additions and paint, roughness, and the brick brushes of log version 2. A cell's occupancy after any edit depends on that cell alone. A cut also turns the normal of each surviving face neighbour, and that neighbour may lie in the next block. When the log holds a cut, a block is therefore baked with a one-cell margin, 34 cells per side at depth ten. The margin supplies the neighbours' occupancy and is not written. Cells are visited in the single-pass order inside the block. An addition marks every block its bounds touch, since it can occupy a block the mesh left empty. A block the edits empty is dropped. A log that removes every cell is rejected, as in the single pass.
+
+The [tests](../Tests/KitTests/PartitionedTests.swift) compare 24 seeded scenes of overlapping, nested, turned and axis-aligned closed boxes at depths six through ten, and the solid aqueduct, against the single-pass bytes and counts. Six of them sort forty crossings at a time to force the column split. Thirty more scenes add logs of four to sixteen edits that together use all fourteen operations, remove whole shells and add far from the mesh. Every file was identical. `edit-log`, `replay`, `compare` and `stream` on a partitioned recipe matched their single-pass results. A solid cube 160 cells wide is rejected by the single pass. Its partitioned file held 4,173,281 leaves, and 40,000 sampled cells matched direct tests. With a cut, a box and a painted capsule it held 3,723,833 leaves, and 40,000 sampled interior cells matched the three shapes.
+
+The solid counts, the interior materials of a [version 2 stream](SVO_FORMAT.md) and local repainting come from the same pass. Brush budgets for later paint strokes start from the partitioned budget. The inspector allows **Partitioned CPU bake** together with **Solid interiors**; only **Metal surface bake** turns it off.
+
+| Scene | Occupied cells | File bytes | Single pass | Partitioned |
+| --- | ---: | ---: | ---: | ---: |
+| Solid cube, 120 cells per side | 1,771,561 | 16,979,248 | 1.46 s, 512 MB | 0.33 s, 18.8 MB |
+| The same with seven edits | 1,593,015 | 15,315,480 | 1.01 s, 507 MB | 0.57 s, 17.4 MB |
+| Solid aqueduct at 5 mm | 1,529,526 | 14,196,544 | 0.83 s, 266 MB | 0.26 s, 14.3 MB |
+| Solid cube, 160 cells per side | 4,173,281 | 38,498,312 | Over the limit | 0.68 s, 18.1 MB |
+| Solid aqueduct, scale 2 at 5 mm | 11,774,668 | 108,259,384 | Over the limit | 1.76 s, 28.8 MB |
+| Solid cube, 400 cells per side | 64,481,201 | 590,701,520 | Over the limit | 10.06 s, 92.0 MB |
+| The same with seven edits | 58,902,797 | 539,959,176 | Over the limit | 12.94 s, 83.3 MB |
+
+The first three rows are medians of three runs and their two files were identical. The other rows are single runs. The seven edits are a sphere cut, an added box, a painted capsule, a roughness sphere, a capsule cut and both brick brushes. Peak memory is the peak footprint in megabytes of 10⁶ bytes, measured as below. For the 400-cell cube the resident set peaked at 171 MB. About 74 MB of the footprint is the validator's per-node and per-leaf flags, and the rest of the resident set is mostly mapped file pages. The bake itself stays under 20 MB.
+
+### Partitioned terrain columns and distance bricks
+
+`--partitioned` also applies to a `.terrain` bundle, with `--dig` for height columns or `--sdf` for distance bricks, and to a project saved from one. Both sources feed the block writer of the mesh path, so the file is the one their own encoders write, including the TRN1 or TRV1 provenance. A tree of depth six or less still uses those encoders directly.
+
+```sh
+"$cli" bake Examples/Crater.terrain --cell-cm 1 --dig 3,2,100 --partitioned --out build/crater-1cm.svo
+"$cli" bake Examples/Hollow.terrain --sdf --cell-cm 25 --partitioned --out build/hollow.svo
+"$cli" compare Examples/Hollow.terrain --sdf --cell-cm 25 --partitioned --json
+```
+
+For height columns the column tops and their height mip are built as before. They hold one 16-bit value per column, at most 2 MB, and do not grow with the leaf count. A block is baked when the mip shows a column rising into it, the test the one-pass encoder applies at level five. Its cells and materials come straight from the column tops. The eight-million-leaf limit becomes the 4 GiB file limit.
+
+For distance bricks the lattice of stored codes is built as before and keeps its 48-million-node limit. The one-pass encoder then lists the Morton key of every solid voxel. The partitioned baker samples one block at a time with the same integer interpolation and keeps no key list, so the 64-million-sample and eight-million-leaf limits no longer apply. The tree depth depends on the highest solid layer, which a scan from the top finds first. Both paths keep the 1,024-cell axis limit.
+
+| Limit | One pass | Partitioned |
+| --- | ---: | ---: |
+| Terrain column leaves | 8,000,000 | Bounded by the 4 GiB file |
+| Distance brick lattice nodes | 48,000,000 | 48,000,000 |
+| Distance brick voxel samples | 64,000,000 | 1,024 per axis |
+| Distance brick leaves | 8,000,000 | Bounded by the 4 GiB file |
+
+The tests compare eleven column bakes with the one-pass bytes: the Crater fixture from 100 cm to 2 cm, with and without digs, and a generated 200 m terrain with a bare patch at 100, 50 and 20 cm, the last a ten-level tree. A generated 100 m terrain at 25 cm holds 8,809,232 leaves, which the one-pass encoder rejects. Its streamed tree was walked in full against the source columns. The [distance brick tests](../Tests/KitTests/VolumeTests.swift) compare the Hollow fixture and a generated ball at 100, 50 and 25 cm, six bakes, with the one-pass bytes. At 12.5 cm the ball needs 106 million samples and holds 11,867,960 leaves. Its streamed tree matched the analytic ball and ground on 87,952 sampled voxels. Saved projects, `compare` and `stream` agreed with the one-pass results.
+
+| Source | Leaves | File bytes | One pass | Partitioned |
+| --- | ---: | ---: | ---: | ---: |
+| Crater columns at 2 cm | 3,000,000 | 27,630,984 | 0.04 s, 58.8 MB | 0.18 s, 14.1 MB |
+| Crater columns at 1 cm with a dig | 23,000,000 | 210,481,728 | Over the limit | 1.34 s, 38.0 MB |
+| 256 m terrain at 100 cm | 1,312,204 | 12,157,760 | 0.02 s, 31.6 MB | 0.10 s, 13.2 MB |
+| 256 m terrain at 50 cm | 10,497,676 | 96,288,840 | Over the limit | 0.75 s, 28.0 MB |
+| 256 m terrain at 25 cm | 83,960,864 | 768,548,464 | Over the limit | 5.53 s, 119 MB |
+| Hollow bricks at 25 cm | 3,280,804 | 30,121,840 | 0.32 s, 137 MB | 0.38 s, 16.5 MB |
+| 128 m cavern bricks at 50 cm | 2,882,400 | 26,438,072 | 0.39 s, 104 MB | 0.30 s, 13.6 MB |
+| 128 m cavern bricks at 25 cm | 23,059,451 | 211,075,024 | Over the limit | 2.73 s, 43.6 MB |
+
+Rows with both columns are medians of three runs, except the cavern at 50 cm, and their files were identical. The others are single runs. The 256 m terrain has heights from 5 to 35 m. The cavern is a generated 129-sample bundle with sloping ground near 20 m and a 14 m spherical cavity in 85 dense bricks. Neither is checked in. For the two largest brick and column bakes that still fit in memory, `compare --partitioned` walked the whole tree: the cavern at 25 cm had no extra and no missing cells against the floating-point reference, and the terrain at 50 cm matched every column. The one-pass column encoder is the faster of the two where it fits, since it never sorts or tests cells. In the 84-million-leaf row about 96 MB of the footprint is the validator's flags and the resident set peaked at 221 MB.
+
+### Surface measurements
 
 These Release measurements are from one Apple M5 with 24 GB, using `/usr/bin/time -l` on `svo-bake bake`. They include process startup, OBJ parsing, validation and disk output. The first row is the median of three runs and the others are single runs. Peak memory is the reported peak footprint. The scenes are a 10 m cube, and 30 nested cubes spaced 10 cm apart.
 
@@ -158,7 +221,7 @@ cli="$(swift build --show-bin-path)/svo-bake"
 ./script/test_terrain.sh
 ```
 
-`bake`, `recipe` and `compare` accept a bundle or a saved project. Repeat `--dig x,z,cm` for up to 512 cuts. Terrain comparison walks the serialized octree and checks occupancy, per-depth material codes and maximum height error against the source columns. The original positive-Z triangle comparison remains available for mesh inputs.
+`bake`, `recipe` and `compare` accept a bundle or a saved project. Repeat `--dig x,z,cm` for up to 512 cuts. The encoder stops above eight million leaves. Add [`--partitioned`](#partitioned-terrain-columns-and-distance-bricks) for larger terrains. Terrain comparison walks the serialized octree and checks occupancy, per-depth material codes and maximum height error against the source columns. The original positive-Z triangle comparison remains available for mesh inputs.
 
 ### Caves and overhangs
 
@@ -192,7 +255,7 @@ A voxel is solid when the trilinear field at its centre is zero or negative. The
 
 Every solid voxel becomes a leaf, as with terrain columns. Colour comes from the material slot of the voxel's own node: slot 0 ground (0.35, 0.46, 0.25), then (0.58, 0.44, 0.32), (0.29, 0.35, 0.39) and (0.72, 0.64, 0.49) repeating for layer slots, the same swatches as the bundle's mesh. A carving layer colours the cave walls it exposes. The normal is the field gradient at that node by central differences, or +Y where the field is saturated. The header carries [volume provenance](SVO_FORMAT.md#optional-terrain-provenance).
 
-The saved project embeds the manifest, the ground raster and the three volume members, and checks their sizes and CRCs against the manifest again on every open. It does not embed the mesh, strata, water or scatter. Digs, solid shape edits, edit logs, source scale, Fit, Metal and partitioned surface bakes do not apply. Edit the layers in Terrain Studio and export again. Limits are 48 million lattice nodes, 64 million voxel samples, eight million leaves and 1024 cells per axis. A project written this way is rejected by earlier versions of this tool with a missing terrain source error.
+The saved project embeds the manifest, the ground raster and the three volume members, and checks their sizes and CRCs against the manifest again on every open. It does not embed the mesh, strata, water or scatter. Digs, solid shape edits, edit logs, source scale, Fit and Metal do not apply. Edit the layers in Terrain Studio and export again. Limits are 48 million lattice nodes, 64 million voxel samples, eight million leaves and 1024 cells per axis. [`--partitioned`](#partitioned-terrain-columns-and-distance-bricks) lifts the sample and leaf limits and writes the same bytes. A saved project may carry the `partitioned` flag, which builds before this change reject. A project written this way is rejected by earlier versions of this tool with a missing terrain source error.
 
 [Hollow.terrain](../Examples/Hollow.terrain) is a 248 KB bundle written by Terrain Studio's own exporter and accepted by its `volume-check`. It comes from [Hollow.terrainproject](../Examples/Hollow.terrainproject), a 65-sample procedural terrain, and the four layers in [Hollow.json](../Examples/Hollow.json): a round outcrop, a box ledge, a tunnel and a chamber at a 2 m volume cell, stored as 15 dense bricks. Regenerate it with `terrain-studio volume Hollow.terrainproject --rules Hollow.json --out Hollow.terrain`.
 

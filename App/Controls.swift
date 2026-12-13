@@ -41,8 +41,8 @@ struct Controls: View {
                         var next = document.project
                         next.partitioned = enabled ? true : nil
                         document.change(next, undo: undo, name: String(localized: "Change surface path"))
-                    })).disabled(document.project.metal == true || document.project.solid == true)
-                    Text("Bakes one block of cells at a time and streams the export, for surfaces above two million cells. The file matches the single-pass bake.")
+                    })).disabled(document.project.metal == true)
+                    Text("Bakes one block of cells at a time and streams the export, for surface and solid bakes above two million cells. The file matches the single-pass bake.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     SolidControls(document:document)
                     ForEach(Engine.controls.filter { mesh || ($0.key != "gap" && $0.key != "clip") }) { control in
@@ -183,7 +183,6 @@ private struct SolidControls: View {
             Toggle("Solid interiors",isOn:Binding(get: { document.project.solid == true }, set:{ enabled in
                 update("Solid interiors") {
                     $0.solid = enabled ? true : nil
-                    if enabled { $0.partitioned = nil }
                 }
             }))
             if document.project.solid == true {

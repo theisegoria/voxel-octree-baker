@@ -7,7 +7,7 @@ public struct PartitionedReport: Sendable, Equatable {
     public let leaves: Int
     public let nodes: Int
     public let chunks: Int
-    /// Depth-five Morton blocks that received at least one triangle reference.
+    /// Depth-five Morton blocks that were baked, whether or not they kept a cell.
     public let partitions: Int
     public let candidates: Int
     /// Triangle and partition pairs held in the bin table.
@@ -15,6 +15,8 @@ public struct PartitionedReport: Sendable, Equatable {
     /// Most cells resident at once, the occupancy of the fullest partition.
     public let largestPartition: Int
     public let bytes: Int
+    /// Solid counts over the whole grid. Nil for a surface shell.
+    let solid: SolidStats?
 }
 
 /// CPU surface bake that holds one depth-five Morton block of cells at a time.
@@ -30,28 +32,57 @@ enum PartitionedBake {
     static let referenceLimit = 64_000_000
     /// Leaves an in-memory result may hold. Larger scenes go straight to a file.
     static let residentLeafLimit = 24_000_000
+    /// Filled span cells plus edit bounds, 64 single-pass budgets.
+    static let solidBudget = 4_800_000_000
+    /// Column crossings over all shells, 64 single-pass shell budgets.
+    static let crossingLimit = 256_000_000
+    /// Crossings sorted together. A window of columns holding more is split.
+    static let crossingBatch = 2_000_000
 
     private static func check(_ project: Project) throws {
-        guard !project.isTerrain, !project.isOctree else {
-            throw StudioError("Partitioned bakes need a source triangle mesh.")
+        guard !project.isOctree else {
+            throw StudioError("Partitioned bakes need a mesh or terrain source, not a baked file.")
         }
-        guard project.solid != true, project.metal != true else {
-            throw StudioError("Partitioned bakes use the CPU surface path. Turn off Solid interiors and Metal surface bake.")
+        guard project.metal != true else {
+            throw StudioError("Partitioned bakes use the CPU. Turn off Metal surface bake.")
         }
+    }
+
+    private static func bake(_ project: Project, spools: URL?, leafLimit: Int?, dry: Bool = false,
+                             emit: (Data) throws -> Void) throws -> PartitionedReport {
+        try check(project)
+        if project.isVolume {
+            return try VolumeField(project, partitioned: true).partitioned(spools: spools, leafLimit: leafLimit, dry: dry, emit: emit)
+        }
+        if project.isTerrain {
+            return try TerrainColumns(project, leafLimit: .max).partitioned(spools: spools, leafLimit: leafLimit, dry: dry, emit: emit)
+        }
+        let solid = project.solid == true
+        return try run(Triangle.scene(project), size: Float(project["cell"]) / 100, scale: Float(project["scale"]),
+                       fit: project["fit"] > 0.5, solid: solid, edits: solid ? project.edits ?? [] : [],
+                       spools: spools, leafLimit: leafLimit, dry: dry, emit: emit)
     }
 
     /// Assemble the snapshot in memory. Intended for previews, comparisons and tests.
     static func data(_ project: Project) throws -> (Data, PartitionedReport) {
-        try check(project)
-        return try data(Triangle.scene(project), size: Float(project["cell"]) / 100, scale: Float(project["scale"]),
-                        fit: project["fit"] > 0.5)
+        var bytes = Data()
+        let report = try bake(project, spools: nil, leafLimit: residentLeafLimit) { bytes.append($0) }
+        return (bytes, report)
     }
 
-    static func data(_ source: [Triangle], size: Float, scale: Float = 1, fit: Bool = false) throws -> (Data, PartitionedReport) {
+    static func data(_ source: [Triangle], size: Float, scale: Float = 1, fit: Bool = false,
+                     solid: Bool = false, edits: [VolumeEdit] = [],
+                     batch: Int = crossingBatch) throws -> (Data, PartitionedReport) {
         var bytes = Data()
-        let report = try run(source, size: size, scale: scale, fit: fit, spools: nil,
-                             leafLimit: residentLeafLimit) { bytes.append($0) }
+        let report = try run(source, size: size, scale: scale, fit: fit, solid: solid, edits: edits, spools: nil,
+                             leafLimit: residentLeafLimit, dry: false, batch: batch) { bytes.append($0) }
         return (bytes, report)
+    }
+
+    /// Run the whole bake and keep nothing. Checks that a recipe yields an occupied tree of any size.
+    @discardableResult
+    static func validate(_ project: Project) throws -> PartitionedReport {
+        try bake(project, spools: nil, leafLimit: nil, dry: true) { _ in }
     }
 
     /// Stream the snapshot to `url`. The finished file is validated through a
@@ -75,8 +106,7 @@ enum PartitionedBake {
         let report: PartitionedReport
         do {
             defer { try? handle.close() }
-            report = try run(Triangle.scene(project), size: Float(project["cell"]) / 100, scale: Float(project["scale"]),
-                             fit: project["fit"] > 0.5, spools: folder.appendingPathComponent(stem), leafLimit: nil) { block in
+            report = try bake(project, spools: folder.appendingPathComponent(stem), leafLimit: nil) { block in
                 pending.append(block)
                 if pending.count >= 1 << 20 {
                     try autoreleasepool { try handle.write(contentsOf: pending) }
@@ -104,14 +134,16 @@ enum PartitionedBake {
         return report
     }
 
-    /// Append-only byte store, in memory or in a hidden sibling of the output.
+    /// Append-only byte store: in memory, in a hidden sibling of the output, or counted and dropped.
     private final class Spool {
         private(set) var count = 0
         private var memory = Data()
         private let handle: FileHandle?
+        private let discard: Bool
 
-        init(_ url: URL?) throws {
-            if let url {
+        init(_ url: URL?, discard: Bool) throws {
+            self.discard = discard
+            if let url, !discard {
                 guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
                     throw StudioError("Cannot create the bake in this folder. Choose a writable local folder.")
                 }
@@ -122,6 +154,7 @@ enum PartitionedBake {
 
         func append(_ data: Data) throws {
             count += data.count
+            if discard { return }
             memory.append(data)
             if handle != nil, memory.count >= 1 << 20 { try flush() }
         }
@@ -177,22 +210,159 @@ enum PartitionedBake {
         [mask, leaf ? mask : 0, 0, 0] + (0..<4).map { UInt8(truncatingIfNeeded: first >> ($0 * 8)) }
     }
 
-    private static func run(_ source: [Triangle], size: Float, scale: Float, fit: Bool, spools: URL?, leafLimit: Int?,
+    /// Builds an SVOB version 1 file from depth-five blocks delivered in Morton
+    /// order. It reproduces `Octree.encode`: the six resident levels first, then
+    /// one subtree per occupied block. Subtree nodes and attributes are spooled,
+    /// so the writer never holds the whole tree.
+    final class Assembler {
+        let depth: Int
+        private let nodeSpool, leafSpool: Spool
+        private let leafLimit: Int?
+        private var prefixes = [Int](), heads = [(mask: UInt8, first: Int)](), entries = [[Int]]()
+        private(set) var leaves = 0, largest = 0
+
+        /// `depth` must exceed six. A dry assembler counts and stores nothing.
+        init(depth: Int, spools: URL?, leafLimit: Int?, dry: Bool) throws {
+            self.depth = depth
+            self.leafLimit = leafLimit
+            nodeSpool = try Spool(spools.map { URL(fileURLWithPath: $0.path + ".nodes") }, discard: dry)
+            leafSpool = try Spool(spools.map { URL(fileURLWithPath: $0.path + ".leaves") }, discard: dry)
+        }
+
+        /// Append the subtree below resident node `block`. `keys` are the block's
+        /// occupied cells as ascending Morton keys within it. `attribute` returns
+        /// the eight leaf bytes of a key, first byte lowest.
+        func add(_ block: Int, _ keys: [Int], _ attribute: (Int) -> UInt64) throws {
+            if keys.isEmpty { return }
+            largest = max(largest, keys.count)
+            if let leafLimit, leaves + keys.count > leafLimit {
+                throw StudioError("This partitioned scene is too large to hold in memory. Export it from the Mesh view or with svo-bake bake.")
+            }
+            let depth = depth, nodeBase = nodeSpool.count / 8, leafBase = leaves
+            var nodes = Data(), attributes = Data()
+            attributes.reserveCapacity(keys.count * 8)
+            func populate(_ level: Int, _ range: Range<Int>, _ slot: Int?) -> (UInt8, Int) {
+                let leaf = level == depth - 1
+                let start = leaf ? leafBase + attributes.count / 8 : nodeBase + nodes.count / 8
+                let shift = (depth - level - 1) * 3
+                var at = range.lowerBound, mask: UInt8 = 0
+                var children = [(Range<Int>, Int)]()
+                while at < range.upperBound {
+                    let first = at, prefix = keys[at] >> shift
+                    mask |= 1 << (prefix & 7)
+                    repeat { at += 1 } while at < range.upperBound && keys[at] >> shift == prefix
+                    if leaf {
+                        var word = attribute(keys[first]).littleEndian
+                        withUnsafeBytes(of: &word) { attributes.append(contentsOf: $0) }
+                    } else {
+                        children.append((first..<at, nodes.count))
+                        nodes.append(contentsOf: repeatElement(UInt8(0), count: 8))
+                    }
+                }
+                if let slot { nodes.replaceSubrange(slot..<(slot + 8), with: PartitionedBake.node(mask, leaf: leaf, first: start)) }
+                for child in children { _ = populate(level + 1, child.0, child.1) }
+                return (mask, start)
+            }
+            let head = populate(5, keys.indices, nil)
+            prefixes.append(block)
+            heads.append((head.0, head.1))
+            entries.append([block, 5, nodeBase, nodes.count / 8, leafBase, attributes.count / 8])
+            leaves += attributes.count / 8
+            try nodeSpool.append(nodes)
+            try leafSpool.append(attributes)
+            guard 128 + nodeSpool.count + leaves * 8 <= Int(UInt32.max) else { throw Self.tooLarge }
+        }
+        private static let tooLarge = StudioError("Partitioned bake exceeds the 4 GiB limit of SVOB version 1. Increase cell size.")
+
+        /// Emit the file. `header` receives the node, leaf and chunk counts and returns the 128 header bytes.
+        func finish(header: (Int, Int, Int) -> Data, emit: (Data) throws -> Void) throws -> (nodes: Int, chunks: Int, bytes: Int) {
+            // Resident levels zero through five over the occupied block prefixes.
+            let prefixes = prefixes
+            var resident = Data(), slots = [Int](repeating: 0, count: prefixes.count)
+            func allocate() -> Int {
+                resident.append(contentsOf: repeatElement(UInt8(0), count: 8))
+                return resident.count / 8 - 1
+            }
+            func top(_ level: Int, _ range: Range<Int>, _ index: Int) {
+                let start = resident.count / 8, shift = (4 - level) * 3
+                var at = range.lowerBound, mask: UInt8 = 0
+                var children = [(Range<Int>, Int)]()
+                while at < range.upperBound {
+                    let first = at, prefix = prefixes[at] >> shift
+                    mask |= 1 << (prefix & 7)
+                    repeat { at += 1 } while at < range.upperBound && prefixes[at] >> shift == prefix
+                    children.append((first..<at, allocate()))
+                }
+                resident.replaceSubrange((index * 8)..<(index * 8 + 8), with: PartitionedBake.node(mask, leaf: false, first: start))
+                for child in children {
+                    if level == 4 { slots[child.0.lowerBound] = child.1 } else { top(level + 1, child.0, child.1) }
+                }
+            }
+            top(0, prefixes.indices, allocate())
+            let residentCount = resident.count / 8
+            for (i, head) in heads.enumerated() {
+                resident.replaceSubrange((slots[i] * 8)..<(slots[i] * 8 + 8),
+                                         with: PartitionedBake.node(head.mask, leaf: false, first: residentCount + head.first))
+            }
+            let nodeCount = residentCount + nodeSpool.count / 8, chunks = entries.count + 1
+            let total = 128 + (nodeCount + leaves) * 8 + chunks * 24
+            guard total <= Int(UInt32.max) else { throw Self.tooLarge }
+            try emit(header(nodeCount, leaves, chunks))
+            try emit(resident)
+            let offset = UInt32(residentCount)
+            try nodeSpool.replay { block in
+                block.withUnsafeMutableBytes { raw in
+                    for at in stride(from: 0, to: raw.count, by: 8) where raw[at + 1] == 0 {
+                        let first = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: at + 4, as: UInt32.self))
+                        raw.storeBytes(of: (first + offset).littleEndian, toByteOffset: at + 4, as: UInt32.self)
+                    }
+                }
+                try emit(block)
+            }
+            try leafSpool.replay { try emit($0) }
+            var directory = PartitionedBake.words([0, 0, 0, residentCount, 0, 0])
+            for entry in entries {
+                directory.append(PartitionedBake.words([entry[0], entry[1], residentCount + entry[2], entry[3], entry[4], entry[5]]))
+            }
+            try emit(directory)
+            return (nodeCount, chunks, total)
+        }
+    }
+
+    private struct Hit {
+        let z: Double
+        let index, column: UInt32
+    }
+
+    private static func run(_ source: [Triangle], size: Float, scale: Float, fit: Bool, solid: Bool, edits: [VolumeEdit],
+                            spools: URL?, leafLimit: Int?, dry: Bool, batch: Int = crossingBatch,
                             emit: (Data) throws -> Void) throws -> PartitionedReport {
         let frame = try GridFrame(source, size: size, limit: 1024, scale: scale, fit: fit)
         let depth = frame.depth
         guard depth > 6 else {
             // A tree this shallow is one resident chunk of at most 262,144 cells.
-            let grid = try Grid(source, size: size, limit: 1024, scale: scale, fit: fit)
+            let grid = try Grid(source, size: size, limit: 1024, scale: scale, fit: fit, solid: solid, edits: edits)
             let bytes = Octree.encode(grid)
             let tree = try Octree(data: bytes)
             try emit(bytes)
             return PartitionedReport(depth: depth, leaves: tree.leaves, nodes: tree.nodes, chunks: tree.chunks,
                                      partitions: 1, candidates: grid.candidates, references: source.count,
-                                     largestPartition: tree.leaves, bytes: bytes.count)
+                                     largestPartition: tree.leaves, bytes: bytes.count, solid: grid.solidStats)
         }
-        let levels = depth - 5, side = 1 << levels, local = (1 << (3 * levels)) - 1
-        func blocks(_ range: ClosedRange<Int>) -> ClosedRange<Int> { (range.lowerBound >> levels)...(range.upperBound >> levels) }
+        typealias D = SIMD3<Double>
+        let levels = depth - 5, side = 1 << levels, local = (1 << (3 * levels)) - 1, last = frame.maxCoord
+        if solid { try VolumeEdit.validate(edits) }
+        let shapes = edits.map { EditShape($0, origin: frame.base, cell: frame.cell, side: last + 1) }
+        // A cut turns the normals of the cells beside it, so each block is baked
+        // with a one-cell margin of its neighbours whenever the log holds a cut.
+        let pad = edits.contains(where: { $0.operation.isCut }) ? 1 : 0
+        func blocks(_ range: ClosedRange<Int>) -> ClosedRange<Int> {
+            (max(0, range.lowerBound - pad) >> levels)...(min(last, range.upperBound + pad) >> levels)
+        }
+        func clamp(_ range: ClosedRange<Int>, _ window: ClosedRange<Int>) -> ClosedRange<Int>? {
+            let low = max(range.lowerBound, window.lowerBound), high = min(range.upperBound, window.upperBound)
+            return low <= high ? low...high : nil
+        }
 
         // Bin triangles by the blocks their candidate bounds touch, in source order.
         var starts = [Int](repeating: 0, count: 32769)
@@ -223,134 +393,215 @@ enum PartitionedBake {
                 cursor[block] += 1
             } } }
         }
+        var wanted = [Bool](repeating: false, count: 32768)
+        for block in 0..<32768 where starts[block] < starts[block + 1] { wanted[block] = true }
 
-        let nodeSpool = try Spool(spools.map { URL(fileURLWithPath: $0.path + ".nodes") })
-        let leafSpool = try Spool(spools.map { URL(fileURLWithPath: $0.path + ".leaves") })
-        var occupied = [Bool](repeating: false, count: local + 1)
-        var samples = [Surface](repeating: Surface(color: .zero, normal: .zero), count: local + 1)
-        var touched = [Int]()
-        var prefixes = [Int](), heads = [(mask: UInt8, first: Int)](), entries = [[Int]]()
-        var leaves = 0, visited = 0, largest = 0
-        for block in 0..<32768 where starts[block] < starts[block + 1] {
+        // Solid fill. Triangles are binned again by the 32 × 32 column tiles under
+        // their footprints. The spans of a tile are rebuilt for every block above it.
+        let scan = Solid.Scan(scale: frame.scale, origin: frame.base, cell: frame.cell, side: last + 1)
+        var roots = [Int](), tiles = [Int](repeating: 0, count: 1025), tileBins = [UInt32]()
+        var stats = SolidStats(), budget = solidBudget
+        /// Fill spans of the columns in a window, per column in single-pass order:
+        /// shells by their lowest triangle, then upward. `slots` index `tileBins`.
+        func spans(_ slots: Range<Int>, _ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>,
+                   _ body: (Int, Int, ClosedRange<Int>, Int) throws -> Void) throws {
+            var hits = [Hit]()
+            for slot in slots {
+                let index = tileBins[slot]
+                try scan.crossings(source[Int(index)], xs: xs, ys: ys) { x, y, z in
+                    hits.append(Hit(z: z, index: index, column: UInt32((y - ys.lowerBound) * xs.count + x - xs.lowerBound)))
+                }
+                guard hits.count > batch, xs.count > 1 || ys.count > 1 else { continue }
+                // Too many crossings to sort at once. Halve the window. One column is never split.
+                hits = []
+                if ys.count >= xs.count {
+                    let middle = ys.lowerBound + ys.count / 2
+                    try spans(slots, xs, ys.lowerBound...(middle - 1), body)
+                    try spans(slots, xs, middle...ys.upperBound, body)
+                } else {
+                    let middle = xs.lowerBound + xs.count / 2
+                    try spans(slots, xs.lowerBound...(middle - 1), ys, body)
+                    try spans(slots, middle...xs.upperBound, ys, body)
+                }
+                return
+            }
+            hits.sort { a, b in
+                if a.column != b.column { return a.column < b.column }
+                let first = roots[Int(a.index)], second = roots[Int(b.index)]
+                if first != second { return first < second }
+                return a.z == b.z ? a.index < b.index : a.z < b.z
+            }
+            var at = 0
+            while at < hits.count {
+                let first = at, column = hits[at].column, root = roots[Int(hits[at].index)]
+                repeat { at += 1 } while at < hits.count && hits[at].column == column && roots[Int(hits[at].index)] == root
+                guard (at - first).isMultiple(of: 2) else {
+                    throw StudioError("Ambiguous solid crossing. Repair the mesh or use surface mode.")
+                }
+                let x = xs.lowerBound + Int(column) % xs.count, y = ys.lowerBound + Int(column) / xs.count
+                for j in stride(from: first, to: at, by: 2) {
+                    try body(x, y, scan.clip(hits[j].z)...scan.clip(hits[j + 1].z), Int(hits[j].index))
+                }
+            }
+        }
+        if solid {
+            roots = try Solid.roots(source)
+            var tileReferences = 0
+            for (index, tri) in source.enumerated() {
+                if index % 256 == 0 { try Task.checkCancellation() }
+                guard let shadow = scan.footprint(tri) else { continue }
+                let xs = blocks(shadow.xs), ys = blocks(shadow.ys)
+                tileReferences += xs.count * ys.count
+                for y in ys { for x in xs { tiles[y * 32 + x + 1] += 1 } }
+            }
+            for i in 1...1024 { tiles[i] += tiles[i - 1] }
+            tileBins = [UInt32](repeating: 0, count: tileReferences)
+            var next = tiles
+            for (index, tri) in source.enumerated() {
+                if index % 256 == 0 { try Task.checkCancellation() }
+                guard let shadow = scan.footprint(tri) else { continue }
+                for y in blocks(shadow.ys) { for x in blocks(shadow.xs) {
+                    tileBins[next[y * 32 + x]] = UInt32(index)
+                    next[y * 32 + x] += 1
+                } }
+            }
+            // One pass over every tile checks each column, charges the budget
+            // and marks the blocks that hold interior cells but no triangle.
+            var crossings = 0
+            for tile in 0..<1024 where tiles[tile] < tiles[tile + 1] {
+                try Task.checkCancellation()
+                let x = (tile & 31) * side, y = (tile >> 5) * side
+                try spans(tiles[tile]..<tiles[tile + 1], x...(x + side - 1), y...(y + side - 1)) { _, _, zs, _ in
+                    crossings += 2
+                    guard crossings <= crossingLimit else {
+                        throw StudioError("Solid scan exceeds the crossing budget. Increase cell size.")
+                    }
+                    budget -= zs.count
+                    guard budget >= 0 else { throw StudioError("Solid volume exceeds budget. Increase cell size.") }
+                    for z in (zs.lowerBound >> levels)...(zs.upperBound >> levels) {
+                        wanted[Grid.morton(tile & 31, tile >> 5, z)] = true
+                    }
+                }
+            }
+            for (edit, shape) in zip(edits, shapes) {
+                budget -= shape.candidates
+                guard budget >= 0 else { throw StudioError("Edit bounds exceed the bake budget. Reduce the radius or edit count.") }
+                if edit.operation.isCut || edit.operation.isPaint { continue }
+                // Only an addition can occupy a block that the mesh left empty.
+                for z in (shape.zs.lowerBound >> levels)...(shape.zs.upperBound >> levels) {
+                    for y in (shape.ys.lowerBound >> levels)...(shape.ys.upperBound >> levels) {
+                        for x in (shape.xs.lowerBound >> levels)...(shape.xs.upperBound >> levels) {
+                            wanted[Grid.morton(x, y, z)] = true
+                        }
+                    }
+                }
+            }
+            stats.remainingBudget = budget
+        }
+
+        let assembler = try Assembler(depth: depth, spools: spools, leafLimit: leafLimit, dry: dry)
+        let width = side + 2 * pad, volume = width * width * width
+        var occupied = [Bool](repeating: false, count: volume)
+        var samples = [Surface](repeating: Surface(color: .zero, normal: .zero), count: volume)
+        // Slot of each local Morton key in the padded block.
+        let slots: [Int32] = (0...local).map { key in
+            let p = Grid.position(key)
+            return Int32(p.x + pad + width * (p.y + pad + width * (p.z + pad)))
+        }
+        var keys = [Int](), visited = 0
+        for block in 0..<32768 where wanted[block] {
             try Task.checkCancellation()
             visited += 1
-            let corner = Grid.position(block) &* side
-            func clamp(_ range: ClosedRange<Int>, _ k: Int) -> ClosedRange<Int>? {
-                let low = max(range.lowerBound, corner[k]), high = min(range.upperBound, corner[k] + side - 1)
-                return low <= high ? low...high : nil
+            let place = Grid.position(block), corner = place &* side
+            let low = corner &- SIMD3(repeating: pad)
+            func window(_ k: Int) -> ClosedRange<Int> { max(0, low[k])...min(last, corner[k] + side - 1 + pad) }
+            let wx = window(0), wy = window(1), wz = window(2)
+            func slot(_ x: Int, _ y: Int, _ z: Int) -> Int { x - low.x + width * (y - low.y + width * (z - low.z)) }
+            /// Margin cells belong to a neighbouring block and are counted there.
+            func owned(_ x: Int, _ y: Int, _ z: Int) -> Bool {
+                pad == 0 || (x >= corner.x && x < corner.x + side && y >= corner.y && y < corner.y + side
+                             && z >= corner.z && z < corner.z + side)
             }
-            for slot in starts[block]..<starts[block + 1] {
-                guard let item = frame.candidate(source[Int(bins[slot])]),
-                      let xs = clamp(item.xs, 0), let ys = clamp(item.ys, 1), let zs = clamp(item.zs, 2) else { continue }
+            occupied.withUnsafeMutableBufferPointer { $0.update(repeating: false) }
+            for entry in starts[block]..<starts[block + 1] {
+                guard let item = frame.candidate(source[Int(bins[entry])]),
+                      let xs = clamp(item.xs, wx), let ys = clamp(item.ys, wy), let zs = clamp(item.zs, wz) else { continue }
                 for z in zs { for y in ys { for x in xs
                     where item.test.intersects(V3(Float(x) + 0.5, Float(y) + 0.5, Float(z) + 0.5)) {
-                    let key = Grid.morton(x, y, z) & local
-                    if !occupied[key] {
-                        occupied[key] = true
-                        touched.append(key)
+                    let at = slot(x, y, z)
+                    if !occupied[at] {
+                        occupied[at] = true
+                        if owned(x, y, z) { stats.shell += 1 }
                     }
-                    samples[key] = item.sample
+                    samples[at] = item.sample
                 } } }
             }
-            if touched.isEmpty { continue }
-            touched.sort()
-            largest = max(largest, touched.count)
-            if let leafLimit, leaves + touched.count > leafLimit {
-                throw StudioError("This partitioned scene is too large to hold in memory. Export it from the Mesh view or with svo-bake bake.")
-            }
-            // The subtree below one resident level-five node, in `Octree.encode` order.
-            let nodeBase = nodeSpool.count / 8, leafBase = leaves
-            var nodes = Data(), attributes = Data()
-            func populate(_ level: Int, _ range: Range<Int>, _ slot: Int?) -> (UInt8, Int) {
-                let leaf = level == depth - 1
-                let start = leaf ? leafBase + attributes.count / 8 : nodeBase + nodes.count / 8
-                let shift = (depth - level - 1) * 3
-                var at = range.lowerBound, mask: UInt8 = 0
-                var children = [(Range<Int>, Int)]()
-                while at < range.upperBound {
-                    let first = at, prefix = touched[at] >> shift
-                    mask |= 1 << (prefix & 7)
-                    repeat { at += 1 } while at < range.upperBound && touched[at] >> shift == prefix
-                    if leaf {
-                        attributes.append(contentsOf: samples[touched[first]].bytes)
-                    } else {
-                        children.append((first..<at, nodes.count))
-                        nodes.append(contentsOf: repeatElement(UInt8(0), count: 8))
+            if solid {
+                let tile = place.y * 32 + place.x
+                try spans(tiles[tile]..<tiles[tile + 1], wx, wy) { x, y, span, index in
+                    guard let zs = clamp(span, wz) else { return }
+                    let material = Surface(color: source[index].color * 0.62, normal: V3(0, 0, -1))
+                    for z in zs {
+                        let at = slot(x, y, z)
+                        if occupied[at] { continue }
+                        occupied[at] = true
+                        samples[at] = material
+                        if owned(x, y, z) { stats.filled += 1 }
                     }
                 }
-                if let slot { nodes.replaceSubrange(slot..<(slot + 8), with: node(mask, leaf: leaf, first: start)) }
-                for child in children { _ = populate(level + 1, child.0, child.1) }
-                return (mask, start)
-            }
-            let head = populate(5, touched.indices, nil)
-            prefixes.append(block)
-            heads.append((head.0, head.1))
-            entries.append([block, 5, nodeBase, nodes.count / 8, leafBase, attributes.count / 8])
-            leaves += attributes.count / 8
-            try nodeSpool.append(nodes)
-            try leafSpool.append(attributes)
-            for key in touched { occupied[key] = false }
-            touched.removeAll(keepingCapacity: true)
-        }
-        guard leaves > 0 else { throw StudioError("Scene contains only degenerate triangles.") }
-
-        // Resident levels zero through five over the occupied block prefixes.
-        var resident = Data(), slots = [Int](repeating: 0, count: prefixes.count)
-        func allocate() -> Int {
-            resident.append(contentsOf: repeatElement(UInt8(0), count: 8))
-            return resident.count / 8 - 1
-        }
-        func top(_ level: Int, _ range: Range<Int>, _ index: Int) {
-            let start = resident.count / 8, shift = (4 - level) * 3
-            var at = range.lowerBound, mask: UInt8 = 0
-            var children = [(Range<Int>, Int)]()
-            while at < range.upperBound {
-                let first = at, prefix = prefixes[at] >> shift
-                mask |= 1 << (prefix & 7)
-                repeat { at += 1 } while at < range.upperBound && prefixes[at] >> shift == prefix
-                children.append((first..<at, allocate()))
-            }
-            resident.replaceSubrange((index * 8)..<(index * 8 + 8), with: node(mask, leaf: false, first: start))
-            for child in children {
-                if level == 4 { slots[child.0.lowerBound] = child.1 } else { top(level + 1, child.0, child.1) }
-            }
-        }
-        top(0, prefixes.indices, allocate())
-        let residentCount = resident.count / 8
-        for (i, head) in heads.enumerated() {
-            resident.replaceSubrange((slots[i] * 8)..<(slots[i] * 8 + 8),
-                                     with: node(head.mask, leaf: false, first: residentCount + head.first))
-        }
-
-        let nodeCount = residentCount + nodeSpool.count / 8, chunks = entries.count + 1
-        let total = 128 + (nodeCount + leaves) * 8 + chunks * 24
-        guard total <= Int(UInt32.max) else {
-            throw StudioError("Partitioned bake exceeds the 4 GiB limit of SVOB version 1. Increase cell size.")
-        }
-        var header = Data("SVOB".utf8)
-        header.append(words([1, 128, depth, nodeCount, leaves, chunks]))
-        header.append(words([frame.cell, frame.base.x, frame.base.y, frame.base.z].map { Int($0.bitPattern) }))
-        header.append(words([128, 128 + nodeCount * 8, 128 + (nodeCount + leaves) * 8, source.count]))
-        header.append(contentsOf: repeatElement(UInt8(0), count: 128 - header.count))
-        try emit(header)
-        try emit(resident)
-        let offset = UInt32(residentCount)
-        try nodeSpool.replay { block in
-            block.withUnsafeMutableBytes { raw in
-                for at in stride(from: 0, to: raw.count, by: 8) where raw[at + 1] == 0 {
-                    let first = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: at + 4, as: UInt32.self))
-                    raw.storeBytes(of: (first + offset).littleEndian, toByteOffset: at + 4, as: UInt32.self)
+                // The edit log, in order, over this block and its margin. Each
+                // step repeats `Solid.fill` and visits cells in the same order.
+                for (edit, shape) in zip(edits, shapes) {
+                    guard let xs = clamp(shape.xs, wx), let ys = clamp(shape.ys, wy), let zs = clamp(shape.zs, wz) else { continue }
+                    let accent = (edit.effectiveMaterial ?? .amber).color
+                    for z in zs { for y in ys { for x in xs {
+                        let p = D(Double(x) + 0.5, Double(y) + 0.5, Double(z) + 0.5)
+                        guard shape.intersects(p) else { continue }
+                        let at = slot(x, y, z)
+                        if edit.operation.isCut {
+                            guard occupied[at] else { continue }
+                            occupied[at] = false
+                            if owned(x, y, z) { stats.removed += 1 }
+                            for axis in 0...2 { for sign in [-1, 1] {
+                                var q = SIMD3(x, y, z)
+                                q[axis] += sign
+                                guard [wx, wy, wz][axis].contains(q[axis]) else { continue }
+                                let neighbor = slot(q.x, q.y, q.z)
+                                if occupied[neighbor] { samples[neighbor].normal = -shape.normal(D(q) + D(repeating: 0.5)) }
+                            } }
+                        } else if edit.operation.isPaint {
+                            guard occupied[at] else { continue }
+                            if let roughness = edit.roughness { samples[at].roughness = roughness }
+                            else { samples[at].color = accent }
+                            if owned(x, y, z) { stats.painted += 1 }
+                        } else if !occupied[at] {
+                            occupied[at] = true
+                            samples[at] = Surface(color: accent, normal: shape.normal(p))
+                            if owned(x, y, z) { stats.added += 1 }
+                        }
+                    } } }
                 }
             }
-            try emit(block)
+            keys.removeAll(keepingCapacity: true)
+            for key in 0...local where occupied[Int(slots[key])] { keys.append(key) }
+            try assembler.add(block, keys) { key in
+                samples[Int(slots[key])].bytes.enumerated().reduce(UInt64(0)) { $0 | UInt64($1.element) << (8 * UInt64($1.offset)) }
+            }
         }
-        try leafSpool.replay { try emit($0) }
-        var directory = words([0, 0, 0, residentCount, 0, 0])
-        for entry in entries {
-            directory.append(words([entry[0], entry[1], residentCount + entry[2], entry[3], entry[4], entry[5]]))
+        guard assembler.leaves > 0 else {
+            throw StudioError(edits.isEmpty ? "Scene contains only degenerate triangles."
+                              : "The edits remove the entire scene. Undo the last edit or reduce its size.")
         }
-        try emit(directory)
-        return PartitionedReport(depth: depth, leaves: leaves, nodes: nodeCount, chunks: chunks, partitions: visited,
-                                 candidates: candidates, references: references, largestPartition: largest, bytes: total)
+        let file = try assembler.finish(header: { nodes, leaves, chunks in
+            var header = Data("SVOB".utf8)
+            header.append(words([1, 128, depth, nodes, leaves, chunks]))
+            header.append(words([frame.cell, frame.base.x, frame.base.y, frame.base.z].map { Int($0.bitPattern) }))
+            header.append(words([128, 128 + nodes * 8, 128 + (nodes + leaves) * 8, source.count]))
+            header.append(contentsOf: repeatElement(UInt8(0), count: 128 - header.count))
+            return header
+        }, emit: emit)
+        return PartitionedReport(depth: depth, leaves: assembler.leaves, nodes: file.nodes, chunks: file.chunks,
+                                 partitions: visited, candidates: candidates, references: references,
+                                 largestPartition: assembler.largest, bytes: file.bytes, solid: solid ? stats : nil)
     }
 }

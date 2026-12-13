@@ -16,7 +16,8 @@ struct TerrainColumns {
     let columns: [Column]
     let mip: [[UInt16]]
 
-    init(_ project: Project) throws {
+    /// The partitioned baker passes its own leaf limit. The one-pass encoder keeps eight million.
+    init(_ project: Project, leafLimit: Int = 8_000_000) throws {
         guard let source = project.terrain else { throw StudioError("A terrain bundle is required.") }
         guard let edge = Int(exactly:project["cell"]), Self.cellSizes.contains(edge) else {
             throw StudioError("Terrain cell size must be 100, 50, 25, 20, 10, 5, 4, 2 or 1 cm.")
@@ -44,7 +45,7 @@ struct TerrainColumns {
             worst = max(worst,abs(top*edge-(ground-cut)))
             extent = max(extent,top)
             leaves += top*sub*sub
-            guard extent <= 1024, leaves <= 8_000_000 else {
+            guard extent <= 1024, leaves <= leafLimit else {
                 throw StudioError("Terrain exceeds the 1024-cell axis or eight-million-leaf budget. Increase cell size or split the source.")
             }
         }
@@ -134,27 +135,75 @@ struct TerrainColumns {
             record(root.prefix,5,n,a)
         }
         guard attributes.count == leafCount else { throw StudioError("Terrain traversal lost occupied voxels.") }
-        var data = Data("SVOB".utf8)
-        func append(_ value: Int) {
-            var v = UInt32(value).littleEndian
-            withUnsafeBytes(of:&v) { data.append(contentsOf:$0) }
-        }
-        for v in [1,128,depth,nodes.count,leafCount,records.count/6] { append(v) }
-        for f:Float in [1/Float(sub),-0.5,0,-0.5] { append(Int(f.bitPattern)) }
-        for v in [128,128+nodes.count*8,128+(nodes.count+leafCount)*8,0] { append(v) }
-        data.append(contentsOf:"TRN1".utf8)
-        data.append(source.digest)
-        for v in [source.width,sub,source.minor,removedCM,removedVoxels,digs,0,0] { append(v) }
+        var data = header(nodes:nodes.count,chunks:records.count/6)
         nodes.withUnsafeBytes { data.append(contentsOf:$0) }
         attributes.withUnsafeBytes { data.append(contentsOf:$0) }
         records.withUnsafeBytes { data.append(contentsOf:$0) }
         return data
     }
 
+    /// The 128 header bytes with TRN1 provenance, for a tree of `nodes` nodes.
+    private func header(nodes: Int, chunks: Int) -> Data {
+        var data = Data("SVOB".utf8)
+        func append(_ value: Int) {
+            var v = UInt32(value).littleEndian
+            withUnsafeBytes(of:&v) { data.append(contentsOf:$0) }
+        }
+        for v in [1,128,depth,nodes,leafCount,chunks] { append(v) }
+        for f:Float in [1/Float(sub),-0.5,0,-0.5] { append(Int(f.bitPattern)) }
+        for v in [128,128+nodes*8,128+(nodes+leafCount)*8,0] { append(v) }
+        data.append(contentsOf:"TRN1".utf8)
+        data.append(source.digest)
+        for v in [source.width,sub,source.minor,removedCM,removedVoxels,digs,0,0] { append(v) }
+        return data
+    }
+
+    /// The same file as `encode`, one depth-five block at a time. A block is
+    /// occupied when the height mip says a column rises into it. Its cells come
+    /// straight from the column tops, so only one block is ever resident.
+    func partitioned(spools: URL?, leafLimit: Int?, dry: Bool, emit: (Data) throws -> Void) throws -> PartitionedReport {
+        guard depth > 6 else {
+            let bytes = try encode()
+            let tree = try Octree(data:bytes)
+            try emit(bytes)
+            return PartitionedReport(depth:depth,leaves:tree.leaves,nodes:tree.nodes,chunks:tree.chunks,partitions:1,
+                                     candidates:0,references:0,largestPartition:tree.leaves,bytes:bytes.count,solid:nil)
+        }
+        let levels = depth-5, edge = 1 << levels, local = (1 << (3*levels))-1
+        let tops = mip[0], coarse = mip[levels]
+        let offsets = (0...local).map { Grid.position($0) }
+        let assembler = try PartitionedBake.Assembler(depth:depth,spools:spools,leafLimit:leafLimit,dry:dry)
+        var keys = [Int](), visited = 0
+        for block in 0..<32768 {
+            let place = Grid.position(block)
+            guard Int(coarse[place.z*32+place.x]) > place.y << levels else { continue }
+            try Task.checkCancellation()
+            visited += 1
+            let corner = place &* edge
+            keys.removeAll(keepingCapacity:true)
+            for key in 0...local {
+                let p = corner &+ offsets[key]
+                if Int(tops[p.z*side+p.x]) > p.y { keys.append(key) }
+            }
+            try assembler.add(block,keys) { key in
+                let p = corner &+ offsets[key]
+                return Self.palette[columns[(p.z/sub)*source.width+p.x/sub].material(p.y)]
+            }
+        }
+        guard assembler.leaves == leafCount else { throw StudioError("Terrain traversal lost occupied voxels.") }
+        let file = try assembler.finish(header:{ nodes,_,chunks in header(nodes:nodes,chunks:chunks) },emit:emit)
+        return PartitionedReport(depth:depth,leaves:leafCount,nodes:file.nodes,chunks:file.chunks,partitions:visited,
+                                 candidates:0,references:0,largestPartition:assembler.largest,bytes:file.bytes,solid:nil)
+    }
+
     /// Exhaustively walk the serialized tree. Validate each occupied coordinate
     /// against the source intervals, independently from the encoder's height mip.
-    func comparison() throws -> [String:Any] {
-        let tree = try Octree(data:encode())
+    func comparison(partitioned: Bool = false) throws -> [String:Any] {
+        var bytes = Data(), report: PartitionedReport?
+        if partitioned {
+            report = try self.partitioned(spools:nil,leafLimit:PartitionedBake.residentLeafLimit,dry:false) { bytes.append($0) }
+        } else { bytes = try encode() }
+        let tree = try Octree(data:bytes)
         var counts = [0,0,0]
         try tree.bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
             func visit(_ index:Int, _ level:Int, _ x:Int, _ y:Int, _ z:Int) throws {
@@ -188,6 +237,11 @@ struct TerrainColumns {
         result["max_height_error_cm"] = maximumErrorCM
         result["removed_ground_litres"] = removedCM*10
         result["removed_voxel_litres"] = Double(removedVoxels)*1000/Double(sub*sub*sub)
+        if let report {
+            result["partitions"] = report.partitions
+            result["largest_partition_cells"] = report.largestPartition
+            result["svob_bytes"] = report.bytes
+        }
         return result
     }
 }

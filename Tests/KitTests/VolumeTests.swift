@@ -269,7 +269,7 @@ private func ballProject() throws -> Project {
     volume["sdf"] = sdf.base64EncodedString()
     object["volume"] = volume
     #expect(throws:StudioError.self) { try Project.read(JSONSerialization.data(withJSONObject:object)) }
-    for change: (inout Project) -> Void in [{ $0.solid = true },{ $0.metal = true },{ $0.partitioned = true },
+    for change: (inout Project) -> Void in [{ $0.solid = true },{ $0.metal = true },
         { $0["scale"] = 2 },{ $0.terrainDigs = [TerrainDig(x:1,z:1,depthCM:5)] },
         { $0.edits = [VolumeEdit(operation:.cut,center:.zero,radius:1)] },{ $0.inputName = "Ball.gltf" }] {
         var bad = project
@@ -321,4 +321,116 @@ private func ballProject() throws -> Project {
     }
     #expect(try FileManager.default.contentsOfDirectory(atPath:folder.path).sorted()
             == ["caves.svoproject","direct.svo","flat.svo","mesh.svoproject","replay.svo","stream.svo"])
+}
+
+@Test func partitionedDistanceBricksMatchSinglePassBytes() throws {
+    let fixture = try Engine.importing(hollow,into:Project(),distanceBricks:true)
+    var checked = 0, deepest = 0, blocks = 0
+    for base in [fixture,try ballProject()] {
+        for cm in [100.0,50.0,25.0] {
+            var project = base
+            project["cell"] = cm
+            let single = try VolumeField(project).encode()
+            project.partitioned = true
+            let (bytes,report) = try PartitionedBake.data(project)
+            #expect(bytes == single)
+            #expect(report.leaves == (try Octree(data:single)).leaves && report.bytes == single.count)
+            #expect(report.largestPartition <= max(32768,report.depth <= 6 ? report.leaves : 0))
+            // The flag is saved with a distance brick project and takes the same route from there.
+            let saved = try Project.read(project.encoded())
+            #expect(saved == project && saved.partitioned == true)
+            if cm == 50 { #expect(try Engine.baked(saved).bytes == single) }
+            deepest = max(deepest,report.depth)
+            blocks += report.partitions
+            checked += 1
+        }
+    }
+    print("Partitioned distance bricks: \(checked) bakes, deepest tree \(deepest), \(blocks) blocks")
+    #expect(checked == 6 && deepest == 9 && blocks > 1000)
+}
+
+/// The ball at eight voxels per cell needs 106 million samples and more than
+/// eight million leaves, past both single-pass budgets. Check the streamed
+/// tree against the analytic ball and ground.
+@Test func partitionedDistanceBricksExceedTheSinglePassBudgets() throws {
+    let folder = try scratch()
+    defer { try? FileManager.default.removeItem(at:folder) }
+    var project = try ballProject()
+    project["cell"] = 12.5
+    #expect(throws:StudioError.self) { try Engine.baked(project) }
+    project.partitioned = true
+    let out = folder.appendingPathComponent("ball.svo")
+    try Engine.export(project,to:out)
+    #expect(try FileManager.default.contentsOfDirectory(atPath:folder.path) == ["ball.svo"])
+    let tree = try Octree(data:Data(contentsOf:out,options:.alwaysMapped))
+    #expect(tree.depth == 10 && tree.leaves > 8_000_000 && tree.origin == V3(-0.5,-0.5,-0.5))
+    #expect(tree.terrainMetadata["subdivisions_per_volume_cell"] as? Int == 8)
+    let middle = SIMD3(27.5,27.5,27.5)
+    var seed: UInt64 = 0xBA11, wrong = 0, tested = 0, solid = 0, ball = 0
+    func random(_ bound: Int) -> Int {
+        seed = 6364136223846793005 &* seed &+ 1442695040888963407
+        return Int(seed >> 33) % bound
+    }
+    for sample in 0..<90_000 {
+        var v = SIMD3(random(540),random(420),random(540))
+        if sample % 3 == 1 { v.y = 28+random(16) }
+        if sample % 3 == 2 { v = SIMD3(140+random(170),140+random(170),140+random(170)) }
+        let p = centre(tree,v.x,v.y,v.z)
+        let distance = ((p-middle)*(p-middle)).sum().squareRoot()-10
+        // Interpolated centres may differ from the true ball within a quarter cell.
+        if abs(distance) < 0.25 { continue }
+        let expected = v.x < 520 && v.z < 520 && (p.y <= 4 || distance < 0)
+        let offset = tree.attribute(Grid.morton(v.x,v.y,v.z))
+        tested += 1
+        if (offset != nil) != expected { wrong += 1 }
+        if let offset, expected {
+            solid += 1
+            if distance < -0.5, p.y > 5 {
+                ball += 1
+                if Array(tree.bytes[offset..<(offset+3)]) != rgb(1) { wrong += 1 }
+            }
+        }
+    }
+    print("Partitioned ball: \(tree.leaves) leaves, \(tested) samples, \(solid) solid, \(ball) inside the ball")
+    #expect(wrong == 0 && tested > 80_000 && solid > 20_000 && ball > 3_000)
+}
+
+@Test func partitionedTerrainCommandsMatchSinglePassOutput() throws {
+    let folder = try scratch()
+    defer { try? FileManager.default.removeItem(at:folder) }
+    func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
+    func same(_ a: String, _ b: String) throws -> Bool {
+        try Data(contentsOf:URL(fileURLWithPath:path(a))) == Data(contentsOf:URL(fileURLWithPath:path(b)))
+    }
+    let crater = examples.appendingPathComponent("Crater.terrain").path
+    let columns = ["--cell-cm","2","--dig","3,2,100","--dig","1,1,37"], bricks = ["--sdf","--cell-cm","50"]
+    _ = try Engine.run(["bake",crater]+columns+["--out",path("crater.svo")])
+    _ = try Engine.run(["bake",crater,"--partitioned"]+columns+["--out",path("crater-split.svo")])
+    #expect(try same("crater.svo","crater-split.svo"))
+    _ = try Engine.run(["recipe",crater,"--partitioned"]+columns+["--out",path("crater.svoproject")])
+    #expect(try Project.read(Data(contentsOf:URL(fileURLWithPath:path("crater.svoproject")))).partitioned == true)
+    _ = try Engine.run(["bake",path("crater.svoproject"),"--out",path("crater-replay.svo")])
+    #expect(try same("crater.svo","crater-replay.svo"))
+    _ = try Engine.run(["bake",hollow.path]+bricks+["--out",path("hollow.svo")])
+    _ = try Engine.run(["bake",hollow.path,"--partitioned"]+bricks+["--out",path("hollow-split.svo")])
+    #expect(try same("hollow.svo","hollow-split.svo"))
+    _ = try Engine.run(["recipe",hollow.path,"--partitioned"]+bricks+["--out",path("hollow.svoproject")])
+    _ = try Engine.run(["stream",path("hollow.svoproject"),"--out",path("hollow-stream.svo")])
+    _ = try Engine.run(["flatten",path("hollow-stream.svo"),"--out",path("hollow-flat.svo")])
+    #expect(try same("hollow.svo","hollow-flat.svo"))
+    func report(_ arguments: [String]) throws -> [String:Any] {
+        try #require(JSONSerialization.jsonObject(with:Data(Engine.run(["compare"]+arguments+["--json"]).utf8)) as? [String:Any])
+    }
+    for input in [[crater]+columns,[hollow.path]+bricks] {
+        let plain = try report(input), parts = try report(input+["--partitioned"])
+        #expect(try #require(parts["partitions"] as? Int) > 1 && plain["partitions"] == nil)
+        #expect(try #require(parts["largest_partition_cells"] as? Int) <= 32768)
+        for key in ["occupied_cells","bedrock_cells","soil_cells","sediment_cells","removed_cells","ground_cells","layer_cells",
+                    "extra_cells","missing_cells","tree_depth"] {
+            #expect(parts[key] as? Int == plain[key] as? Int)
+        }
+    }
+    #expect(throws:StudioError.self) { try Engine.run(["bake",path("crater.svo"),"--partitioned","--out",path("copy.svo")]) }
+    #expect(throws:StudioError.self) { try Engine.run(["bake",crater,"--partitioned","--gpu","--out",path("gpu.svo")]) }
+    #expect(try FileManager.default.contentsOfDirectory(atPath:folder.path).allSatisfy { !$0.hasPrefix(".") && $0 != "copy.svo" && $0 != "gpu.svo" })
 }

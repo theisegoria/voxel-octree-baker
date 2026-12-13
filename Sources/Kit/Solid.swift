@@ -109,7 +109,7 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
     }
 }
 
-struct SolidStats: Sendable {
+struct SolidStats: Sendable, Equatable {
     var remainingBudget = 75_000_000
     var shell = 0, filled = 0, removed = 0, added = 0, painted = 0
 }
@@ -130,7 +130,8 @@ enum Solid {
 
     /// Weld coincident positions, then group by paired edges. Independent shells
     /// are unioned so intersecting masonry blocks cannot cancel one another.
-    private static func components(_ source: [Triangle]) throws -> [[Int]] {
+    /// Returns the lowest triangle index of each triangle's closed shell.
+    static func roots(_ source: [Triangle]) throws -> [Int] {
         var parent = Array(source.indices)
         var owner = [Edge: Int]()
         func root(_ index: Int) -> Int {
@@ -158,9 +159,67 @@ enum Solid {
         guard !owner.values.contains(where: { $0 >= 0 }) else {
             throw StudioError("Open mesh. Solid fill requires two faces per edge. Disable Solid interiors to bake the surface.")
         }
+        return source.indices.map { root($0) }
+    }
+
+    /// Closed shells in fill order, each with its triangles in source order.
+    private static func components(_ source: [Triangle]) throws -> [[Int]] {
         var groups = [Int: [Int]]()
-        for i in source.indices { groups[root(i), default: []].append(i) }
+        for (i,root) in try roots(source).enumerated() { groups[root, default: []].append(i) }
         return groups.keys.sorted().compactMap { groups[$0] }
+    }
+
+    /// Projection of source triangles onto the grid's XY columns. The single-pass
+    /// and partitioned fills share this arithmetic so their spans agree bit for bit.
+    struct Scan {
+        typealias D = SIMD3<Double>
+        let scale: Float
+        let origin: V3
+        let cell: Float
+        let side: Int
+
+        func point(_ p: V3) -> D { D((p*scale-origin)/cell) }
+        func clip(_ v: Double) -> Int { Int(max(0, min(Double(side-1), floor(v)))) }
+        // Orient every projected triangle counter-clockwise. Half-open edges
+        // assign a shared diagonal to exactly one triangle.
+        private func edge(_ a: D, _ b: D, _ x: Double, _ y: Double) -> Double {
+            (b.x-a.x)*(y-a.y) - (b.y-a.y)*(x-a.x)
+        }
+        private func inside(_ a: D, _ b: D, _ v: Double) -> Bool {
+            v > 0 || (v == 0 && (b.y > a.y || (b.y == a.y && b.x < a.x)))
+        }
+
+        /// Counter-clockwise corners and the columns their bounds touch. Nil for a face seen edge-on.
+        func footprint(_ t: Triangle) -> (a: D, b: D, c: D, area: Double, xs: ClosedRange<Int>, ys: ClosedRange<Int>)? {
+            let a = point(t.a)
+            var b = point(t.b), c = point(t.c)
+            let area = edge(a,b,c.x,c.y)
+            if area == 0 { return nil }
+            if area < 0 { swap(&b,&c) }
+            return (a,b,c,area,clip(min(a.x,b.x,c.x))...clip(max(a.x,b.x,c.x)),clip(min(a.y,b.y,c.y))...clip(max(a.y,b.y,c.y)))
+        }
+
+        /// Visit the column centres `t` covers, with the height of the crossing.
+        /// A window restricts the columns without changing any crossing.
+        func crossings(_ t: Triangle, xs: ClosedRange<Int>? = nil, ys: ClosedRange<Int>? = nil,
+                       _ body: (Int,Int,Double) throws -> Void) throws {
+            guard let f = footprint(t) else { return }
+            func overlap(_ range: ClosedRange<Int>, _ window: ClosedRange<Int>?) -> ClosedRange<Int>? {
+                guard let window else { return range }
+                let low = max(range.lowerBound,window.lowerBound), high = min(range.upperBound,window.upperBound)
+                return low <= high ? low...high : nil
+            }
+            guard let columns = overlap(f.xs,xs), let rows = overlap(f.ys,ys) else { return }
+            for y in rows {
+                try Task.checkCancellation()
+                for x in columns {
+                    let u = Double(x)+0.5, v = Double(y)+0.5
+                    let e0 = edge(f.b,f.c,u,v), e1 = edge(f.c,f.a,u,v), e2 = edge(f.a,f.b,u,v)
+                    guard inside(f.b,f.c,e0), inside(f.c,f.a,e1), inside(f.a,f.b,e2) else { continue }
+                    try body(x,y,(e0*f.a.z + e1*f.b.z + e2*f.c.z)/abs(f.area))
+                }
+            }
+        }
     }
 
     /// One nominal interior record per closed shell, in fill order. A span
@@ -177,38 +236,17 @@ enum Solid {
         try VolumeEdit.validate(edits)
         var stats = SolidStats(shell: cells.count)
         typealias D = SIMD3<Double>
-        func point(_ p: V3) -> D { D((p*scale-origin)/cell) }
-        func clip(_ v: Double) -> Int { Int(max(0, min(Double(side-1), floor(v)))) }
-        // Orient every projected triangle counter-clockwise. Half-open edges
-        // assign a shared diagonal to exactly one triangle.
-        func edge(_ a: D, _ b: D, _ x: Double, _ y: Double) -> Double {
-            (b.x-a.x)*(y-a.y) - (b.y-a.y)*(x-a.x)
-        }
-        func inside(_ a: D, _ b: D, _ v: Double) -> Bool {
-            v > 0 || (v == 0 && (b.y > a.y || (b.y == a.y && b.x < a.x)))
-        }
+        let scan = Scan(scale:scale,origin:origin,cell:cell,side:side)
         let limit = 2_000_000
         var budget = 75_000_000
         for group in try components(source) {
             var columns = [Int:[Crossing]]()
             var count = 0
             for i in group {
-                let t = source[i], a = point(t.a)
-                var b = point(t.b), c = point(t.c)
-                let area = edge(a,b,c.x,c.y)
-                if area == 0 { continue }
-                if area < 0 { swap(&b,&c) }
-                for y in clip(min(a.y,b.y,c.y))...clip(max(a.y,b.y,c.y)) {
-                    try Task.checkCancellation()
-                    for x in clip(min(a.x,b.x,c.x))...clip(max(a.x,b.x,c.x)) {
-                        let u = Double(x)+0.5, v = Double(y)+0.5
-                        let e0 = edge(b,c,u,v), e1 = edge(c,a,u,v), e2 = edge(a,b,u,v)
-                        guard inside(b,c,e0), inside(c,a,e1), inside(a,b,e2) else { continue }
-                        let z = (e0*a.z + e1*b.z + e2*c.z)/abs(area)
-                        count += 1
-                        guard count <= 4_000_000 else { throw StudioError("Solid scan exceeds the crossing budget. Increase cell size.") }
-                        columns[y*side+x, default: []].append(Crossing(z:z, index:i))
-                    }
+                try scan.crossings(source[i]) { x,y,z in
+                    count += 1
+                    guard count <= 4_000_000 else { throw StudioError("Solid scan exceeds the crossing budget. Increase cell size.") }
+                    columns[y*side+x, default: []].append(Crossing(z:z, index:i))
                 }
             }
             for key in columns.keys.sorted() {
@@ -216,7 +254,7 @@ enum Solid {
                 let hits = columns[key]!.sorted { $0.z == $1.z ? $0.index < $1.index : $0.z < $1.z }
                 guard hits.count.isMultiple(of: 2) else { throw StudioError("Ambiguous solid crossing. Repair the mesh or use surface mode.") }
                 for j in stride(from: 0, to: hits.count, by: 2) {
-                    let low = clip(hits[j].z), high = clip(hits[j+1].z)
+                    let low = scan.clip(hits[j].z), high = scan.clip(hits[j+1].z)
                     budget -= high-low+1
                     guard budget >= 0 else { throw StudioError("Solid volume exceeds budget. Increase cell size.") }
                     let material = Surface(color:source[hits[j].index].color * 0.62, normal:V3(0,0,-1))

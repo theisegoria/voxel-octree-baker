@@ -46,7 +46,7 @@ struct VolumeSource: Codable, Equatable, Sendable {
     /// not be able to pair one manifest with another bundle's bricks.
     func validate(_ project: Project) throws {
         guard let input = project.input, let name = project.inputName, name.lowercased().hasSuffix(".terrain"),
-              project.terrain == nil, project.solid != true, project.metal != true, project.partitioned != true,
+              project.terrain == nil, project.solid != true, project.metal != true,
               (project.edits ?? []).isEmpty, (project.terrainDigs ?? []).isEmpty,
               project["scale"] == 1, project["fit"] == 0 else {
             throw StudioError("Distance bricks use their own grid. Choose a cell size instead of solid, dig or mesh options.")
@@ -100,7 +100,8 @@ struct VolumeField {
     var cell: Float { Float(source.cellM/Double(sub)) }
     var origin: V3 { V3(repeating:Float(-source.cellM/2)) }
 
-    init(_ project: Project) throws {
+    /// A partitioned bake samples one block at a time, so only the lattice and the axes bound it.
+    init(_ project: Project, partitioned: Bool = false) throws {
         guard let source = project.volume else { throw StudioError("A Terrain 1.3 bundle with distance bricks is required.") }
         let c = source.cellM, sizes = Self.cellSizes(c)
         guard let choice = sizes.firstIndex(of:project["cell"]) else {
@@ -149,7 +150,7 @@ struct VolumeField {
         }
         guard source.sdf.count == dense*1024, source.material.count == dense*512 else { throw invalid }
         let ny = top+2
-        guard n*n*ny <= Self.nodeBudget, n*n*ny*sub*sub*sub <= Self.voxelBudget, n*sub <= 1024, ny*sub <= 1024 else {
+        guard n*n*ny <= Self.nodeBudget, partitioned || n*n*ny*sub*sub*sub <= Self.voxelBudget, n*sub <= 1024, ny*sub <= 1024 else {
             throw StudioError("The distance field exceeds the 1024-cell axis or 64-million-sample budget. Increase cell size.")
         }
         var codes = [Int16](repeating:Int16(Self.band),count:n*ny*n), slots = [UInt8](repeating:0,count:n*ny*n)
@@ -304,21 +305,111 @@ struct VolumeField {
             record(root.prefix,5,n,a)
         }
         guard attributes.count == keys.count else { throw StudioError("Volume traversal lost solid voxels.") }
+        var data = header(depth:depth,nodes:nodes.count,leaves:keys.count,chunks:records.count/6)
+        nodes.withUnsafeBytes { data.append(contentsOf:$0) }
+        attributes.withUnsafeBytes { data.append(contentsOf:$0) }
+        records.withUnsafeBytes { data.append(contentsOf:$0) }
+        return data
+    }
+
+    /// The 128 header bytes with TRV1 provenance.
+    private func header(depth: Int, nodes: Int, leaves: Int, chunks: Int) -> Data {
         var data = Data("SVOB".utf8)
         func append(_ value: Int) {
             var v = UInt32(value).littleEndian
             withUnsafeBytes(of:&v) { data.append(contentsOf:$0) }
         }
-        for v in [1,128,depth,nodes.count,keys.count,records.count/6] { append(v) }
+        for v in [1,128,depth,nodes,leaves,chunks] { append(v) }
         for f in [cell,origin.x,origin.y,origin.z] { append(Int(f.bitPattern)) }
-        for v in [128,128+nodes.count*8,128+(nodes.count+keys.count)*8,0] { append(v) }
+        for v in [128,128+nodes*8,128+(nodes+leaves)*8,0] { append(v) }
         data.append(contentsOf:"TRV1".utf8)
         data.append(source.digest)
         for v in [source.width,sub,3,Int(source.cellM*1000),brickCount,denseCount,0,0] { append(v) }
-        nodes.withUnsafeBytes { data.append(contentsOf:$0) }
-        attributes.withUnsafeBytes { data.append(contentsOf:$0) }
-        records.withUnsafeBytes { data.append(contentsOf:$0) }
         return data
+    }
+
+    private typealias Weights = (x: [(Int,Int)], y: [(Int,Int)], z: [(Int,Int)])
+
+    /// Solid voxels of one row along X, by the integer arithmetic of `keys()`.
+    private func row(_ xs: Range<Int>, _ y: Int, _ z: Int, _ w: Weights, _ body: (Int) -> Void) {
+        if sub == 1 {
+            // One voxel per cell: the voxels are the lattice nodes.
+            let base = nodes.x*(y+nodes.y*z)
+            for x in xs where codes[base+x] <= 0 { body(x) }
+            return
+        }
+        let full = 2*sub, (y0,fy) = w.y[y], (z0,fz) = w.z[z]
+        let rows = [at(I(0,y0,z0)),at(I(0,y0+1,z0)),at(I(0,y0,z0+1)),at(I(0,y0+1,z0+1))]
+        let scale = [(full-fy)*(full-fz),fy*(full-fz),(full-fy)*fz,fy*fz]
+        for x in xs {
+            let (x0,fx) = w.x[x]
+            var sum = 0
+            for k in 0..<4 where scale[k] != 0 {
+                sum += scale[k]*((full-fx)*Int(codes[rows[k]+x0])+fx*Int(codes[rows[k]+x0+1]))
+            }
+            if sum <= 0 { body(x) }
+        }
+    }
+
+    /// The same file as `encode`, sampled one depth-five block at a time. No
+    /// key list of the whole field exists, so the leaf count is bounded only by
+    /// the file. The tree depth needs the highest solid layer, found from the top.
+    func partitioned(spools: URL?, leafLimit: Int?, dry: Bool, emit: (Data) throws -> Void) throws -> PartitionedReport {
+        let size = voxels
+        let w: Weights = (weights(nodes.x),weights(nodes.y),weights(nodes.z))
+        var top = 0
+        search: for y in stride(from:size.y-1,through:0,by:-1) {
+            try Task.checkCancellation()
+            for z in 0..<size.z {
+                row(0..<size.x,y,z,w) { _ in top = y+1 }
+                if top > 0 { break search }
+            }
+        }
+        guard top > 0 else { throw StudioError("The distance field has no solid cells.") }
+        var depth = 1
+        while 1 << depth < max(size.x,size.z,top) { depth += 1 }
+        guard depth > 6 else {
+            let bytes = try encode()
+            let tree = try Octree(data:bytes)
+            try emit(bytes)
+            return PartitionedReport(depth:depth,leaves:tree.leaves,nodes:tree.nodes,chunks:tree.chunks,partitions:1,
+                                     candidates:0,references:0,largestPartition:tree.leaves,bytes:bytes.count,solid:nil)
+        }
+        let levels = depth-5, edge = 1 << levels, local = (1 << (3*levels))-1
+        // Row-major slot of each local Morton key.
+        let slots: [Int32] = (0...local).map { key in
+            let p = Grid.position(key)
+            return Int32(p.x+edge*(p.y+edge*p.z))
+        }
+        let assembler = try PartitionedBake.Assembler(depth:depth,spools:spools,leafLimit:leafLimit,dry:dry)
+        var occupied = [Bool](repeating:false,count:local+1), keys = [Int](), visited = 0
+        for block in 0..<32768 {
+            let corner = Grid.position(block) &* edge
+            guard corner.x < size.x, corner.y < top, corner.z < size.z else { continue }
+            try Task.checkCancellation()
+            visited += 1
+            occupied.withUnsafeMutableBufferPointer { $0.update(repeating:false) }
+            var any = false
+            for z in corner.z..<min(size.z,corner.z+edge) {
+                for y in corner.y..<min(top,corner.y+edge) {
+                    row(corner.x..<min(size.x,corner.x+edge),y,z,w) { x in
+                        occupied[x-corner.x+edge*(y-corner.y+edge*(z-corner.z))] = true
+                        any = true
+                    }
+                }
+            }
+            if !any { continue }
+            keys.removeAll(keepingCapacity:true)
+            for key in 0...local where occupied[Int(slots[key])] { keys.append(key) }
+            let high = block << (3*levels)
+            try assembler.add(block,keys) { attribute(high | $0) }
+        }
+        let leaves = assembler.leaves
+        let file = try assembler.finish(header:{ nodes,_,chunks in
+            header(depth:depth,nodes:nodes,leaves:leaves,chunks:chunks)
+        },emit:emit)
+        return PartitionedReport(depth:depth,leaves:leaves,nodes:file.nodes,chunks:file.chunks,partitions:visited,
+                                 candidates:0,references:0,largestPartition:assembler.largest,bytes:file.bytes,solid:nil)
     }
 
     /// One node straight from the bundle members: a dense sample, a constant
@@ -353,9 +444,13 @@ struct VolumeField {
 
     /// Walk the serialized tree and test each leaf against the bundle members,
     /// then count the reference over the whole range so nothing is missing.
-    func comparison() throws -> [String:Any] {
+    func comparison(partitioned: Bool = false) throws -> [String:Any] {
         let t0 = DispatchTime.now().uptimeNanoseconds
-        let tree = try Octree(data:encode())
+        var bytes = Data(), report: PartitionedReport?
+        if partitioned {
+            report = try self.partitioned(spools:nil,leafLimit:PartitionedBake.residentLeafLimit,dry:false) { bytes.append($0) }
+        } else { bytes = try encode() }
+        let tree = try Octree(data:bytes)
         let t1 = DispatchTime.now().uptimeNanoseconds
         var ground = 0, layers = 0, surplus = 0
         try tree.bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
@@ -398,6 +493,10 @@ struct VolumeField {
         result["tree_depth"] = tree.depth
         result["bytes"] = tree.bytes.count
         result["bake_ms"] = Double(t1-t0)/1e6
+        if let report {
+            result["partitions"] = report.partitions
+            result["largest_partition_cells"] = report.largestPartition
+        }
         return result
     }
 }

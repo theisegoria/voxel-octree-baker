@@ -41,6 +41,20 @@ cmp "$out/hollow.svo" "$out/hollow-replay.svo"
 [[ "$(plutil -extract missing_cells raw -o - "$out/hollow.json")" == 0 ]]
 [[ "$("$cli" compare "$caves" --sdf --cell-cm 50 --json | plutil -extract occupied_cells raw -o - -)" == 410111 ]]
 if "$cli" bake "$caves" --sdf --dig 1,1,5 --out "$out/rejected.svo" 2>/dev/null; then echo "Accepted a dig on distance bricks." >&2; exit 1; fi
+# Partitioned columns and distance bricks write the one-pass bytes.
+"$cli" bake "$bundle" --cell-cm 2 --dig 3,2,100 --out "$out/fine.svo"
+"$cli" bake "$bundle" --cell-cm 2 --dig 3,2,100 --partitioned --out "$out/fine-partitioned.svo"
+cmp "$out/fine.svo" "$out/fine-partitioned.svo"
+"$cli" bake "$caves" --sdf --cell-cm 25 --out "$out/hollow-fine.svo"
+"$cli" bake "$caves" --sdf --cell-cm 25 --partitioned --out "$out/hollow-fine-partitioned.svo"
+cmp "$out/hollow-fine.svo" "$out/hollow-fine-partitioned.svo"
+[[ "$("$cli" compare "$caves" --sdf --cell-cm 50 --partitioned --json | plutil -extract occupied_cells raw -o - -)" == 410111 ]]
+# One centimetre is past the eight-million-leaf limit of the one-pass encoder.
+if "$cli" bake "$bundle" --cell-cm 1 --dig 3,2,100 --out "$out/large.svo" 2>/dev/null; then echo "Baked 23 million leaves in one pass." >&2; exit 1; fi
+"$cli" bake "$bundle" --cell-cm 1 --dig 3,2,100 --partitioned --out "$out/large.svo"
+[[ "$("$cli" inspect "$out/large.svo" --json | plutil -extract voxels raw -o - -)" == 23000000 ]]
+[[ "$("$cli" inspect "$out/large.svo" --json | plutil -extract removed_cells raw -o - -)" == 1000000 ]]
+rm "$out/large.svo" "$out/hollow-fine.svo" "$out/hollow-fine-partitioned.svo" "$out/fine.svo" "$out/fine-partitioned.svo"
 # The default import of the same bundle stays the combined mesh.
 "$cli" bake "$caves" --out "$out/hollow-mesh.svo"
 "$cli" bake "$caves/scene.gltf" --cell-cm 100 --out "$out/hollow-gltf.svo"

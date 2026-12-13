@@ -22,8 +22,10 @@ public enum Engine {
       With --sdf, bake, recipe, compare and stream read the Terrain 1.3 distance bricks directly
       as a solid volume. The cell size is the volume cell divided by 1, 2, 4 or 8, up to 100 cm.
       Surface path for bake, demo, compare, pack and recipe: --gpu or --cpu (default CPU).
-      Large CPU surfaces: add --partitioned to bake, demo, recipe or compare. It bakes one
+      Large CPU bakes: add --partitioned to bake, demo, recipe, compare or stream. It bakes one
       depth-five block at a time, streams the file and matches the single-pass bytes.
+      It works with --solid, --edit and --brick, with edit-log, append and replay, and with
+      terrain columns, --dig and --sdf distance bricks.
       svo-bake profile-surface [--source] [--samples 9] [--json]
       Mesh scale: --scale 0.001...4 (default 1).
       svo-bake pack <scene.obj|scene.gltf> [--cell-cm 5] [--solid] [--edit op,x,y,z,r] --out <new.svobake>
@@ -63,6 +65,13 @@ public enum Engine {
         try Grid(Triangle.scene(project), size: Float(project["cell"]) / 100,
                  limit: preview ? 40 : 1024, scale: Float(project["scale"]), fit: preview || project["fit"] > 0.5,
                  solid: project.solid == true, edits: project.edits ?? [], metal: project.metal == true,library:library)
+    }
+
+    /// Fail unless the recipe bakes to an occupied tree. A partitioned recipe
+    /// runs its own baker and keeps nothing, so its size is not limited here.
+    static func checkBake(_ project: Project) throws {
+        if project.partitioned == true, !project.isOctree, !project.isTerrain { try PartitionedBake.validate(project) }
+        else { _ = try grid(project,preview:false) }
     }
 
     /// Decode the candidate before replacing the active document. A mesh may
@@ -181,6 +190,10 @@ public enum Engine {
     }
 
     private static func bakeWithStats(_ project: Project) throws -> (Octree, SolidStats?) {
+        if project.partitioned == true, !project.isOctree {
+            let (bytes,report) = try PartitionedBake.data(project)
+            return (try Octree(data:bytes), report.solid)
+        }
         if project.isVolume { return (try Octree(data:VolumeField(project).encode()),nil) }
         if project.isTerrain { return (try Octree(data:TerrainColumns(project).encode()),nil) }
         if project.isOctree, let data = project.input {
@@ -189,14 +202,13 @@ public enum Engine {
             }
             return (try Octree.reading(data), nil)
         }
-        if project.partitioned == true { return (try Octree(data:PartitionedBake.data(project).0), nil) }
         let scene = try grid(project, preview:false)
         return (try Octree(data:Octree.encode(scene)), scene.solidStats)
     }
 
-    /// A partitioned mesh project streams to disk. Everything else writes one validated buffer.
+    /// A partitioned mesh or terrain project streams to disk. Everything else writes one validated buffer.
     public static func export(_ project: Project, to url: URL) throws {
-        if project.partitioned == true, !project.isTerrain, !project.isOctree {
+        if project.partitioned == true, !project.isOctree {
             try PartitionedBake.write(project, to: url)
         } else if project.isOctree, let data = project.input {
             // An imported snapshot of either version is copied as validated.
@@ -310,8 +322,8 @@ public enum Engine {
                 project.metal = gpu ? true : nil
             }
             if arguments.contains("--partitioned") {
-                guard !project.isOctree, !project.isTerrain else {
-                    throw StudioError("Partitioned bakes need a source triangle mesh.")
+                guard !project.isOctree else {
+                    throw StudioError("Partitioned bakes need a mesh or terrain source, not a baked file.")
                 }
                 project.partitioned = true
             }
@@ -335,8 +347,8 @@ public enum Engine {
                     try VolumeEdit.validate(project.edits ?? [])
                 }
             }
-            if project.partitioned == true, project.solid == true || project.metal == true {
-                throw StudioError("Partitioned bakes use the CPU surface path. Turn off Solid interiors and Metal surface bake.")
+            if project.partitioned == true, project.metal == true {
+                throw StudioError("Partitioned bakes use the CPU. Turn off Metal surface bake.")
             }
         }
         func destination() throws -> String {
@@ -412,7 +424,7 @@ public enum Engine {
                     throw StudioError("Resolve to a new .svoproject file.")
                 }
                 let source = try recipe.resolve(at:input)
-                _ = try grid(source,preview:false)
+                try checkBake(source)
                 try EditLog.publish(source.encoded(),to:output)
             }
             return out
@@ -522,8 +534,11 @@ public enum Engine {
             let refine = arguments.contains("--refine")
             if refine && project.isTerrain { throw StudioError("Use a triangle mesh for refinement, not terrain columns.") }
             if refine && project.partitioned == true { throw StudioError("Triangle refinement uses the single-pass CPU bake. Remove --partitioned.") }
-            if project.isVolume { return try format(VolumeField(project).comparison()) }
-            if project.isTerrain { return try format(TerrainColumns(project).comparison()) }
+            let split = project.partitioned == true
+            if project.isVolume { return try format(VolumeField(project,partitioned:split).comparison(partitioned:split)) }
+            if project.isTerrain {
+                return try format(TerrainColumns(project,leafLimit:split ? .max : 8_000_000).comparison(partitioned:split))
+            }
             let width = arguments.contains("--width") ? Int(try value("--width")) : 128
             guard let width, (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
             return try format(DepthComparison.run(project,width:width,refine:refine))
@@ -552,8 +567,9 @@ public enum Engine {
                 guard url.pathExtension == Studio.projectExtension, !project.isOctree else {
                     throw StudioError("Save an editable mesh recipe to a .svoproject path.")
                 }
-                if project.isVolume { _ = try VolumeField(project) }
-                else if project.isTerrain { _ = try TerrainColumns(project) }
+                let split = project.partitioned == true
+                if project.isVolume { _ = try VolumeField(project,partitioned:split) }
+                else if project.isTerrain { _ = try TerrainColumns(project,leafLimit:split ? .max : 8_000_000) }
                 else if project.partitioned == true { _ = try GridFrame(Triangle.scene(project),size:Float(project["cell"])/100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5) }
                 else { _ = try grid(project, preview:false) }
                 try project.encoded().write(to:url, options:.atomic)
