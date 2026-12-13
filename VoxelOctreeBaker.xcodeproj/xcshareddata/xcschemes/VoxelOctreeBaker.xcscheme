@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "BFAD7B39545CE1EDEB8D4A9D"
-               BuildableName = "VoxelOctreeBaker.app"
+               BuildableName = "Voxel Octree Baker.app"
                BlueprintName = "VoxelOctreeBaker"
                ReferencedContainer = "container:VoxelOctreeBaker.xcodeproj">
             </BuildableReference>
@@ -28,20 +28,41 @@
       selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB"
       selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB"
       shouldUseLaunchSchemeArgsEnv = "YES"
-      onlyGenerateCoverageForSpecifiedTargets = "NO">
+      codeCoverageEnabled = "YES"
+      onlyGenerateCoverageForSpecifiedTargets = "YES">
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "BFAD7B39545CE1EDEB8D4A9D"
-            BuildableName = "VoxelOctreeBaker.app"
+            BuildableName = "Voxel Octree Baker.app"
             BlueprintName = "VoxelOctreeBaker"
             ReferencedContainer = "container:VoxelOctreeBaker.xcodeproj">
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "EBA1F3B9D71C6AA8421763FB"
+               BuildableName = "VoxelOctreeBakerTests.xctest"
+               BlueprintName = "VoxelOctreeBakerTests"
+               ReferencedContainer = "container:VoxelOctreeBaker.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>
+      <CodeCoverageTargets>
+         <BuildableReference
+            BuildableIdentifier = "primary"
+            BlueprintIdentifier = "27E2264CFCFE6F45F646D9CB"
+            BuildableName = "libVoxelOctreeBakerKit.a"
+            BlueprintName = "VoxelOctreeBakerKit"
+            ReferencedContainer = "container:VoxelOctreeBaker.xcodeproj">
+         </BuildableReference>
+      </CodeCoverageTargets>
    </TestAction>
    <LaunchAction
       buildConfiguration = "Debug"
@@ -58,7 +79,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "BFAD7B39545CE1EDEB8D4A9D"
-            BuildableName = "VoxelOctreeBaker.app"
+            BuildableName = "Voxel Octree Baker.app"
             BlueprintName = "VoxelOctreeBaker"
             ReferencedContainer = "container:VoxelOctreeBaker.xcodeproj">
          </BuildableReference>
@@ -77,7 +98,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "BFAD7B39545CE1EDEB8D4A9D"
-            BuildableName = "VoxelOctreeBaker.app"
+            BuildableName = "Voxel Octree Baker.app"
             BlueprintName = "VoxelOctreeBaker"
             ReferencedContainer = "container:VoxelOctreeBaker.xcodeproj">
          </BuildableReference>

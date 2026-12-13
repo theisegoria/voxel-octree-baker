@@ -15,6 +15,10 @@ cmp "$example" "$work/Sample.svoproject"
 test -s "$work/Baked.svo" || test -d "$work/Baked.svo"
 ./script/build_and_run.sh --build
 app="$PWD/build/Build/Products/Debug/Voxel Octree Baker.app"
+# Compare the independent SwiftPM and Xcode products before launching the app.
+"$cli" inspect "$example" > "$work/swiftpm.json"
+"$app/Contents/MacOS/svo-bake" inspect "$example" > "$work/xcode.json"
+cmp "$work/swiftpm.json" "$work/xcode.json"
 open -n -g -a "$app" --env "STUDIO_SMOKE_RESULT=$work/render.txt" "$work/Sample.svoproject"
 for ((i=0;i<180;i++)); do
     if test -s "$work/render.txt" && test -s "$work/render.txt.pid"; then
