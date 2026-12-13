@@ -86,11 +86,6 @@ struct TerrainSource: Codable, Equatable, Sendable {
         guard attrs.isDirectory == true, attrs.isSymbolicLink != true, folder.pathExtension.lowercased() == "terrain" else {
             throw StudioError("Choose a .terrain folder containing manifest.json.")
         }
-        for name in ["volume","material.u8","material.u16","material_index.u16"] {
-            if FileManager.default.fileExists(atPath:folder.appendingPathComponent(name).path) {
-                throw StudioError("Volume bricks and custom terrain material indices are unsupported.")
-            }
-        }
         func read(_ name: String, size: Int? = nil) throws -> Data {
             let file = folder.appendingPathComponent(name)
             guard let info = try? file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
@@ -103,6 +98,29 @@ struct TerrainSource: Codable, Equatable, Sendable {
             return bytes
         }
         let bytes = try read("manifest.json")
+        let fm = FileManager.default
+        if fm.fileExists(atPath:folder.appendingPathComponent("volume").path) {
+            // A height column cannot represent a cave. Import the combined
+            // mesh only after validating the accompanying volume and ground.
+            do {
+                let volume = try StudioLink.VolumeAssets(folder:folder,manifest:bytes)
+                guard let scene = volume.files["scene.gltf"] else { throw StudioError("Missing volume mesh.") }
+                var next = project
+                next["cell"] = min(100,volume.summary.cellM * 100)
+                next["scale"] = 1
+                next["fit"] = 0
+                next.metal = nil
+                let base = folder.deletingPathExtension().lastPathComponent
+                return try Engine.importing(scene,named:base+".gltf",into:next)
+            } catch {
+                throw StudioError("Cannot import the combined terrain mesh. "+error.localizedDescription)
+            }
+        }
+        for name in ["material.u8","material.u16","material_index.u16"] {
+            if fm.fileExists(atPath:folder.appendingPathComponent(name).path) {
+                throw StudioError("Custom terrain material indices are unsupported.")
+            }
+        }
         let m = try readManifest(bytes)
         let size = m.width*m.width*2
         let source = try TerrainSource(width:m.width,minor:m.versionMinor ?? 0,digest:Data(SHA256.hash(data:bytes)),

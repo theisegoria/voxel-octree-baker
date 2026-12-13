@@ -30,6 +30,8 @@ The append-only `.svoedits` stream records sequence, operation, Float64 paramete
 
 ### 0.2-P1-1 · Terrain bundle import
 
+**Terrain 1.3.** The [combined mesh path](Engine.md#caves-and-overhangs) validates volume members and imports cave surfaces. Reading the signed distance field directly remains open. The following column measurements apply only to earlier bundles.
+
 **Implemented preview.** [Direct terrain columns](Engine.md#direct-terrain-columns) and [SVOB provenance](SVO_FORMAT.md#optional-terrain-provenance) support ground rasters from v1.0 through v1.2, protected top-down cuts, a saved project and exhaustive comparisons. The current exporter has no material index or volume bricks. Those extensions and host-side water and scatter updates remain outside this preview.
 
 The existing importer accepts OBJ, embedded glTF and SVOB. Add a direct column reader after P0-2, using the published terrain bundle and deformation contracts. Validate the manifest and record its hash. For v1 read `height.u16`, `bedrock.u16`, `soil.u16` and `sediment.u16` in centimetres. Define an explicit stratum-to-material mapping when no index exists. Fill from bedrock upward and optionally apply documented `volume/` bricks. Translate a top-down dig into an equivalent voxel edit. Leave under-overhang digging outside the contract.

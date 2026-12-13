@@ -117,9 +117,24 @@ cli="$(swift build --show-bin-path)/svo-bake"
 
 `bake`, `recipe` and `compare` accept a bundle or a saved project. Repeat `--dig x,z,cm` for up to 512 cuts. Terrain comparison walks the serialized octree and checks occupancy, per-depth material codes and maximum height error against the source columns. The original positive-Z triangle comparison remains available for mesh inputs.
 
+### Caves and overhangs
+
+A Terrain 1.3 bundle can contain vertical walls and more than one surface at the same horizontal coordinate. Importing such a bundle reads its combined `scene.gltf` through the static mesh pipeline. The importer checks the height and mesh CRCs, the volume member names, offsets, lengths and checksums. A missing or stale member stops the import. Use Terrain Studio’s `volume-check` for regeneration from the authoring stack. The viewer embeds the combined mesh, so reopening the saved document does not need the source bundle.
+
+The default voxel edge follows the volume cell size up to one metre. The mesh path uses surface voxels with colours from glTF materials. It does not support height-column digs, preserve the original distance bricks or attach TRN1 column metadata. Use the original Terrain document to edit layers. Large inputs may require `--fit` or an explicit scale.
+
+```sh
+svo-bake recipe Caves.terrain --out Caves.svoproject
+svo-bake bake Caves.svoproject --out caves.svo
+svo-bake bake Caves.terrain/scene.gltf --cell-cm 100 --out mesh.svo
+cmp caves.svo mesh.svo
+```
+
+The one-metre example in Terrain Studio produced 265,876 triangles. The folder, exported glTF and reopened viewer document each produced 128,512 occupied surface voxels, 42,928 nodes and identical bytes on the test Mac.
+
 ### Inputs and unit conversion
 
-The importer accepts terrain major version 1 with minor 0, 1 or 2. It requires a square grid, one-metre spacing, 2–1024 samples per side, little-endian centimetres and X-fastest row layout. The exact manifest bytes are hashed with SHA-256. The digest identifies the manifest only. The source format has no cryptographic hashes for the four ground arrays. Each sample must satisfy height = bedrock + soil + sediment. The protection byte must be 0 or 255. Missing, linked or incorrectly sized ground members are rejected.
+The column importer accepts terrain major version 1 with minor 0, 1 or 2. It requires a square grid, one-metre spacing, 2–1024 samples per side, little-endian centimetres and X-fastest row layout. The exact manifest bytes are hashed with SHA-256. The digest identifies the manifest only. The source format has no cryptographic hashes for the four ground arrays. Each sample must satisfy height = bedrock + soil + sediment. The protection byte must be 0 or 255. Missing, linked or incorrectly sized ground members are rejected.
 
 The direct importer uses `height.u16`, `bedrock.u16`, `soil.u16`, `sediment.u16` and `protected.u8`. Water and scatter metadata are checked for compatibility. Their optional payloads are outside the ground import, including their CRC verification. A dig changes only solid cells. Apply the same cut to a host’s water and instance systems if needed. There is no opening beneath overhangs, volume-brick or custom material-index support. For terrain, the CPU generates occupied octants directly from a maximum-height pyramid. Metal still displays the finished octree. Triangle-only settings such as GPU surface generation, source scaling, Fit and solid shape editing are unavailable.
 

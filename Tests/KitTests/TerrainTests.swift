@@ -134,3 +134,26 @@ private let manifestHash = "eb61c78353fb2ae50f99dcd87b3ca42ef1eb123664507aaa5458
         #expect(try TerrainColumns(p).removedCM == 100)
     }
 }
+
+@Test func terrainVolumeUsesCombinedSurfaceAndRetainsNoExternalDependency() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at:root) }
+    let bundle = try linkVolumeFixture(root)
+    let imported = try Engine.importing(bundle,into:Project())
+    #expect(!imported.isTerrain && imported.inputName == "Sample.gltf" && imported["cell"] == 50)
+    let recipe = root.appendingPathComponent("Copy.svoproject")
+    _ = try Engine.run(["recipe",bundle.path,"--out",recipe.path])
+    let restored = try Project.read(Data(contentsOf:recipe))
+    #expect(imported == restored)
+    let surface = bundle.appendingPathComponent("scene.gltf")
+    let mesh = try Data(contentsOf:surface)
+    #expect(imported.input == mesh)
+    let expected = try Engine.baked(imported).bytes
+    #expect(throws:StudioError.self) {
+        try Engine.run(["bake",bundle.path,"--dig","0,0,1","--out",root.appendingPathComponent("Bad.svo").path])
+    }
+    try Data([0]).write(to:surface)
+    #expect(throws:StudioError.self) { try Engine.importing(bundle,into:Project()) }
+    try FileManager.default.removeItem(at:bundle)
+    #expect(try Engine.baked(restored).bytes == expected)
+}

@@ -28,13 +28,15 @@ Use **Metal surface bake** in the inspector or `svo-bake bake Examples/Cube.obj 
 
 ## Import a terrain bundle
 
-Choose **Import** and select a `.terrain` folder. Set the cell size and dig by X, Z and depth in centimetres. The source project embeds the ground arrays and keeps the cuts editable. Export writes a read-only sparse octree.
+For Terrain 1.0–1.2, choose **Import** and select a `.terrain` folder. Set the cell size and dig by X, Z and depth in centimetres. The source project embeds the ground arrays and keeps the cuts editable. Export writes a read-only sparse octree.
 
 ```sh
 swift run svo-bake bake Examples/Crater.terrain --cell-cm 5 --dig 3,2,100 --out crater.svo
 swift run svo-bake inspect crater.svo --json
 ./script/test_terrain.sh
 ```
+
+Terrain 1.3 bundles with caves and overhangs import as [combined surfaces](docs/Engine.md#caves-and-overhangs). The viewer keeps the mesh in the document and uses the standard mesh tools. Column digs are unavailable on this surface.
 
 See [direct terrain columns](docs/Engine.md#direct-terrain-columns) for supported versions, material mapping and limits.
 

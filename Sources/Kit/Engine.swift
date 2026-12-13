@@ -17,7 +17,7 @@ public enum Engine {
       svo-bake bake <folder.terrain> [--cell-cm 100] [--dig x,z,cm] --out ground.svo
       svo-bake recipe <folder.terrain> [--dig x,z,cm] --out ground.svoproject
       svo-bake compare <folder.terrain|ground.svoproject> [--dig x,z,cm] [--json]
-      Terrain digs are repeatable. Mesh-only options do not apply to direct terrain imports.
+      Terrain 1.0–1.2 uses height columns and repeatable digs. Terrain 1.3 uses its combined cave mesh.
       Surface path for bake, demo, compare, pack and recipe: --gpu or --cpu (default CPU).
       Mesh scale: --scale 0.001...4 (default 1).
       svo-bake pack <scene.obj|scene.gltf> [--cell-cm 5] [--solid] [--edit op,x,y,z,r] --out <new.svobake>
