@@ -24,6 +24,8 @@ Choose **Cut capsule** to carve between two endpoints. Try **Paint capsule** to 
 
 Use **Save Log** to write ordered edits separately and **Replay Log** to apply them to the original solid recipe. The [binary edit log guide](docs/SVO_FORMAT.md#binary-edit-logs) includes CLI append, base verification and a byte-for-byte replay check.
 
+**Add brick** and **Cut brick** stamp a small signed distance field instead of a primitive. Load a 1,024-byte brush such as [Knob.i16](Examples/Knob.i16), or pass `--edit add-brick,x,y,z,halfExtent --brick Examples/Knob.i16`. See [distance brick brushes](docs/SVO_FORMAT.md#distance-brick-brushes).
+
 The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, controls, measurements and limits. To reproduce the sphere and capsule cavities and test 100,000 rays per shape, run `./script/test_solids.sh`. For hosts that update chunks, `svo-bake stream` writes the optional [version 2 layout](docs/SVO_FORMAT.md#svob-version-2-streaming-layout) with per-chunk versions. Check it with `./script/test_stream.sh`.
 
 ## Metal baking
@@ -43,6 +45,12 @@ swift run svo-bake inspect crater.svo --json
 ```
 
 Terrain 1.3 bundles with caves and overhangs import as [combined surfaces](docs/Engine.md#caves-and-overhangs). The viewer keeps the mesh in the document and uses the standard mesh tools. Column digs are unavailable on this surface.
+
+The same bundle can instead bake as a solid volume [straight from its distance bricks](docs/Engine.md#direct-distance-bricks). Answer **Read Distance Bricks** on import, or add `--sdf`.
+
+```sh
+swift run svo-bake bake Examples/Hollow.terrain --sdf --out hollow.svo
+```
 
 See [direct terrain columns](docs/Engine.md#direct-terrain-columns) for supported versions, material mapping and limits.
 

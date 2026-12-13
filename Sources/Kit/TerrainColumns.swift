@@ -194,10 +194,16 @@ struct TerrainColumns {
 
 extension Octree {
     var terrainMetadata: [String:Any] {
-        guard bytes[60..<64].elementsEqual("TRN1".utf8) else { return [:] }
         func word(_ offset:Int) -> Int {
             bytes.withUnsafeBytes { Int(UInt32(littleEndian:$0.loadUnaligned(fromByteOffset:offset,as:UInt32.self))) }
         }
+        let digest = bytes[64..<96].map { String(format:"%02x",$0) }.joined()
+        if bytes[60..<64].elementsEqual("TRV1".utf8) {
+            return ["manifest_sha256":digest,"terrain_width":word(96),"subdivisions_per_volume_cell":word(100),
+                    "terrain_minor":word(104),"volume_cell_mm":word(108),"brick_count":word(112),
+                    "dense_brick_count":word(116)]
+        }
+        guard bytes[60..<64].elementsEqual("TRN1".utf8) else { return [:] }
         return ["manifest_sha256":bytes[64..<96].map { String(format:"%02x",$0) }.joined(),
                 "terrain_width":word(96),"subdivisions_per_m":word(100),"terrain_minor":word(104),
                 "removed_ground_cm":word(108),"removed_cells":word(112),"dig_count":word(116)]

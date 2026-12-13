@@ -6,7 +6,10 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
         case cut, add, paint, cutBox = "cut-box", addBox = "add-box", paintBox = "paint-box"
         case cutCapsule = "cut-capsule", addCapsule = "add-capsule", paintCapsule = "paint-capsule"
         case roughness, roughnessBox = "roughness-box", roughnessCapsule = "roughness-capsule"
+        case cutBrick = "cut-brick", addBrick = "add-brick"
 
+        /// Stamps a signed distance brick. The edit carries its 512 samples.
+        public var isBrick: Bool { rawValue.hasSuffix("-brick") }
         public var isCapsule: Bool { rawValue.hasSuffix("-capsule") }
         public var isBox: Bool { rawValue.hasSuffix("-box") }
         public var isRoughness: Bool { rawValue.hasPrefix("roughness") }
@@ -30,17 +33,21 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
     public let radius: Double
     public let end: SIMD3<Double>?
     public let roughness: UInt8?
+    /// 512 little-endian signed 16-bit samples for brick operations, X fastest
+    /// then Y then Z. The brick spans the centre plus and minus the radius.
+    public let brick: Data?
     /// A missing material keeps the original amber default for add and paint.
     public let material: Material?
     var effectiveMaterial: Material? {
         switch operation {
-        case .cut, .cutBox, .cutCapsule, .roughness, .roughnessBox, .roughnessCapsule: nil
-        case .add, .addBox, .paint, .paintBox, .addCapsule, .paintCapsule: material ?? .amber
+        case .cut, .cutBox, .cutCapsule, .cutBrick, .roughness, .roughnessBox, .roughnessCapsule: nil
+        case .add, .addBox, .addBrick, .paint, .paintBox, .addCapsule, .paintCapsule: material ?? .amber
         }
     }
 
     public init(operation: Operation, center: SIMD3<Double>, radius: Double, material: Material? = nil,
-                end: SIMD3<Double>? = nil, roughness: UInt8? = nil) {
+                end: SIMD3<Double>? = nil, roughness: UInt8? = nil, brick: Data? = nil) {
+        self.brick = brick
         self.operation = operation
         self.center = center
         self.radius = radius
@@ -56,6 +63,10 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
                   edit.end.map({ value in (0...2).allSatisfy { abs(value[$0]) <= 4e12 } }) ?? true else {
                 throw StudioError("Capsules require an endpoint. Roughness edits require an integer byte from 0 to 255.")
             }
+            guard edit.operation.isBrick == (edit.brick != nil) else {
+                throw StudioError("Brick operations require a distance brick, and only they accept one.")
+            }
+            if let brick = edit.brick { _ = try BrickBrush.codes(brick) }
         }
         guard !edits.contains(where: { $0.effectiveMaterial == nil && $0.material != nil }) else {
             throw StudioError("Cut and roughness operations do not accept a material.")
@@ -66,7 +77,10 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
         }) else { throw StudioError("Use up to 128 edits with finite coordinates and a positive radius.") }
     }
 
-    static func parse(_ raw: String) throws -> Self {
+    static func parse(_ raw: String) throws -> Self { try parse(raw,brick:nil) }
+
+    /// `brick` supplies the samples for add-brick and cut-brick. Other operations ignore it.
+    static func parse(_ raw: String, brick: Data?) throws -> Self {
         let fields = raw.split(separator: ",", omittingEmptySubsequences: false)
         guard fields.count >= 5, let op = Operation(rawValue:String(fields[0])) else {
             throw StudioError("Expected --edit operation,x,y,z,radius in metres.")
@@ -84,8 +98,12 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
             throw StudioError("Choose amber, slate or chalk, or provide a roughness byte from 0 to 255.")
         }
         let end = op.isCapsule ? SIMD3(numbers[3],numbers[4],numbers[5]) : nil
+        guard !op.isBrick || brick != nil else {
+            throw StudioError("Brick operations need --brick with a 1,024-byte distance brick.")
+        }
         let edit = Self(operation:op,center:SIMD3(numbers[0],numbers[1],numbers[2]),
-                        radius:numbers[base-2],material:material,end:end,roughness:roughness)
+                        radius:numbers[base-2],material:material,end:end,roughness:roughness,
+                        brick:op.isBrick ? brick : nil)
         try validate([edit])
         return edit
     }

@@ -232,12 +232,27 @@ struct Editor: View {
     }
 
     private func load(_ url: URL) async {
+        // A Terrain 1.3 bundle offers its signed samples as well as its mesh.
+        var bricks = false
+        if Engine.offersDistanceBricks(url) {
+            let alert = NSAlert()
+            alert.messageText = String(localized:"This terrain contains distance bricks.")
+            alert.informativeText = String(localized:"Read the bricks directly for a solid volume with its caves, or import the combined surface mesh.")
+            alert.addButton(withTitle:String(localized:"Read Distance Bricks"))
+            alert.addButton(withTitle:String(localized:"Import Surface Mesh"))
+            alert.addButton(withTitle:String(localized:"Cancel"))
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: bricks = true
+            case .alertSecondButtonReturn: break
+            default: return
+            }
+        }
         do {
-            let source = document.project
+            let source = document.project, direct = bricks
             let next = try await Task.detached {
                 let scope = url.startAccessingSecurityScopedResource()
                 defer { if scope { url.stopAccessingSecurityScopedResource() } }
-                return try Engine.importing(url,into:source)
+                return try Engine.importing(url,into:source,distanceBricks:direct)
             }.value
             guard document.project == source else { throw StudioError(String(localized:"The project changed during import. Try again.")) }
             document.change(next, undo: undo, name: String(localized:"Import"))

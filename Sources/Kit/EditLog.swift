@@ -7,7 +7,12 @@ import zlib
 struct EditLog: Sendable {
     static let headerSize = 24, recordSize = 56, limit = 128
     static let maxBytes = headerSize + limit * 2 * recordSize
+    /// Version 2 adds brick brushes. Each takes one operation record and 32
+    /// sample records. A log without a brush is always written as version 1.
+    static let brickRecords = BrickBrush.byteCount / 32
+    static let maxBrickBytes = headerSize + limit * (1 + brickRecords) * recordSize
 
+    let version: Int
     let targetCRC: UInt32
     let targetBytes: UInt64
     let edits: [VolumeEdit]
@@ -31,6 +36,8 @@ struct EditLog: Sendable {
         case .roughness: 10
         case .roughnessBox: 11
         case .roughnessCapsule: 12
+        case .cutBrick: 14
+        case .addBrick: 15
         }
     }
     private static func materialID(_ material: VolumeEdit.Material?) -> UInt16 {
@@ -69,18 +76,18 @@ struct EditLog: Sendable {
         // Never publish operations that cannot produce a valid occupied tree.
         _ = try Engine.grid(project,preview:false)
         var data = Data("SVOE".utf8)
-        data.putLE(UInt32(1))
+        data.putLE(UInt32(edits.contains(where:{ $0.operation.isBrick }) ? 2 : 1))
         data.putLE(targetCRC)
         data.putLE(targetBytes)
         var previous = Self.checksum(data)
         data.putLE(previous)
-        func appendRecord(_ operation: UInt16, _ payload: UInt16, _ point: SIMD3<Double>, _ radius: Double) {
+        func appendRecord(_ operation: UInt16, _ payload: UInt16, _ words: [UInt64]) {
             var record = Data()
             record.putLE(UInt64((data.count-Self.headerSize)/Self.recordSize+1))
             record.putLE(operation)
             record.putLE(payload)
             record.putLE(targetCRC)
-            for value in [point.x,point.y,point.z,radius] { record.putLE(value.bitPattern) }
+            for word in words { record.putLE(word) }
             record.putLE(previous)
             previous = Self.checksum(record)
             record.putLE(previous)
@@ -88,23 +95,30 @@ struct EditLog: Sendable {
         }
         for edit in edits {
             let payload = edit.roughness.map { UInt16($0) } ?? Self.materialID(edit.effectiveMaterial)
-            appendRecord(Self.operationID(edit.operation),payload,edit.center,edit.radius)
-            if let end = edit.end { appendRecord(13,0,end,edit.radius) }
+            func words(_ point: SIMD3<Double>) -> [UInt64] { [point.x,point.y,point.z,edit.radius].map(\.bitPattern) }
+            appendRecord(Self.operationID(edit.operation),payload,words(edit.center))
+            if let end = edit.end { appendRecord(13,0,words(end)) }
+            if let brick = edit.brick.map({ Data($0) }) {
+                for part in 0..<Self.brickRecords {
+                    appendRecord(16,UInt16(part),(0..<4).map { brick.getLE(part*32+$0*8,UInt64.self) })
+                }
+            }
         }
         try self.init(data)
     }
 
     init(_ raw: Data) throws {
         let size = raw.count-Self.headerSize
-        guard size >= Self.recordSize, raw.count <= Self.maxBytes, size.isMultiple(of:Self.recordSize) else {
-            throw StudioError("An SVOE log must contain 1–128 complete records.")
-        }
+        let tooLong = StudioError("An SVOE log must contain 1–128 complete records.")
+        guard size >= Self.recordSize, raw.count <= Self.maxBrickBytes, size.isMultiple(of:Self.recordSize) else { throw tooLong }
         // Normalise sliced Data so all offsets below are relative to zero.
         let data = Data(raw)
-        guard data.starts(with:"SVOE".utf8), data.getLE(4,UInt32.self) == 1,
+        let version = Int(data.getLE(4,UInt32.self))
+        guard data.starts(with:"SVOE".utf8), version == 1 || version == 2,
               data.getLE(20,UInt32.self) == Self.checksum(data.prefix(20)) else {
             throw StudioError("Invalid SVOE header, version or checksum.")
         }
+        guard version == 2 || raw.count <= Self.maxBytes else { throw tooLong }
         let crc = data.getLE(8,UInt32.self)
         let length = data.getLE(12,UInt64.self)
         guard (168...UInt64(UInt32.max)).contains(length), length.isMultiple(of:8) else {
@@ -112,6 +126,7 @@ struct EditLog: Sendable {
         }
         var previous = data.getLE(20,UInt32.self), edits = [VolumeEdit]()
         var pending: (VolumeEdit.Operation,SIMD3<Double>,Double,UInt16)?
+        var stamp: (VolumeEdit.Operation,SIMD3<Double>,Double,UInt16,Data)?
         for index in 0..<(size/Self.recordSize) {
             let pos = Self.headerSize + index*Self.recordSize
             guard data.getLE(pos,UInt64.self) == UInt64(index+1) else {
@@ -124,17 +139,36 @@ struct EditLog: Sendable {
             let opID = data.getLE(pos+8,UInt16.self), materialID = data.getLE(pos+10,UInt16.self)
             previous = data.getLE(pos+52,UInt32.self)
             func number(_ at: Int) -> Double { Double(bitPattern:data.getLE(pos+at,UInt64.self)) }
-            let position = SIMD3(number(16),number(24),number(32)), radius = number(40)
+            let position = SIMD3(number(16),number(24),number(32))
+            var radius = number(40)
             let op: VolumeEdit.Operation, center: SIMD3<Double>, end: SIMD3<Double>?, payload: UInt16
-            if let (first,start,expectedRadius,firstPayload) = pending {
+            var brick: Data?
+            if let (first,middle,extent,firstPayload,samples) = stamp {
+                // Sample records count up from zero in the payload field.
+                guard opID == 16, Int(materialID) == samples.count/32 else {
+                    throw StudioError("Missing or reordered SVOE brick samples.")
+                }
+                let filled = samples+data[(pos+16)..<(pos+48)]
+                if filled.count < BrickBrush.byteCount {
+                    stamp = (first,middle,extent,firstPayload,filled)
+                    continue
+                }
+                (op,center,end,payload,brick,radius) = (first,middle,nil,firstPayload,filled,extent)
+                stamp = nil
+            } else if let (first,start,expectedRadius,firstPayload) = pending {
                 guard opID == 13, materialID == 0, expectedRadius.bitPattern == radius.bitPattern else {
                     throw StudioError("Missing or inconsistent SVOE capsule endpoint.")
                 }
                 (op,center,end,payload) = (first,start,position,firstPayload)
                 pending = nil
             } else {
-                guard let kind = VolumeEdit.Operation.allCases.first(where:{ Self.operationID($0) == opID }) else {
+                guard let kind = VolumeEdit.Operation.allCases.first(where:{ Self.operationID($0) == opID }),
+                      version == 2 || !kind.isBrick else {
                     throw StudioError("Unknown SVOE edit operation or unexpected capsule endpoint.")
+                }
+                if kind.isBrick {
+                    stamp = (kind,position,radius,materialID,Data())
+                    continue
                 }
                 if kind.isCapsule {
                     pending = (kind,position,radius,materialID)
@@ -145,14 +179,20 @@ struct EditLog: Sendable {
             let material = VolumeEdit.Material.allCases.first { Self.materialID($0) == payload }
             let edit = VolumeEdit(operation:op,center:center,radius:radius,
                                   material:op.isRoughness || material == .amber ? nil : material,
-                                  end:end,roughness:op.isRoughness ? UInt8(exactly:payload) : nil)
+                                  end:end,roughness:op.isRoughness ? UInt8(exactly:payload) : nil,brick:brick)
             guard op.isRoughness ? edit.roughness != nil : payload == Self.materialID(edit.effectiveMaterial) else {
                 throw StudioError("Invalid SVOE attribute for \(op.rawValue).")
             }
             edits.append(edit)
         }
         guard pending == nil else { throw StudioError("Incomplete SVOE capsule. Restore its endpoint before replay.") }
+        guard stamp == nil else { throw StudioError("Incomplete SVOE brick. Restore its 32 sample records before replay.") }
+        // One encoding per log: version 2 exists only to carry a brush.
+        guard version == 1 || edits.contains(where:{ $0.operation.isBrick }) else {
+            throw StudioError("An SVOE version 2 log must contain a brick brush.")
+        }
         try VolumeEdit.validate(edits)
+        self.version = version
         self.edits = edits
         targetCRC = crc
         targetBytes = length
@@ -165,7 +205,8 @@ struct EditLog: Sendable {
         let existing = source.edits ?? []
         guard existing.count <= edits.count, zip(existing,edits).allSatisfy({ a,b in
             a.operation == b.operation && a.center == b.center && a.radius == b.radius &&
-            a.effectiveMaterial == b.effectiveMaterial && a.end == b.end && a.roughness == b.roughness
+            a.effectiveMaterial == b.effectiveMaterial && a.end == b.end && a.roughness == b.roughness &&
+            a.brick == b.brick
         }) else {
             throw StudioError("The source contains conflicting edits. Use the original solid recipe.")
         }
@@ -202,7 +243,7 @@ struct EditLog: Sendable {
         var info = stat()
         guard flock(fd,append ? LOCK_EX : LOCK_SH) == 0,
               fstat(fd,&info) == 0, info.st_mode & S_IFMT == S_IFREG,
-              !append || info.st_nlink == 1, info.st_size >= 0, info.st_size <= maxBytes else {
+              !append || info.st_nlink == 1, info.st_size >= 0, info.st_size <= maxBrickBytes else {
             throw StudioError("Invalid or oversized edit log. Append requires a regular file without additional hard links.")
         }
         var bytes = Data(count:Int(info.st_size))
@@ -225,6 +266,11 @@ struct EditLog: Sendable {
     static func append(_ additions: [VolumeEdit], to url: URL, source: Project, expected: Int?) throws -> Int {
         guard !additions.isEmpty else { throw StudioError("Specify at least one --edit to append.") }
         return try locked(url,append:true) { fd,log in
+            // The version is part of the checksummed header, so a version 1
+            // log can never become version 2 in place.
+            guard log.version == 2 || !additions.contains(where:{ $0.operation.isBrick }) else {
+                throw StudioError("A version 1 edit log cannot take brick brushes. Save a new log with edit-log.")
+            }
             var project = try log.checkedProject(source,expected:expected)
             project.edits = log.edits + additions
             try VolumeEdit.validate(project.edits ?? [])
@@ -280,6 +326,11 @@ extension Engine {
         let log = try EditLog(project:project)
         try Task.checkCancellation()
         try EditLog.publish(log.bytes,to:url)
+    }
+
+    /// Read and check a 1,024-byte brick brush for an add-brick or cut-brick edit.
+    public static func brickBrush(contentsOf url: URL) throws -> Data {
+        try BrickBrush.read(url)
     }
 
     public static func replayEditLog(_ url: URL, onto source: Project, expected: Int? = nil) throws -> Project {

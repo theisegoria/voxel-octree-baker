@@ -19,7 +19,9 @@ struct Controls: View {
                         LabeledContent(LocalizedStringKey(item.0),value:item.1).font(.callout).monospacedDigit()
                     }
                     Divider()
-                    if document.project.isTerrain {
+                    if document.project.isVolume {
+                        VolumeControls(document:document)
+                    } else if document.project.isTerrain {
                         TerrainControls(document:document)
                     } else if document.project.isOctree {
                         Text("Baked octree").font(.headline)
@@ -70,7 +72,8 @@ struct Controls: View {
                     updated.metal = nil
                     updated.partitioned = nil
                     updated.edits = nil
-                    if updated.isTerrain { updated["cell"] = 100; updated.terrainDigs = nil }
+                    if updated.isVolume { updated["cell"] = updated.volumeCellSizes.first ?? 100 }
+                    else if updated.isTerrain { updated["cell"] = 100; updated.terrainDigs = nil }
                     document.change(updated, undo: undo, name: "Reset Controls")
                 }
                 Spacer()
@@ -133,6 +136,9 @@ private struct SolidControls: View {
     @State private var endY = 0.28
     @State private var endZ = -0.15
     @State private var roughness = 184.0
+    @State private var brick: Data?
+    @State private var brickName: String?
+    @State private var brickError: String?
     private var edits: [VolumeEdit] { document.project.edits ?? [] }
 
     private func update(_ title: String, _ action: (inout Project) -> Void) {
@@ -155,7 +161,21 @@ private struct SolidControls: View {
         case .roughness: "Roughness sphere"
         case .roughnessBox: "Roughness box"
         case .roughnessCapsule: "Roughness capsule"
+        case .cutBrick: "Cut brick"
+        case .addBrick: "Add brick"
         }
+    }
+
+    private func chooseBrick() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension:"i16") ?? .data]
+        panel.message = String(localized:"Choose a distance brick of 512 signed 16-bit samples.")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            brick = try Engine.brickBrush(contentsOf:url)
+            brickName = url.lastPathComponent
+            brickError = nil
+        } catch { brickError = error.localizedDescription }
     }
 
     var body: some View {
@@ -183,6 +203,15 @@ private struct SolidControls: View {
                         Text("Chalk").tag(VolumeEdit.Material.chalk)
                     }
                 }
+                if operation.isBrick {
+                    HStack {
+                        Button("Load Brick…") { chooseBrick() }
+                        if let brickName { Text(verbatim:brickName).font(.caption).lineLimit(1).truncationMode(.middle) }
+                    }
+                    Text("A brick is an 8 × 8 × 8 signed distance field. It stamps the cells whose centres it holds, across the centre plus and minus the half-extent.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    if let brickError { Text(verbatim:brickError).font(.caption).fixedSize(horizontal:false,vertical:true) }
+                }
                 if operation.isCapsule { Text("Start point").font(.caption) }
                 HStack {
                     TextField("X",value:$x,format:.number)
@@ -201,7 +230,7 @@ private struct SolidControls: View {
                     TextField("Size",value:$radius,format:.number).labelsHidden()
                         .frame(width:88).textFieldStyle(.roundedBorder)
                 } label: {
-                    if operation.isBox { Text("Half-extent") }
+                    if operation.isBox || operation.isBrick { Text("Half-extent") }
                     else { Text("Radius") }
                 }
                 HStack {
@@ -209,10 +238,12 @@ private struct SolidControls: View {
                         let selected = operation.isCut || operation.isRoughness || material == .amber ? nil : material
                         let edit = VolumeEdit(operation:operation,center:SIMD3(x,y,z),radius:radius,material:selected,
                             end:operation.isCapsule ? SIMD3(endX,endY,endZ) : nil,
-                            roughness:operation.isRoughness ? UInt8(roughness) : nil)
+                            roughness:operation.isRoughness ? UInt8(roughness) : nil,
+                            brick:operation.isBrick ? brick : nil)
                         update("Apply edit") { $0.edits = edits + [edit] }
                     }.disabled(radius <= 0 || edits.count >= 128 || ![x,y,z,radius].allSatisfy { abs($0) <= 4e12 }
-                                || (operation.isCapsule && ![endX,endY,endZ].allSatisfy { abs($0) <= 4e12 }))
+                                || (operation.isCapsule && ![endX,endY,endZ].allSatisfy { abs($0) <= 4e12 })
+                                || (operation.isBrick && brick == nil))
                     Button("Remove last") {
                         update("Remove last") { $0.edits = edits.count > 1 ? Array(edits.dropLast()) : nil }
                     }.disabled(edits.isEmpty)

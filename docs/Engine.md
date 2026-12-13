@@ -164,7 +164,7 @@ cli="$(swift build --show-bin-path)/svo-bake"
 
 A Terrain 1.3 bundle can contain vertical walls and more than one surface at the same horizontal coordinate. Importing such a bundle reads its combined `scene.gltf` through the static mesh pipeline. The importer checks the height and mesh CRCs, the volume member names, offsets, lengths and checksums. A missing or stale member stops the import. Use Terrain Studio’s `volume-check` for regeneration from the authoring stack. The viewer embeds the combined mesh, so reopening the saved document does not need the source bundle.
 
-The default voxel edge follows the volume cell size up to one metre. The mesh path uses surface voxels with colours from glTF materials. It does not support height-column digs, preserve the original distance bricks or attach TRN1 column metadata. Use the original Terrain document to edit layers. Large inputs may require `--fit` or an explicit scale.
+The default voxel edge follows the volume cell size up to one metre. The mesh path uses surface voxels with colours from glTF materials. It does not support height-column digs, preserve the original distance bricks or attach TRN1 column metadata. To bake a solid volume from the signed samples instead, [read the distance bricks directly](#direct-distance-bricks). Use the original Terrain document to edit layers. Large inputs may require `--fit` or an explicit scale.
 
 ```sh
 svo-bake recipe Caves.terrain --out Caves.svoproject
@@ -175,11 +175,42 @@ cmp caves.svo mesh.svo
 
 The one-metre example in Terrain Studio produced 265,876 triangles. The folder, exported glTF and reopened viewer document each produced 128,512 occupied surface voxels, 42,928 nodes and identical bytes on the test Mac.
 
+### Direct distance bricks
+
+A Terrain 1.3 bundle also bakes straight from its signed distance field, with no mesh in between. The contract is the *Reading the field* section of Terrain Studio's `docs/BUNDLE_FORMAT.md` for bundles 1.0 through 1.3: `volume/bricks.json`, `volume/sdf.i16`, `volume/material.u8` and the centimetre ground raster. In the app, choose **Import**, select the `.terrain` folder and answer **Read Distance Bricks**. **Import Surface Mesh** keeps the path above, which is also what the CLI does without `--sdf`.
+
+```sh
+svo-bake bake Examples/Hollow.terrain --sdf --out hollow.svo
+svo-bake recipe Examples/Hollow.terrain --sdf --cell-cm 50 --out hollow.svoproject
+svo-bake compare hollow.svoproject --json
+svo-bake inspect hollow.svo --json
+```
+
+The baker rebuilds the lattice the exporter sampled. Node [x, y, z] sits at that index times `cellM`. A dense brick supplies 512 stored codes and material slots, a constant brick supplies one saturated code and slot, and every other node takes the unedited ground: the bilinear height minus Y, divided by `cellM`, clamped to ±3 cells and rounded to a code as the contract describes. Codes at or below zero are solid.
+
+A voxel is solid when the trilinear field at its centre is zero or negative. The voxel edge is `cellM` divided by 1, 2, 4 or 8, limited to 100 cm, so a 2 m volume bakes at 100 (default), 50 or 25 cm and a 1 m volume at 100, 50, 25 or 12.5 cm. At one voxel per cell the centres are the lattice nodes and the test is the stored sign. Finer voxels interpolate the eight surrounding codes in integer arithmetic. The grid origin is half a volume cell below zero on each axis, so node zero is the centre of the first cell. X and Z cover the map. Y starts at the zero plane, and bricks below it are outside the bake.
+
+Every solid voxel becomes a leaf, as with terrain columns. Colour comes from the material slot of the voxel's own node: slot 0 ground (0.35, 0.46, 0.25), then (0.58, 0.44, 0.32), (0.29, 0.35, 0.39) and (0.72, 0.64, 0.49) repeating for layer slots, the same swatches as the bundle's mesh. A carving layer colours the cave walls it exposes. The normal is the field gradient at that node by central differences, or +Y where the field is saturated. The header carries [volume provenance](SVO_FORMAT.md#optional-terrain-provenance).
+
+The saved project embeds the manifest, the ground raster and the three volume members, and checks their sizes and CRCs against the manifest again on every open. It does not embed the mesh, strata, water or scatter. Digs, solid shape edits, edit logs, source scale, Fit, Metal and partitioned surface bakes do not apply. Edit the layers in Terrain Studio and export again. Limits are 48 million lattice nodes, 64 million voxel samples, eight million leaves and 1024 cells per axis. A project written this way is rejected by earlier versions of this tool with a missing terrain source error.
+
+[Hollow.terrain](../Examples/Hollow.terrain) is a 248 KB bundle written by Terrain Studio's own exporter and accepted by its `volume-check`. It comes from [Hollow.terrainproject](../Examples/Hollow.terrainproject), a 65-sample procedural terrain, and the four layers in [Hollow.json](../Examples/Hollow.json): a round outcrop, a box ledge, a tunnel and a chamber at a 2 m volume cell, stored as 15 dense bricks. Regenerate it with `terrain-studio volume Hollow.terrainproject --rules Hollow.json --out Hollow.terrain`.
+
+| Voxel edge | Solid leaves | Tree depth | File bytes | Bake inside `compare` (ms) | `bake` user time (s) | Peak memory (MB) |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 cm | 51,255 | 7 | 501,448 | 12.4 | 0.01 | 10 |
+| 50 cm | 410,111 | 8 | 3,800,920 | 64.5 | 0.06 | 23 |
+| 25 cm | 3,280,804 | 9 | 30,121,840 | 917.7 | 0.45 | 144 |
+
+These are single Release runs on an Apple M5 with macOS 27.2.1 while other builds shared the machine, so treat the times as rough. The mesh import of the same bundle at 100 cm gives 7,762 surface voxels. The direct bake holds the 51,255 solid voxels beneath and around that surface.
+
+`compare` walks the serialized octree and tests every leaf against a second evaluator that reads the bundle members through a brick dictionary in floating point, then counts that evaluator over the whole range. It reported zero extra and zero missing cells at all three sizes. [The tests](../Tests/KitTests/VolumeTests.swift) add a third evaluation written from the contract in metres, which agreed on every voxel and every colour at 100 and 50 cm. They also check that each of the 7,762 mesh voxels lies within two voxels of both solid and empty cells of the direct bake, that the authored chamber, tunnel, outcrop and overhang are where the rules put them, and that a hand-built 1 m volume with a constant brick reproduces an analytic ball and ground plane. The portable in-memory and file-backed C++ readers agreed on all 2,097,152 coordinates of the 100 cm bake. No Metal measurement was taken for this path.
+
 ### Inputs and unit conversion
 
 The column importer accepts terrain major version 1 with minor 0, 1 or 2. It requires a square grid, one-metre spacing, 2–1024 samples per side, little-endian centimetres and X-fastest row layout. The exact manifest bytes are hashed with SHA-256. The digest identifies the manifest only. The source format has no cryptographic hashes for the four ground arrays. Each sample must satisfy height = bedrock + soil + sediment. The protection byte must be 0 or 255. Missing, linked or incorrectly sized ground members are rejected.
 
-The direct importer uses `height.u16`, `bedrock.u16`, `soil.u16`, `sediment.u16` and `protected.u8`. Water and scatter metadata are checked for compatibility. Their optional payloads are outside the ground import, including their CRC verification. A dig changes only solid cells. Apply the same cut to a host’s water and instance systems if needed. There is no opening beneath overhangs, volume-brick or custom material-index support. For terrain, the CPU generates occupied octants directly from a maximum-height pyramid. Metal still displays the finished octree. Triangle-only settings such as GPU surface generation, source scaling, Fit and solid shape editing are unavailable.
+The direct importer uses `height.u16`, `bedrock.u16`, `soil.u16`, `sediment.u16` and `protected.u8`. Water and scatter metadata are checked for compatibility. Their optional payloads are outside the ground import, including their CRC verification. A dig changes only solid cells. Apply the same cut to a host’s water and instance systems if needed. The column importer has no opening beneath overhangs and no custom material-index support. For terrain, the CPU generates occupied octants directly from a maximum-height pyramid. Metal still displays the finished octree. Triangle-only settings such as GPU surface generation, source scaling, Fit and solid shape editing are unavailable.
 
 Each support sample covers 1 m². Its vertical column starts at zero. Quantise the top to the nearest voxel edge, with half steps rounding upward. A dig removes up to the available height, cutting sediment first, then soil, then bedrock. Protected samples reject the operation. One centimetre removed from one sample equals ten litres. The reported voxel volume can differ by at most one horizontal layer per affected column due to independent rounding of the starting and ending heights.
 

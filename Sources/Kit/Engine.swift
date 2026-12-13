@@ -18,6 +18,9 @@ public enum Engine {
       svo-bake recipe <folder.terrain> [--dig x,z,cm] --out ground.svoproject
       svo-bake compare <folder.terrain|ground.svoproject> [--dig x,z,cm] [--json]
       Terrain 1.0–1.2 uses height columns and repeatable digs. Terrain 1.3 uses its combined cave mesh.
+      svo-bake bake <caves.terrain> --sdf [--cell-cm N] --out caves.svo
+      With --sdf, bake, recipe, compare and stream read the Terrain 1.3 distance bricks directly
+      as a solid volume. The cell size is the volume cell divided by 1, 2, 4 or 8, up to 100 cm.
       Surface path for bake, demo, compare, pack and recipe: --gpu or --cpu (default CPU).
       Large CPU surfaces: add --partitioned to bake, demo, recipe or compare. It bakes one
       depth-five block at a time, streams the file and matches the single-pass bytes.
@@ -35,6 +38,9 @@ public enum Engine {
       Operations: cut, add, paint or roughness. Append -box for a cube with half-extent r.
       For -capsule use op,x,y,z,endX,endY,endZ,r. Coordinates are in scaled world metres.
       Append ,amber (default), ,slate or ,chalk for additions or colour paint. Roughness requires ,0 to ,255.
+      Brick brushes: --edit add-brick,x,y,z,halfExtent[,material] or cut-brick,x,y,z,halfExtent with
+      --brick <brush.i16>, 512 signed 16-bit distance samples. One brush file serves every brick edit of a command.
+      svo-bake brick <caves.terrain> [--at bx,by,bz --out <new.i16>] [--json]   List or extract Terrain 1.3 dense bricks.
       svo-bake repaint <solid.svoproject|solid.svobake> --edit paint,x,y,z,r,slate [--json] --out <new.svo>
       svo-bake edit-log <solid.svoproject> [--edit op,x,y,z,r] --out <new.svoedits>
       svo-bake append <solid.svoproject> <log.svoedits> --edit op,x,y,z,r [--expect-count N]
@@ -88,7 +94,11 @@ public enum Engine {
                 ("Chunks", String(tree.chunks)),
                 ("Nodes",String(tree.nodes)), ("Bytes",String(tree.bytes.count))
             ]
-            if project.isTerrain {
+            if project.isVolume {
+                metrics.append(("Source width", String(project.terrainWidth)))
+                metrics.append(("Volume cell", String(format:"%g m",project.volumeCellM)))
+                metrics.append(("Distance bricks", String(tree.terrainMetadata["brick_count"] as? Int ?? 0)))
+            } else if project.isTerrain {
                 metrics.append(("Source width", String(project.terrainWidth)))
                 metrics.append(("Removed ground", "\((tree.terrainMetadata["removed_ground_cm"] as? Int ?? 0)*10) L"))
                 metrics.append(("Removed cells", String(tree.terrainMetadata["removed_cells"] as? Int ?? 0)))
@@ -171,6 +181,7 @@ public enum Engine {
     }
 
     private static func bakeWithStats(_ project: Project) throws -> (Octree, SolidStats?) {
+        if project.isVolume { return (try Octree(data:VolumeField(project).encode()),nil) }
         if project.isTerrain { return (try Octree(data:TerrainColumns(project).encode()),nil) }
         if project.isOctree, let data = project.input {
             guard project.solid != true && (project.edits ?? []).isEmpty else {
@@ -261,6 +272,18 @@ public enum Engine {
                 else { throw StudioError("Unexpected option " + key + "\n" + help) }
             }
         }
+        // One brush file per command. Every brick edit on the line stamps it.
+        func parsedEdits() throws -> [VolumeEdit] {
+            let brick = arguments.contains("--brick") ? try BrickBrush.read(URL(fileURLWithPath:value("--brick"))) : nil
+            let list = try arguments.indices.filter { arguments[$0] == "--edit" }.map { index in
+                guard index + 1 < arguments.count else { throw StudioError(help) }
+                return try VolumeEdit.parse(arguments[index+1],brick:brick)
+            }
+            guard brick == nil || list.contains(where:{ $0.operation.isBrick }) else {
+                throw StudioError("--brick needs an add-brick or cut-brick edit.")
+            }
+            return list
+        }
         func applyGridOptions(_ project: inout Project) throws {
             let gpu = arguments.contains("--gpu"), cpu = arguments.contains("--cpu")
             guard !(gpu && cpu) else { throw StudioError("Choose either --gpu or --cpu.") }
@@ -268,6 +291,9 @@ public enum Engine {
                 guard !gpu, !arguments.contains("--fit"), !arguments.contains("--edit"),
                       !arguments.contains("--solid"), !arguments.contains("--width"), !arguments.contains("--scale") else {
                     throw StudioError("Terrain columns use the CPU. Choose --cell-cm or --dig instead of mesh controls.")
+                }
+                guard !project.isVolume || !arguments.contains("--dig") else {
+                    throw StudioError("Digs apply to height columns. Distance bricks are edited in Terrain Studio.")
                 }
                 var digs = project.terrainDigs ?? []
                 for index in arguments.indices where arguments[index] == "--dig" {
@@ -300,10 +326,7 @@ public enum Engine {
                 project["cell"] = cm
             }
             if arguments.contains("--fit") { project["fit"] = 1 }
-            let edits = try arguments.indices.filter { arguments[$0] == "--edit" }.map { index in
-                guard index + 1 < arguments.count else { throw StudioError(help) }
-                return try VolumeEdit.parse(arguments[index+1])
-            }
+            let edits = try parsedEdits()
             if arguments.contains("--solid") || !edits.isEmpty {
                 guard !project.isOctree else { throw StudioError("Use the original mesh to edit a read-only octree.") }
                 project.solid = true
@@ -333,11 +356,19 @@ public enum Engine {
                 let url = PortableRecipe.location(input.path)
                 return try PortableRecipe.load(url).resolve(at:url)
             }
+            let direct = arguments.contains("--sdf")
             if input.pathExtension.lowercased() == "terrain" {
-                return try TerrainSource.importing(input,into:Project())
+                return try TerrainSource.importing(input,into:Project(),distanceBricks:direct)
             }
             let bytes = try Data(contentsOf:input)
-            if input.pathExtension.lowercased() == Studio.projectExtension { return try Project.read(bytes) }
+            if input.pathExtension.lowercased() == Studio.projectExtension {
+                let project = try Project.read(bytes)
+                guard !direct || project.isVolume else {
+                    throw StudioError("Use --sdf with a Terrain 1.3 .terrain bundle or a project saved from one.")
+                }
+                return project
+            }
+            guard !direct else { throw StudioError("Use --sdf with a Terrain 1.3 .terrain bundle or a project saved from one.") }
             var project = Project()
             project.inputName = input.lastPathComponent
             project.input = bytes
@@ -349,7 +380,7 @@ public enum Engine {
         if command == "pack" || portableOutput {
             let input = PortableRecipe.location(arguments[1])
             let embedded = input.pathExtension.lowercased() == Studio.projectExtension
-            var values: Set<String> = ["--out","--cell-cm","--scale","--edit"]
+            var values: Set<String> = ["--out","--cell-cm","--scale","--edit","--brick"]
             if embedded { values.insert("--scene") }
             try validateFlags(after:2,values:values,switches:["--solid","--fit","--cpu","--gpu"])
             let scene = try embedded ? PortableRecipe.location(value("--scene")) : input
@@ -392,16 +423,14 @@ public enum Engine {
             }
             let creating = command == "edit-log"
             guard creating || (arguments.count >= 4 && !arguments[2].hasPrefix("--")) else { throw StudioError(help) }
-            let allowed: Set<String> = creating ? ["--edit","--out"] :
-                (command == "append" ? ["--edit","--expect-count"] : ["--expect-count","--out"])
+            let allowed: Set<String> = creating ? ["--edit","--brick","--out"] :
+                (command == "append" ? ["--edit","--brick","--expect-count"] : ["--expect-count","--out"])
             try validateFlags(after:creating ? 2 : 3,values:allowed,switches:[])
             let source = try load(input)
             guard source.solid == true, !source.isOctree, !source.isTerrain else {
                 throw StudioError("Enable Solid interiors on a source mesh before using edit logs.")
             }
-            let additions = try arguments.indices.filter { arguments[$0] == "--edit" }.map {
-                try VolumeEdit.parse(arguments[$0+1])
-            }
+            let additions = try parsedEdits()
             if creating {
                 let out = try value("--out")
                 var candidate = source
@@ -430,6 +459,29 @@ public enum Engine {
             let result = try destination.pathExtension.lowercased() == "svo" ? snapshot : replay.encoded()
             try Task.checkCancellation()
             try EditLog.publish(result,to:destination)
+            return out
+        case "brick":
+            try validateFlags(after:2,values:["--at","--out"],switches:["--json"])
+            let bricks = try BrickBrush.bundle(URL(fileURLWithPath:arguments[1]))
+            guard arguments.contains("--at") || arguments.contains("--out") else {
+                // Bricks with no solid sample cannot be brushes and are left out.
+                let rows: [[String:Any]] = try bricks.compactMap { brick in
+                    guard let codes = try? BrickBrush.codes(brick.samples) else { return nil }
+                    try Task.checkCancellation()
+                    return ["index":[brick.index.x,brick.index.y,brick.index.z],
+                            "solid_samples":codes.filter { $0 <= 0 }.count]
+                }
+                return try format(["dense_bricks":bricks.count,"brushes":rows])
+            }
+            let parts = try value("--at").split(separator:",",omittingEmptySubsequences:false).map { Int($0) }
+            guard parts.count == 3, let x = parts[0], let y = parts[1], let z = parts[2],
+                  let brick = bricks.first(where:{ $0.index == SIMD3(x,y,z) }) else {
+                throw StudioError("Use --at bx,by,bz with the index of a dense brick. Run the command without --at to list them.")
+            }
+            _ = try BrickBrush.codes(brick.samples)
+            let out = try value("--out")
+            guard URL(fileURLWithPath:out).pathExtension.lowercased() == "i16" else { throw StudioError("Save the brick to a new .i16 file.") }
+            try EditLog.publish(brick.samples,to:URL(fileURLWithPath:out))
             return out
         case "profile-surface":
             try validateFlags(after:1,values:["--samples"],switches:["--json","--source"])
@@ -465,11 +517,12 @@ public enum Engine {
                 project = try load(url)
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width","--edit","--dig","--scale"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine","--partitioned"])
+                              values:["--cell-cm","--width","--edit","--brick","--dig","--scale"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine","--partitioned","--sdf"])
             try applyGridOptions(&project)
             let refine = arguments.contains("--refine")
             if refine && project.isTerrain { throw StudioError("Use a triangle mesh for refinement, not terrain columns.") }
             if refine && project.partitioned == true { throw StudioError("Triangle refinement uses the single-pass CPU bake. Remove --partitioned.") }
+            if project.isVolume { return try format(VolumeField(project).comparison()) }
             if project.isTerrain { return try format(TerrainColumns(project).comparison()) }
             let width = arguments.contains("--width") ? Int(try value("--width")) : 128
             guard let width, (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
@@ -480,7 +533,7 @@ public enum Engine {
                 let input = URL(fileURLWithPath: arguments[1])
                 project = try load(input)
             }
-            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--dig","--scale"],switches:["--fit","--solid","--gpu","--cpu","--partitioned"])
+            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--brick","--dig","--scale"],switches:["--fit","--solid","--gpu","--cpu","--partitioned","--sdf"])
             try applyGridOptions(&project)
             let out = try destination()
             let url = URL(fileURLWithPath: out)
@@ -499,7 +552,8 @@ public enum Engine {
                 guard url.pathExtension == Studio.projectExtension, !project.isOctree else {
                     throw StudioError("Save an editable mesh recipe to a .svoproject path.")
                 }
-                if project.isTerrain { _ = try TerrainColumns(project) }
+                if project.isVolume { _ = try VolumeField(project) }
+                else if project.isTerrain { _ = try TerrainColumns(project) }
                 else if project.partitioned == true { _ = try GridFrame(Triangle.scene(project),size:Float(project["cell"])/100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5) }
                 else { _ = try grid(project, preview:false) }
                 try project.encoded().write(to:url, options:.atomic)
@@ -508,8 +562,8 @@ public enum Engine {
             }
             return out
         case "stream":
-            try validateFlags(after:2,values:["--out","--previous","--cell-cm","--edit","--dig","--scale"],
-                              switches:["--fit","--solid","--gpu","--cpu","--partitioned","--json"])
+            try validateFlags(after:2,values:["--out","--previous","--cell-cm","--edit","--brick","--dig","--scale"],
+                              switches:["--fit","--solid","--gpu","--cpu","--partitioned","--json","--sdf"])
             var project = try load(URL(fileURLWithPath:arguments[1]))
             try applyGridOptions(&project)
             let out = try value("--out")
@@ -545,9 +599,10 @@ public enum Engine {
                         "center_m":[edit.center.x,edit.center.y,edit.center.z],"radius_m":edit.radius]
                     if let end = edit.end { row["end_m"] = [end.x,end.y,end.z] }
                     if let value = edit.roughness { row["roughness"] = Int(value) }
+                    if let brick = edit.brick { row["brick_crc32"] = EditLog.checksum(brick) }
                     return row
                 }
-                return try format(["format":"SVOE","version":1,"target_crc32":log.targetCRC,"target_bytes":log.targetBytes,
+                return try format(["format":"SVOE","version":log.version,"target_crc32":log.targetCRC,"target_bytes":log.targetBytes,
                                    "edit_count":log.edits.count,"records":records])
             }
             let raw = try Data(contentsOf:input)

@@ -4,7 +4,7 @@ The first solid authoring preview keeps [SVOB version 1](Engine.md) as a read-on
 
 An editable `.svoproject` stores an optional Boolean `solid` and up to 128 ordered `edits`. Each edit stores `operation`, `center` (three numbers in scaled world metres) and `radius` in metres (half-extent for boxes). A capsule uses `center` and `end` for the centres of its two caps. For additions and colour paint, an optional `material` selects amber, slate or chalk. Absent material keeps the original amber default. Leaving `solid` and `edits` out reproduces the original project bytes. Disabled solid mode retains edits but does not apply them. Keep the source project for later edits. Older tools ignore these optional fields and would re-export a shell.
 
-Optional [SVOE v1 logs](#binary-edit-logs) carry ordered operations separately from the recipe. The optional [SVOB version 2 stream](#svob-version-2-streaming-layout) adds a solid flag, an interior material table and per-chunk versions for hosts that update chunks. It is never written by default. The editor can reuse the current ray preview for appended attribute strokes. Export rebuilds the full tree from the source and ordered operations before writing the completed snapshot atomically.
+Optional [SVOE logs](#binary-edit-logs) carry ordered operations separately from the recipe. They are version 1 unless they hold a [brick brush](#distance-brick-brushes). The optional [SVOB version 2 stream](#svob-version-2-streaming-layout) adds a solid flag, an interior material table and per-chunk versions for hosts that update chunks. It is never written by default. The editor can reuse the current ray preview for appended attribute strokes. Export rebuilds the full tree from the source and ordered operations before writing the completed snapshot atomically.
 
 ## Reproduce a bake
 
@@ -48,6 +48,26 @@ Use `recipe` with the same edits and a fresh `.svoproject` path to keep editing.
 The app uses this path when edits extend the same ray-view recipe with paint alone. Undo, a changed mesh, modified grid controls, cuts and additions still rebuild from the source. The mesh preview uses a coarser grid. For both paths the capsule test minimises segment-to-cell-box squared distance on the intervals between the six box planes. This covers oblique crossings and tangencies. Exposed cut faces point toward the nearest point on the segment.
 
 `written_chunks` counts distinct leaf chunks receiving changes. `leaf_writes` counts changed leaves per stroke, so two channels on the same leaf may count twice. The directory has one root chunk for trees up to depth six. Deeper trees group leaves under depth-five prefixes. The patch path still copies the whole byte buffer and the viewer uploads a whole buffer. It provides no mutable file. Publish chunk versions with the separate [version 2 stream](#svob-version-2-streaming-layout).
+
+## Distance brick brushes
+
+`add-brick` and `cut-brick` stamp a small signed distance field into a solid volume. The brush is one 8 × 8 × 8 brick in the encoding of a Terrain 1.3 dense brick: 512 little-endian signed 16-bit samples, X fastest, then Y, then Z, 8192 units per brick cell, clamped to ±24576, with zero and negative solid. A brush must contain at least one solid sample. Its file is exactly 1,024 bytes.
+
+```sh
+svo-bake brick Examples/Hollow.terrain --json
+svo-bake brick Examples/Hollow.terrain --at 2,1,1 --out knob.i16
+svo-bake recipe Examples/Cube.obj --solid --cell-cm 5 --out base.svoproject
+svo-bake bake base.svoproject --brick Examples/Knob.i16 \
+  --edit add-brick,0.5,1.31,0.5,0.3,slate --edit cut-brick,0.8,0.2,1.0,0.28 --out stamped.svo
+```
+
+`brick` lists the dense bricks of a bundle that hold a solid sample, or copies one to a new `.i16` file. [Knob.i16](../Examples/Knob.i16) is brick [2, 1, 1] of the [Hollow fixture](../Examples/Hollow.terrain), the cap of its outcrop. Any other source of 512 samples works too. An edit has the form `add-brick,x,y,z,halfExtent` with an optional material, or `cut-brick,x,y,z,halfExtent`. One `--brick` file serves every brick edit of a command. Use `recipe` or `append` in steps to combine different brushes. In the app, choose **Add brick** or **Cut brick** under **Solid interiors**, then **Load Brick…**.
+
+The brick spans the centre plus and minus the half-extent on each axis, so its samples are two sevenths of the half-extent apart. A cell is stamped when its centre lies inside that cube and the trilinear field there is zero or negative. This is a centre test. Spheres, boxes and capsules test the whole cell box, so a brush is not conservative in that sense. An addition fills empty cells with the chosen material and the brush gradient as normal. A cut removes occupied cells and gives the six neighbours that remain the gradient pointing into the opening. Cells outside the power-of-two root are ignored, as for other edits. Removed and added counts appear with the other solid statistics.
+
+The editable JSON stores the samples as a base64 `brick` string on those two operations only. Projects, recipes and logs without a brush keep their earlier bytes, and earlier releases of this tool refuse a project or portable recipe that contains one. Brick edits count towards the 128-edit limit and the shared candidate budget. A brush is resampled at the bake resolution, so cells much larger than its sample spacing lose detail.
+
+On the 1 m cube at 1.25 cm (531,441 cells, 9,262 chunks), adding the knob with a 0.25 m half-extent on the top face added 5,665 cells, and a [version 2 stream](#svob-version-2-streaming-layout) rewrote 147 chunks. Cutting it at the centre with a 0.5 m half-extent removed 85,277 cells, rewrote 667 chunks, emptied 1,109 and kept 7,486. Each command took 0.23 to 0.28 s of user time against 0.25 s for the unedited bake on an Apple M5, single Release runs on a shared machine. The full rebuild dominates. [The tests](../Tests/KitTests/BrickBrushTests.swift) replay four stamps of two brushes against an independent eight-corner evaluation with no differing cell, and check that a 0.25 m ball brush stamps every 5 cm cell centred within 0.24 m and none beyond 0.26 m. No ray comparison or Metal measurement was taken for brushes.
 
 ## Portable scene recipes
 
@@ -138,6 +158,14 @@ cmp "$work/direct.svo" "$work/replayed.svo"
 
 `append` locks the file, validates all previous records, verifies the unedited base and checks the proposed final occupancy before appending and syncing the new records. It rejects symbolic links and multiple hard links. The optional `--expect-count` compares the count before append or replay. Use it whenever the caller knows which revision to expect. An incomplete last record fails validation. A log cut at a complete record boundary is itself a valid earlier revision, so only an external expected count can detect that loss. Recheck the count after a storage error. A batch can end on a complete prefix. Creating a log and replaying to disk both publish to a new destination without replacing existing files.
 
+### SVOE version 2 for brick brushes
+
+A log that holds a [brick brush](#distance-brick-brushes) is written as version 2. Every other log is still version 1, byte for byte as before, and a version 2 file without a brush is invalid, so each list of edits has one encoding. The header layout is unchanged apart from the version value 2. The reader in earlier releases requires version 1 and rejects these files at the header. Studio Link 1.0 also declares `svoedits` version 1 only and refuses to send them.
+
+Version 2 adds operation 14 `cut-brick`, 15 `add-brick` and 16 brick samples. A brush occupies 33 consecutive 56-byte records. The first carries the operation, the material payload, the centre and the half-extent in the usual fields. The next 32 have operation 16, a payload counting 0 through 31, and 32 raw sample bytes in offsets 16 through 47, in file order. All 33 have consecutive sequence numbers and the same chained checksums as any record. Samples out of order, a brush cut short and samples outside ±24576 are rejected. The largest version 2 file is 236,568 bytes. The CLI still counts logical edits.
+
+`append` cannot add a brush to a version 1 log, because the version is part of the checksummed header. Save a new log with `edit-log`. A version 2 log accepts further brushes and ordinary edits without rewriting its prefix. `inspect` reports the version and a `brick_crc32` for each brush.
+
 ### SVOE v1 wire format
 
 Integers are unsigned little-endian. All CRCs use CRC-32/ISO-HDLC as in zlib. The target is the **entire canonical unedited solid SVOB file**, including header, cells and directory. Every record uses the same immutable target. The 24-byte header has no mutable count.
@@ -176,7 +204,7 @@ Centres are finite and limited to ±4 × 10¹² metres per axis. Size must be po
 - Use a triangulated, watertight mesh with exactly two incident triangles per undirected edge. Vertex positions are welded by exact coordinate equality after import. Open, non-manifold and degenerate inputs fail explicit solid requests. Disable **Solid interiors** to bake a surface. Edge pairing alone cannot detect every self-intersection or a non-manifold vertex.
 - A positive-Z scan through XY cell centres pairs crossings within each edge-connected shell. Half-open projected triangle edges assign a shared diagonal to one face. Independent shells combine by union. A separate nested shell will not create a cavity. Original surface attributes win. Interiors take 62% of the entry face’s base colour and a placeholder negative-Z normal. Cut faces use the shape’s inward normal.
 - Sphere, capsule and axis-aligned cube operations touch cells whose boxes overlap the primitive, including tangencies. Cuts only remove occupied cells, additions populate empty cells with the selected material, and painting affects only existing cells. Operations outside the power-of-two root have no effect. The preview uses its own coarser grid, so inspect the full ray view before export. An entirely empty result is rejected.
-- The baker limits total occupancy to two million leaves, projected crossings to four million per component and combined fill spans and edit candidates to 75 million. It still applies the original triangle test budget. Raise cell size or split large scenes. GPU fill, signed distance brick edits, custom material definitions and incremental topology rebuilds remain open. A host can pick up changed chunks from a [version 2 stream](#svob-version-2-streaming-layout), which is still published from a full rebuild.
+- The baker limits total occupancy to two million leaves, projected crossings to four million per component and combined fill spans and edit candidates to 75 million. It still applies the original triangle test budget. Raise cell size or split large scenes. GPU fill, custom material definitions and incremental topology rebuilds remain open. A host can pick up changed chunks from a [version 2 stream](#svob-version-2-streaming-layout), which is still published from a full rebuild.
 
 ## Reference checks
 
@@ -302,6 +330,8 @@ The portable check compared all 2,097,152 coordinates of each cube generation an
 ## Optional terrain provenance
 
 Direct terrain bakes preserve the SVOB v1 header size, node, leaf and directory layout. ASCII `TRN1` at byte 60 introduces terrain-only provenance in the former reserved area. Bytes 64–95 store the 32-byte SHA-256 digest of the exact source manifest. The next six little-endian UInt32 values at offsets 96, 100, 104, 108, 112 and 116 are the original square sample width, subdivisions per metre, source minor version, removed centimetres summed across samples, removed voxel count and operation count. The remaining eight bytes stay zero. The source triangle count is zero. Readers that only traverse the tree may ignore this block.
+
+A [direct distance-brick bake](Engine.md#direct-distance-bricks) uses ASCII `TRV1` at byte 60 instead. Bytes 64–95 again hold the SHA-256 digest of the source manifest. The six UInt32 values at offsets 96 through 116 are the square sample width, voxels per volume cell edge, source minor version 3, the volume cell in millimetres, the brick count and the dense brick count. The remaining eight bytes stay zero and the source triangle count is zero.
 
 The first voxel starts at (−0.5, 0, −0.5) m. A terrain sample owns the square metre centred on its integer X,Z coordinates. One metre is divided into an integral number of voxel edges. The highest occupied boundary rounds the remaining ground height to the nearest voxel edge, ties upward. At a material boundary the lower stratum owns a voxel whose centre is exactly on that boundary.
 

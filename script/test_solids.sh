@@ -58,6 +58,20 @@ cmp "$out/full.svo" "$out/paint.svo"
 "$cli" inspect "$out/test.svoedits" --json > "$run/operations.json"
 "$cli" replay "$base" "$out/test.svoedits" --expect-count 2 --out "$out/log.svo"
 cmp "$out/full.svo" "$out/log.svo"
+# Brick brushes: the checked-in distance brick, a version 2 log and its replay.
+brush=(--edit add-brick,0.5,1.31,0.5,0.3,slate --edit cut-brick,0.8,0.2,1.0,0.28 --brick Examples/Knob.i16)
+"$cli" bake "$base" "${brush[@]}" --out "$out/brick.svo"
+"$cli" edit-log "$base" "${brush[@]}" --out "$out/brick.svoedits"
+"$cli" replay "$base" "$out/brick.svoedits" --expect-count 2 --out "$out/brick-log.svo"
+cmp "$out/brick.svo" "$out/brick-log.svo"
+if cmp -s "$out/brick.svo" "$out/plain.svo"; then echo "The brick brush changed nothing." >&2; exit 1; fi
+"$cli" inspect "$out/brick.svoedits" --json > "$run/brick-operations.json"
+[[ "$(plutil -extract version raw -o - "$run/brick-operations.json")" == 2 ]]
+[[ "$(plutil -extract version raw -o - "$run/operations.json")" == 1 ]]
+[[ "$(stat -f %z "$out/brick.svoedits")" == 3720 ]]
+before="$(shasum -a 256 "$out/test.svoedits")"
+if "$cli" append "$base" "$out/test.svoedits" "${brush[@]}" 2>/dev/null; then echo "Appended a brick to a version 1 log." >&2; exit 1; fi
+[[ "$(shasum -a 256 "$out/test.svoedits")" == "$before" ]]
 (cd "$out"; shasum -a 256 *.svo *.svoedits) > "$run/hashes.log"
 xcrun clang++ -std=c++23 -O2 -Wall -Wextra -Werror Tests/Runtime/solid.cpp -o "$out/solid"
 "$out/solid" "$out/direct.svo" "$out/capsule.svo" "$out/plain.svo" "$out/paint.svo" | tee "$run/portable.log"

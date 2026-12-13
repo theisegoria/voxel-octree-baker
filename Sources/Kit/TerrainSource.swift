@@ -19,10 +19,11 @@ public struct TerrainDig: Codable, Equatable, Sendable {
 }
 
 public extension Project {
-    var isTerrain: Bool { terrain != nil }
+    /// Height columns or distance bricks. Both bake on the terrain's own grid.
+    var isTerrain: Bool { terrain != nil || volume != nil }
     var terrainCellSizes: [Int] { TerrainColumns.cellSizes.filter { terrainWidth*(100/$0) <= 1024 } }
-    var terrainWidth: Int { terrain?.width ?? 0 }
-    var terrainManifestHash: String? { terrain?.digest.map { String(format:"%02x",$0) }.joined() }
+    var terrainWidth: Int { terrain?.width ?? volume?.width ?? 0 }
+    var terrainManifestHash: String? { (terrain?.digest ?? volume?.digest)?.map { String(format:"%02x",$0) }.joined() }
     func canDig(_ dig: TerrainDig) -> Bool {
         guard let terrain, (0..<terrain.width).contains(dig.x), (0..<terrain.width).contains(dig.z),
               (1...65535).contains(dig.depthCM), (terrainDigs?.count ?? 0) < 512 else { return false }
@@ -81,7 +82,9 @@ struct TerrainSource: Codable, Equatable, Sendable {
         return m
     }
 
-    static func importing(_ folder: URL, into project: Project) throws -> Project {
+    /// With `distanceBricks`, a Terrain 1.3 bundle bakes from its signed
+    /// samples. Otherwise it keeps the combined mesh import.
+    static func importing(_ folder: URL, into project: Project, distanceBricks: Bool = false) throws -> Project {
         let attrs = try folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
         guard attrs.isDirectory == true, attrs.isSymbolicLink != true, folder.pathExtension.lowercased() == "terrain" else {
             throw StudioError("Choose a .terrain folder containing manifest.json.")
@@ -99,7 +102,15 @@ struct TerrainSource: Codable, Equatable, Sendable {
         }
         let bytes = try read("manifest.json")
         let fm = FileManager.default
-        if fm.fileExists(atPath:folder.appendingPathComponent("volume").path) {
+        let hasVolume = fm.fileExists(atPath:folder.appendingPathComponent("volume").path)
+        if distanceBricks {
+            guard hasVolume else {
+                throw StudioError("This bundle has no distance bricks. Import it without the direct option to use height columns.")
+            }
+            do { return try VolumeSource.importing(folder,manifest:bytes,into:project) }
+            catch { throw StudioError("Cannot read the terrain distance bricks. "+error.localizedDescription) }
+        }
+        if hasVolume {
             // A height column cannot represent a cave. Import the combined
             // mesh only after validating the accompanying volume and ground.
             do {
@@ -177,10 +188,19 @@ struct TerrainSource: Codable, Equatable, Sendable {
 }
 
 public extension Engine {
-    static func importing(_ url: URL, into project: Project) throws -> Project {
+    /// True for a bundle folder that carries Terrain 1.3 volume members.
+    static func offersDistanceBricks(_ url: URL) -> Bool {
+        let scope = url.startAccessingSecurityScopedResource()
+        defer { if scope { url.stopAccessingSecurityScopedResource() } }
+        return url.pathExtension.lowercased() == "terrain" &&
+            FileManager.default.fileExists(atPath:url.appendingPathComponent("volume/bricks.json").path)
+    }
+
+    static func importing(_ url: URL, into project: Project, distanceBricks: Bool = false) throws -> Project {
         if url.pathExtension.lowercased() == "terrain" {
-            return try TerrainSource.importing(url,into:project)
+            return try TerrainSource.importing(url,into:project,distanceBricks:distanceBricks)
         }
+        guard !distanceBricks else { throw StudioError("Distance bricks come from a Terrain 1.3 .terrain bundle.") }
         if try url.resourceValues(forKeys:[.isDirectoryKey]).isDirectory == true {
             throw StudioError("Select a .terrain bundle, OBJ, glTF or SVO file.")
         }

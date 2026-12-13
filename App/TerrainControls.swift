@@ -60,3 +60,35 @@ struct TerrainControls: View {
         }.font(.callout)
     }
 }
+
+/// A Terrain 1.3 bundle read from its signed distance bricks. Layers are
+/// edited in Terrain Studio, so only the voxel size changes here.
+struct VolumeControls: View {
+    let document: StudioDocument
+    @Environment(\.undoManager) private var undo
+    private var project: Project { document.project }
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text("Terrain distance bricks").font(.headline)
+            LabeledContent("Source grid",value:"\(project.terrainWidth) × \(project.terrainWidth)")
+            LabeledContent("Volume cell") { Text(verbatim:"\(project.volumeCellM.formatted()) m") }
+            Picker("Terrain cell size",selection:Binding(get:{ project["cell"] },set:{ value in
+                var updated = project
+                updated["cell"] = value
+                document.change(updated,undo:undo,name:String(localized:"Terrain cell size"))
+            })) {
+                ForEach(project.volumeCellSizes,id:\.self) { edge in
+                    Text(verbatim:"\(edge.formatted()) cm").tag(edge)
+                }
+            }
+            Text("A cell is solid where the signed field at its centre is zero or negative. Caves and overhangs come from the bricks, without a mesh. Edit the layers in Terrain Studio.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            if let hash = project.terrainManifestHash {
+                Text("Manifest SHA-256").font(.caption.bold())
+                Text(verbatim:hash).font(.system(.caption2,design:.monospaced))
+                    .textSelection(.enabled).foregroundStyle(.secondary)
+            }
+        }.font(.callout)
+    }
+}

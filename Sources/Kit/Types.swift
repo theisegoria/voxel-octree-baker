@@ -34,6 +34,8 @@ public struct Project: Codable, Sendable, Equatable {
     public var partitioned: Bool?
     public var edits: [VolumeEdit]?
     var terrain: TerrainSource?
+    /// Terrain 1.3 distance bricks read directly. Absent for every other source.
+    var volume: VolumeSource?
     public var terrainDigs: [TerrainDig]?
     public var input: Data?
     public var inputName: String?
@@ -58,7 +60,10 @@ public struct Project: Codable, Sendable, Equatable {
             throw StudioError("Out of range: \(control.title)")
         }
         if let terrain = project.terrain {
+            guard project.volume == nil else { throw StudioError("Choose terrain columns or distance bricks, not both.") }
             try terrain.validate(project)
+        } else if let volume = project.volume {
+            try volume.validate(project)
         } else if !(project.terrainDigs ?? []).isEmpty || project.inputName?.lowercased().hasSuffix(".terrain") == true {
             throw StudioError("The terrain source is missing from this project.")
         }
