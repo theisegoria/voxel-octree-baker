@@ -115,6 +115,29 @@ Empty-space skipping on the shell cut 14,777,367 ray lookups to 389,392. Camera 
 
 `svo-bake compare` traces a square grid of positive-Z rays through the baked tree and separately projects the source triangles onto the same sample positions. Include a source OBJ, embedded glTF or project path to replace the default scene. Use the same `--cell-cm` and `--fit` options as the bake, or pass a saved project to reproduce its grid settings. The 64 × 64 aqueduct run matched 1,152 occupied samples, missed zero triangle samples and included 165 additional voxel hits. Those additional hits include the conservative shell. Mean absolute depth error on shared hits was 1.53 cm and the 95th percentile was 2.00 cm.
 
+### Other views
+
+Add `--view` to compare from other directions. It accepts `+x`, `-x`, `+y`, `-y`, `+z` and `-z`, `axes` for all six, `ortho:dx,dy,dz` for an orthographic view along any direction, and `persp:eyeX,eyeY,eyeZ,targetX,targetY,targetZ,fov` for a pinhole camera with a vertical field of view of 1–170 degrees. Positions are in scaled world metres. Repeat the option for several views. Without `--view` the original +Z comparison runs and its output is unchanged.
+
+```sh
+"$cli" compare --width 128 --view axes --view ortho:1,1,1 --view persp:0,0.5,0,3,0.5,0,90 --json
+```
+
+An orthographic view covers the projection of the whole grid with `--width` × `--width` rays that start one cell in front of it. Along an axis this is the original sample grid. A perspective view casts one ray through each pixel centre from the eye, which may lie inside the grid. The reference is the nearest crossing of each ray with any source triangle, from either side, found by an exact double-precision ray–triangle test with edges included. Each view reports its rays, matched, missed and extra hits, and mean, 95th-percentile and maximum absolute depth error under `views`. The top level holds the totals. With `--refine` each view also reports the refined traversal. Terrain columns and distance bricks keep their whole-tree comparison and reject `--view`.
+
+The same rule holds in every view: the conservative shell may add hits but must never miss a triangle sample. On the aqueduct at 128 × 128, a +Z view reproduced the original counts. Across the six axes, `ortho:1,1,1` and the perspective camera above, the 131,072 rays matched 44,162 triangle samples, missed none and added 3,692 voxel hits.
+
+| View | Matched | Extra | Mean (cm) | p95 (cm) | Max (cm) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ±X | 3,176 | 296 | 2.79 | 16.25 | 38.67 |
+| +Y | 5,088 | 432 | 3.28 | 5.89 | 61.75 |
+| −Y | 5,088 | 432 | 4.04 | 10.75 | 63.00 |
+| ±Z | 4,490 | 778 | 1.58 | 2.00 | 8.00 |
+| `ortho:1,1,1` | 2,972 | 280 | 2.84 | 4.37 | 77.72 |
+| Perspective | 15,682 | 400 | 3.34 | 7.74 | 10.34 |
+
+A ray that grazes a wall can enter its cells well before it reaches the triangle, which explains the larger maxima off the Z axis. With `--refine`, the Grazing fixture at 25 cm and 128 × 128 had no refined extras or misses in any axis view and at most 0.000000000000002 m of refined depth error. Its screens are parallel to X, so the X views see none of them. [The tests](../Tests/KitTests/ViewComparisonTests.swift) compare 36 seeded scenes of random faces, slivers, flat sheets and turned closed boxes, a third of them solid, at 1.5–5 cm and two source scales. Each scene uses the six axes, three random orthographic directions and three random perspective cameras, one of them inside the scene. The 460,800 rays matched 63,773 triangle samples, missed none and added 10,761 voxel hits. The tests also check that a +Z view reproduces the original counts on seven scenes and that partitioned bakes give the single-pass counts in every view.
+
 ## Metal surface voxelisation
 
 In the inspector, enable **Metal surface bake** for an editable mesh. The optional `metal` Boolean is saved in the source project. With no override, the CPU remains the default. The CLI offers `--gpu` and `--cpu` for demo, bake, recipe and compare. A missing GPU or kernel failure produces an error if Metal was requested. A baked octree contains no source triangles, so opening one bypasses surface generation.

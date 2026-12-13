@@ -64,6 +64,7 @@ final class MetalVoxelizer {
         let range: Range<Int>
         let sample: Surface
         let test: BoxTest
+        let tag: Int
     }
     private var segments = [Segment]()
     private var descriptors = [SIMD4<UInt32>]()
@@ -115,12 +116,30 @@ final class MetalVoxelizer {
 
     func append(_ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, _ zs: ClosedRange<Int>,
                 test: BoxTest, sample: Surface, cells: inout [Int: Surface]) throws {
+        try append(xs, ys, zs, test: test, sample: sample, tag: 0) { _, key, sample in
+            try Self.store(key, sample, &cells)
+        }
+    }
+
+    func flush(into cells: inout [Int: Surface]) throws {
+        try flush { _, key, sample in try Self.store(key, sample, &cells) }
+    }
+
+    private static func store(_ key: Int, _ sample: Surface, _ cells: inout [Int: Surface]) throws {
+        cells[key] = sample
+        guard cells.count <= 2_000_000 else { throw StudioError("Bake exceeds two million cells. Increase cell size.") }
+    }
+
+    /// Queue the candidates of one triangle. A full batch is flushed to `accept`
+    /// first. `tag` is returned with every covered cell of this triangle.
+    func append(_ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, _ zs: ClosedRange<Int>,
+                test: BoxTest, sample: Surface, tag: Int, accept: (Int, Int, Surface) throws -> Void) throws {
         let total = xs.count * ys.count * zs.count
         var start = 0
         candidates += total
         while start < total {
             if count == Self.batchSize || segments.count == 8192 {
-                try flush(into: &cells)
+                try flush(accept)
             }
             let n = min(Self.batchSize - count, total - start)
             let offset = UInt32(planes.count)
@@ -128,7 +147,7 @@ final class MetalVoxelizer {
                 planes.append(SIMD4(p.axis, p.low))
                 planes.append(SIMD4(p.high, 0, 0, 0))
             }
-            segments.append(Segment(range: count..<(count+n), sample: sample, test: test))
+            segments.append(Segment(range: count..<(count+n), sample: sample, test: test, tag: tag))
             for i in stride(from: 0, to: n, by: Self.tileSize) {
                 descriptors.append(SIMD4(UInt32(xs.lowerBound), UInt32(ys.lowerBound), UInt32(zs.lowerBound), UInt32(start+i)))
                 descriptors.append(SIMD4(UInt32(xs.count), UInt32(ys.count), UInt32(min(Self.tileSize, n-i)), UInt32(count+i)))
@@ -139,7 +158,9 @@ final class MetalVoxelizer {
         }
     }
 
-    func flush(into cells: inout [Int: Surface]) throws {
+    /// Run the queued candidates. `accept` receives the tag, Morton key and
+    /// sample of every covered cell in queue order, so the last face wins.
+    func flush(_ accept: (Int, Int, Surface) throws -> Void) throws {
         guard count > 0 else { return }
         try Task.checkCancellation()
         func upload<T>(_ input: [T]) throws -> any MTLBuffer {
@@ -177,8 +198,7 @@ final class MetalVoxelizer {
                     let center = V3(Grid.position(key)) + V3(repeating: 0.5)
                     if !segment.test.intersects(center) { continue }
                 }
-                cells[key] = segment.sample
-                guard cells.count <= 2_000_000 else { throw StudioError("Bake exceeds two million cells. Increase cell size.") }
+                try accept(segment.tag, key, segment.sample)
             }
         }
         batches += 1

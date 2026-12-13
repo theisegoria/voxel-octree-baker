@@ -5,6 +5,23 @@
 #include <vector>
 
 namespace svo {
+namespace detail {
+// Tables for slicing-by-8 CRC-32: row 0 is the bytewise table for the reflected
+// polynomial 0xedb88320, row k advances row k-1 by one more zero byte.
+constexpr std::array<std::array<std::uint32_t,256>,8> make_crc_tables() {
+    std::array<std::array<std::uint32_t,256>,8> t{};
+    for (std::uint32_t i=0;i<256;++i) {
+        std::uint32_t value = i;
+        for (int k=0;k<8;++k) value = (value >> 1) ^ (0xedb88320u & (0u - (value & 1u)));
+        t[0][i] = value;
+    }
+    for (std::size_t k=1;k<8;++k)
+        for (std::size_t i=0;i<256;++i) t[k][i] = (t[k-1][i] >> 8) ^ t[0][t[k-1][i] & 0xff];
+    return t;
+}
+inline constexpr auto crc_tables = make_crc_tables();
+} // namespace detail
+
 // File-backed reader for the optional SVOB version 2 streaming layout.
 // One reader per thread. It keeps the header, directory, interior material
 // table and resident chunk, plus one replaceable subtree chunk. Every chunk is
@@ -45,13 +62,19 @@ public:
         std::uint32_t prefix, level, version, offset, nodes, leaves, crc;
         bool empty() const { return nodes == 0; }
     };
-    // CRC-32/ISO-HDLC, as in zlib.
+    // CRC-32/ISO-HDLC, as in zlib, slicing by eight bytes. Words are assembled
+    // byte by byte, so the result does not depend on the host byte order.
     static std::uint32_t crc32(std::span<const std::uint8_t> data) {
+        const auto& t = detail::crc_tables;
         std::uint32_t value = 0xffffffffu;
-        for (const auto byte : data) {
-            value ^= byte;
-            for (int k=0;k<8;++k) value = (value >> 1) ^ (0xedb88320u & (0u - (value & 1u)));
+        const std::uint8_t* p = data.data();
+        std::size_t n = data.size();
+        for (; n >= 8; n -= 8, p += 8) {
+            const std::uint32_t one = value ^ word(std::span(p,4),0), two = word(std::span(p+4,4),0);
+            value = t[7][one & 0xff] ^ t[6][(one >> 8) & 0xff] ^ t[5][(one >> 16) & 0xff] ^ t[4][one >> 24]
+                  ^ t[3][two & 0xff] ^ t[2][(two >> 8) & 0xff] ^ t[1][(two >> 16) & 0xff] ^ t[0][two >> 24];
         }
+        for (; n; --n, ++p) value = (value >> 8) ^ t[0][(value ^ *p) & 0xff];
         return ~value;
     }
 

@@ -446,11 +446,10 @@ struct VolumeField {
     /// then count the reference over the whole range so nothing is missing.
     func comparison(partitioned: Bool = false) throws -> [String:Any] {
         let t0 = DispatchTime.now().uptimeNanoseconds
-        var bytes = Data(), report: PartitionedReport?
+        let tree: Octree, report: PartitionedReport?
         if partitioned {
-            report = try self.partitioned(spools:nil,leafLimit:PartitionedBake.residentLeafLimit,dry:false) { bytes.append($0) }
-        } else { bytes = try encode() }
-        let tree = try Octree(data:bytes)
+            (tree,report) = try MappedBake.emitted { try self.partitioned(spools:$0,leafLimit:nil,dry:false,emit:$1) }
+        } else { (tree,report) = (try Octree(data:encode()),nil) }
         let t1 = DispatchTime.now().uptimeNanoseconds
         var ground = 0, layers = 0, surplus = 0
         try tree.bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in

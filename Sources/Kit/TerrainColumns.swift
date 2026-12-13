@@ -199,11 +199,10 @@ struct TerrainColumns {
     /// Exhaustively walk the serialized tree. Validate each occupied coordinate
     /// against the source intervals, independently from the encoder's height mip.
     func comparison(partitioned: Bool = false) throws -> [String:Any] {
-        var bytes = Data(), report: PartitionedReport?
+        let tree: Octree, report: PartitionedReport?
         if partitioned {
-            report = try self.partitioned(spools:nil,leafLimit:PartitionedBake.residentLeafLimit,dry:false) { bytes.append($0) }
-        } else { bytes = try encode() }
-        let tree = try Octree(data:bytes)
+            (tree,report) = try MappedBake.emitted { try self.partitioned(spools:$0,leafLimit:nil,dry:false,emit:$1) }
+        } else { (tree,report) = (try Octree(data:encode()),nil) }
         var counts = [0,0,0]
         try tree.bytes.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
             func visit(_ index:Int, _ level:Int, _ x:Int, _ y:Int, _ z:Int) throws {
