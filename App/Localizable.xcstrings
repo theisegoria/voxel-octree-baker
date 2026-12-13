@@ -919,6 +919,23 @@
         }
       }
     },
+    "The project changed during import. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The project changed during import. Try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "読み込み中にプロジェクトが変更されました。もう一度お試しください。"
+          }
+        }
+      }
+    },
     "This file contains baked voxels. Import a source mesh to change voxelisation settings. Export saves an identical copy.": {
       "extractionState": "manual",
       "localizations": {

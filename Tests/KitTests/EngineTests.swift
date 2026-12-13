@@ -81,3 +81,27 @@ import Testing
     #expect(tree.levelCounts.count == tree.depth)
     #expect(tree.levelCounts.reduce(0,+) == tree.nodes)
 }
+
+@Test func gridOptionsApplyToComparisonAndNeverOverwriteSource() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+    defer { try? FileManager.default.removeItem(at:root) }
+    let obj = root.appendingPathComponent("sheet.obj")
+    let svo = root.appendingPathComponent("sheet.svo")
+    let bytes = Data("v 0 0 0\nv 4 0 0\nv 0 4 0\nf 1 2 3\n".utf8)
+    try bytes.write(to:obj)
+    let imported = try Engine.importing(bytes,named:"sheet.obj",into:Project())
+    #expect(throws: StudioError.self) { try Engine.importing(Data([1,2,3]),named:"broken.svo",into:imported) }
+    #expect(imported.input == bytes)
+    let options = ["--cell-cm","10","--fit"]
+    let report = try Engine.run(["compare",obj.path,"--width","16","--json"] + options)
+    let metrics = try #require(JSONSerialization.jsonObject(with:Data(report.utf8)) as? [String:Any])
+    _ = try Engine.run(["bake",obj.path,"--out",svo.path] + options)
+    let tree = try Octree(data:Data(contentsOf:svo))
+    let cell = try #require(metrics["cell_m"] as? Double)
+    #expect(abs(cell - Double(tree.cell)) < 0.00001)
+    #expect(throws:StudioError.self) { try Engine.run(["bake",obj.path,"--out",obj.path]) }
+    #expect(try Data(contentsOf:obj) == bytes)
+    #expect(throws:StudioError.self) { try Engine.run(["render",svo.path,"--out",svo.path]) }
+    #expect(throws:StudioError.self) { try Engine.run(["compare","--cell","10"]) }
+}

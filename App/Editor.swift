@@ -91,11 +91,13 @@ struct Editor: View {
             Button("Inspector", systemImage: "sidebar.right") { inspector.toggle() }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: Engine.inputExtensions.map { UTType(filenameExtension: $0) ?? .data }) { result in
-            do {
-                let url = try result.get()
-                Task { await load(url) }
-            } catch { failure = error.localizedDescription }
+            switch result {
+            case .success(let url): Task { await load(url) }
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError { NSAlert(error:error).runModal() }
+            }
         }
+        .onChange(of:document.project) { output = nil }
         .task(id: request) { await refresh(request) }
         .tint(Theme.accent)
     }
@@ -225,15 +227,13 @@ struct Editor: View {
 
     private func load(_ url: URL) async {
         do {
-            let data = try await Task.detached {
+            let source = document.project
+            let next = try await Task.detached {
                 let scope = url.startAccessingSecurityScopedResource()
                 defer { if scope { url.stopAccessingSecurityScopedResource() } }
-                return try Data(contentsOf: url)
+                return try Engine.importing(Data(contentsOf:url),named:url.lastPathComponent,into:source)
             }.value
-            var next = document.project
-            next.input = data
-            next.inputName = url.lastPathComponent
-            next.name = url.deletingPathExtension().lastPathComponent
+            guard document.project == source else { throw StudioError(String(localized:"The project changed during import. Try again.")) }
             document.change(next, undo: undo, name: String(localized:"Import"))
         } catch { NSAlert(error: error).runModal() }
     }
@@ -249,7 +249,7 @@ struct Editor: View {
             defer { exporting = false }
             do {
                 try await Task.detached(priority: .userInitiated) { try Engine.export(source, to: url) }.value
-                output = url
+                if source == document.project { output = url }
             } catch { NSAlert(error: error).runModal() }
         }
     }

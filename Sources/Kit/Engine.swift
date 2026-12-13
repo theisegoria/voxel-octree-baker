@@ -16,13 +16,25 @@ public enum Engine {
       svo-bake demo --out demo.svo
       svo-bake bake <scene.gltf|scene.obj> [--cell-cm 2] [--fit] --out file.svo
       svo-bake inspect <file.svo> [--json]
-      svo-bake compare [scene.obj|scene.gltf|sample.svoproject] [--width 128] [--json]
+      svo-bake compare [scene.obj|scene.gltf|sample.svoproject] [--cell-cm 2] [--fit] [--width 128] [--json]
       svo-bake render <file.svo> [--width 256] --out view.ppm
     """
 
     static func grid(_ project: Project, preview: Bool) throws -> Grid {
         try Grid(Triangle.scene(project), size: Float(project["cell"]) / 100,
                  limit: preview ? 40 : 1024, scale: Float(project["scale"]), fit: preview || project["fit"] > 0.5)
+    }
+
+    /// Decode the candidate before replacing the active document. A mesh may
+    /// still need a coarser export resolution after a successful import.
+    public static func importing(_ data: Data, named name: String, into project: Project) throws -> Project {
+        var next = project
+        next.input = data
+        next.inputName = name
+        next.name = URL(fileURLWithPath:name).deletingPathExtension().lastPathComponent
+        if next.isOctree { _ = try Octree(data:data) }
+        else { _ = try grid(next,preview:true) }
+        return next
     }
 
     public static func preview(_ project: Project, mode: Int, time: Double) throws -> Preview {
@@ -114,6 +126,34 @@ public enum Engine {
             guard let i = arguments.firstIndex(of: flag), i + 1 < arguments.count else { throw StudioError(help) }
             return arguments[i + 1]
         }
+        func validateFlags(after start:Int, values:Set<String>, switches:Set<String>) throws {
+            var seen = Set<String>(), i = start
+            while i < arguments.count {
+                let key = arguments[i]
+                guard seen.insert(key).inserted else { throw StudioError("Duplicate option " + key) }
+                if values.contains(key) {
+                    guard i + 1 < arguments.count, !arguments[i+1].hasPrefix("--") else { throw StudioError(help) }
+                    i += 2
+                } else if switches.contains(key) { i += 1 }
+                else { throw StudioError("Unexpected option " + key + "\n" + help) }
+            }
+        }
+        func applyGridOptions(_ project: inout Project) throws {
+            if arguments.contains("--cell-cm") {
+                guard let cm = Double(try value("--cell-cm")), (0.5...100).contains(cm) else { throw StudioError(help) }
+                project["cell"] = cm
+            }
+            if arguments.contains("--fit") { project["fit"] = 1 }
+        }
+        func destination() throws -> String {
+            let out = try value("--out")
+            if command == "bake" || command == "render" {
+                let input = URL(fileURLWithPath:arguments[1]).standardizedFileURL.resolvingSymlinksInPath()
+                let output = URL(fileURLWithPath:out).standardizedFileURL.resolvingSymlinksInPath()
+                guard input != output else { throw StudioError("Choose a separate output path to preserve the source file.") }
+            }
+            return out
+        }
         switch command {
         case "compare":
             var project = Project()
@@ -123,6 +163,9 @@ public enum Engine {
                 if url.pathExtension == Studio.projectExtension { project = try Project.read(bytes) }
                 else { project.inputName = url.lastPathComponent; project.input = bytes }
             }
+            try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
+                              values:["--cell-cm","--width"],switches:["--fit","--json"])
+            try applyGridOptions(&project)
             let width = arguments.contains("--width") ? Int(try value("--width")) : 128
             guard let width, (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
             return try format(DepthComparison.run(project,width:width))
@@ -133,15 +176,14 @@ public enum Engine {
                 project.inputName = input.lastPathComponent
                 project.input = try Data(contentsOf: input)
             }
-            if arguments.contains("--cell-cm") {
-                guard let cm = Double(try value("--cell-cm")), (0.5...100).contains(cm) else { throw StudioError(help) }
-                project["cell"] = cm
-            }
-            if arguments.contains("--fit") { project["fit"] = 1 }
-            let out = try value("--out")
+            try validateFlags(after:command == "bake" ? 2 : 1,values:["--out","--cell-cm"],switches:["--fit"])
+            try applyGridOptions(&project)
+            let out = try destination()
             try export(project,to: URL(fileURLWithPath: out))
             return out
         case "inspect", "render":
+            try validateFlags(after:2,values:command == "render" ? ["--out","--width"] : [],
+                              switches:command == "inspect" ? ["--json"] : [])
             let tree = try Octree(data: Data(contentsOf: URL(fileURLWithPath: arguments[1])))
             if command == "inspect" {
                 let object: [String:Any] = ["version":1, "depth":tree.depth, "nodes":tree.nodes, "nodes_per_level":tree.levelCounts,
@@ -150,7 +192,7 @@ public enum Engine {
                                             "origin_m":[tree.origin.x,tree.origin.y,tree.origin.z]]
                 return try format(object)
             }
-            let out = try value("--out")
+            let out = try destination()
             let width = arguments.contains("--width") ? Int(try value("--width")) : 256
             guard let width, (8...2048).contains(width) else { throw StudioError("Choose a width of 8–2048 pixels.") }
             try tree.render(width:width).write(to:URL(fileURLWithPath:out),options:.atomic)
