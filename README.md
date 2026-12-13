@@ -24,6 +24,18 @@ The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, cont
 
 Use **Metal surface bake** in the inspector or `svo-bake bake Examples/Cube.obj --gpu --out cube.svo`. Both paths produce the same SVOB format. The [comparison and repeatable timings](docs/Engine.md#metal-surface-voxelisation) explain when the CPU is faster.
 
+## Import a terrain bundle
+
+Choose **Import** and select a `.terrain` folder. Set the cell size and dig by X, Z and depth in centimetres. The source project embeds the ground arrays and keeps the cuts editable. Export writes a read-only sparse octree.
+
+```sh
+swift run svo-bake bake Examples/Crater.terrain --cell-cm 5 --dig 3,2,100 --out crater.svo
+swift run svo-bake inspect crater.svo --json
+./script/test_terrain.sh
+```
+
+See [direct terrain columns](docs/Engine.md#direct-terrain-columns) for supported versions, material mapping and limits.
+
 ## Xcode
 
 Open [VoxelOctreeBaker.xcodeproj](VoxelOctreeBaker.xcodeproj) directly. Select **My Mac** on Apple silicon. XcodeGen and a development team are unnecessary for local builds.

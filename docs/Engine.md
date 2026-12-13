@@ -100,3 +100,41 @@ The extended Release test on an Apple M5 checked 1,000 seeded scenes with coinci
 | Cube shell at 5 mm | 240,002 | 8.159 ms | 7.650 ms |
 
 The nine warm measurements alternate backend order and include surface construction, transfers and merging. They exclude file encoding, pipeline compilation and display. The CPU won on the smaller scene and Metal had a small advantage on the larger one. Device load affects these numbers. The two-million-cell and 75-million-candidate limits still apply. The planned 100-million-cell comparison needs a partitioned baker.
+
+## Direct terrain columns
+
+Choose **Import** and select a `.terrain` folder. The app switches to the full octree viewer. Choose cell size in the inspector. Enter integer X and Z sample coordinates and a positive depth in centimetres, then choose **Dig**. The inspector shows cumulative removed ground in litres and the corresponding removed voxel count. **Undo last dig** removes the most recent cut. Save a project to embed the source rasters and dig sequence. Export writes a read-only SVOB snapshot with [terrain provenance](SVO_FORMAT.md#optional-terrain-provenance). Importing `scene.gltf` still uses the existing triangle pipeline.
+
+```sh
+swift build -j 3
+cli="$(swift build --show-bin-path)/svo-bake"
+"$cli" recipe Examples/Crater.terrain --cell-cm 5 --dig 3,2,100 --out crater.svoproject
+"$cli" bake crater.svoproject --out crater.svo
+"$cli" compare crater.svoproject --json
+"$cli" inspect crater.svo --json
+./script/test_terrain.sh
+```
+
+`bake`, `recipe` and `compare` accept a bundle or a saved project. Repeat `--dig x,z,cm` for up to 512 cuts. Terrain comparison walks the serialized octree and checks occupancy, per-depth material codes and maximum height error against the source columns. The original positive-Z triangle comparison remains available for mesh inputs.
+
+### Inputs and unit conversion
+
+The importer accepts terrain major version 1 with minor 0, 1 or 2. It requires a square grid, one-metre spacing, 2–1024 samples per side, little-endian centimetres and X-fastest row layout. The exact manifest bytes are hashed with SHA-256. The digest identifies the manifest only. The source format has no cryptographic hashes for the four ground arrays. Each sample must satisfy height = bedrock + soil + sediment. The protection byte must be 0 or 255. Missing, linked or incorrectly sized ground members are rejected.
+
+The direct importer uses `height.u16`, `bedrock.u16`, `soil.u16`, `sediment.u16` and `protected.u8`. Water and scatter metadata are checked for compatibility. Their optional payloads are outside the ground import, including their CRC verification. A dig changes only solid cells. Apply the same cut to a host’s water and instance systems if needed. There is no opening beneath overhangs, volume-brick or custom material-index support. For terrain, the CPU generates occupied octants directly from a maximum-height pyramid. Metal still displays the finished octree. Triangle-only settings such as GPU surface generation, source scaling, Fit and solid shape editing are unavailable.
+
+Each support sample covers 1 m². Its vertical column starts at zero. Quantise the top to the nearest voxel edge, with half steps rounding upward. A dig removes up to the available height, cutting sediment first, then soil, then bedrock. Protected samples reject the operation. One centimetre removed from one sample equals ten litres. The reported voxel volume can differ by at most one horizontal layer per affected column due to independent rounding of the starting and ending heights.
+
+| Stratum | sRGB bytes | Roughness |
+| --- | --- | --- |
+| Bedrock | 93, 98, 106 | 220 |
+| Soil | 136, 99, 68 | 196 |
+| Sediment | 223, 179, 119 | 181 |
+
+The current bundle contains no material-index raster. These fixed swatches encode the stratum at the voxel centre. Normals point upward, including on exposed sides. The direct terrain budget is eight million leaves and 1024 cells per axis. Supported voxel edges in centimetres are 100 (default), 50, 25, 20, 10, 5, 4, 2 and 1. Use a larger edge or split the source if it exceeds the limits. A completely empty result cannot be saved as SVOB v1.
+
+### Offline checks
+
+The redistributable [Crater fixture](../Examples/Crater.terrain) contains the minimal five ground rasters and manifest. Its five-by-five landscape has a central empty cell, a protected corner and a 1 m stack elsewhere. Cutting the east neighbour by 100 cm at 5 cm resolution removed exactly 8,000 voxels or 1,000 L, leaving 184,000 occupied leaves. The portable in-memory and file-backed readers agreed on all 2,097,152 coordinates. The project replay and direct bake matched byte for byte.
+
+The initial interop run also exercised 65² v1.0 and 257² v1.1, scatter-only v1.2 and combined v1.2 exports. At a 1 m voxel edge, a 125 cm cut on the 257² sample produced 2,844,095 occupied leaves and a maximum column error of 50 cm. These fixtures do not cover all terrain configurations.

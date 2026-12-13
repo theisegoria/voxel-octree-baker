@@ -18,7 +18,7 @@ struct Editor: View {
     @State private var eye = SIMD3<Float>(0.5,0.5,1.9)
     @FocusState private var focused: Bool
     private let displays = ["Shaded","Level","Normal","Chunks"]
-    private var meshMode: Bool { mesh && !document.project.isOctree }
+    private var meshMode: Bool { mesh && !document.project.isOctree && !document.project.isTerrain }
     @State private var preview: StudioKit.Preview?
     @State private var revision = 0
     @State private var time = 0.25
@@ -40,7 +40,7 @@ struct Editor: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing:10) {
-                if !document.project.isOctree {
+                if !document.project.isOctree && !document.project.isTerrain {
                     Toggle("Mesh",isOn:$mesh).toggleStyle(.button)
                         .help("Switch to the editable cutaway mesh")
                         .keyboardShortcut("m",modifiers:[.option,.command])
@@ -90,7 +90,7 @@ struct Editor: View {
                 .disabled(exporting || failure != nil || preview == nil)
             Button("Inspector", systemImage: "sidebar.right") { inspector.toggle() }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: Engine.inputExtensions.map { UTType(filenameExtension: $0) ?? .data }) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: Engine.inputExtensions.map { $0 == "terrain" ? UTType.folder : UTType(filenameExtension:$0) ?? UTType.data }) { result in
             switch result {
             case .success(let url): Task { await load(url) }
             case .failure(let error):
@@ -231,10 +231,11 @@ struct Editor: View {
             let next = try await Task.detached {
                 let scope = url.startAccessingSecurityScopedResource()
                 defer { if scope { url.stopAccessingSecurityScopedResource() } }
-                return try Engine.importing(Data(contentsOf:url),named:url.lastPathComponent,into:source)
+                return try Engine.importing(url,into:source)
             }.value
             guard document.project == source else { throw StudioError(String(localized:"The project changed during import. Try again.")) }
             document.change(next, undo: undo, name: String(localized:"Import"))
+            if next.isTerrain { mesh = false; inspector = true; reset() }
         } catch { NSAlert(error: error).runModal() }
     }
 

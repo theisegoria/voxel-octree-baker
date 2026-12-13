@@ -136,6 +136,9 @@ for entry in "$root"/Examples/*."$ext" "$root"/Examples/*.{json,jsonl,obj} \
     if [[ -f "$entry" ]]; then copy_payload "$entry"; fi
 done
 shopt -u nullglob
+for raster in manifest.json bedrock.u16 height.u16 protected.u8 sediment.u16 soil.u16; do
+    copy_payload "$root/Examples/Crater.terrain/$raster"
+done
 [[ -n "$(find "$stage/Runtime" -type f -print -quit)" ]] || fail "No portable runtime files found."
 ln -s /Applications "$stage/Applications"
 cat > "$stage/Read Me.txt" <<GUIDE

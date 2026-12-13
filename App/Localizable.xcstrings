@@ -222,6 +222,23 @@
         }
       }
     },
+    "Change surface path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change surface path"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "表面の処理方法を変更"
+          }
+        }
+      }
+    },
     "Chunks": {
       "extractionState": "manual",
       "localizations": {
@@ -337,6 +354,57 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "深さ %@"
+          }
+        }
+      }
+    },
+    "Dig": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dig"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "掘削"
+          }
+        }
+      }
+    },
+    "Dig coordinates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dig coordinates"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "掘削の座標"
+          }
+        }
+      }
+    },
+    "Dig depth (cm)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dig depth (cm)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "掘削深度（cm）"
           }
         }
       }
@@ -579,6 +647,23 @@
         }
       }
     },
+    "Invalid depth, protected cell or dig limit reached.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invalid depth, protected cell or dig limit reached."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "深さが無効、保護セル、または掘削回数の上限に達しました。"
+          }
+        }
+      }
+    },
     "Invalid or unsupported SVOB file.": {
       "extractionState": "manual",
       "localizations": {
@@ -609,6 +694,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "レベル"
+          }
+        }
+      }
+    },
+    "Manifest SHA-256": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manifest SHA-256"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "マニフェストの SHA-256"
           }
         }
       }
@@ -660,6 +762,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "Metalレイキャストを利用できません。"
+          }
+        }
+      }
+    },
+    "Metal surface bake": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metal surface bake"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Metal で表面をベイク"
           }
         }
       }
@@ -745,6 +864,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "占有セル"
+          }
+        }
+      }
+    },
+    "One sample covers 1 m². Sediment, soil and bedrock are removed from the top.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "One sample covers 1 m². Sediment, soil and bedrock are removed from the top."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "1 サンプルは 1 m² です。堆積物、土壌、基盤岩の順に上から取り除きます。"
           }
         }
       }
@@ -919,6 +1055,23 @@
         }
       }
     },
+    "Removed ground": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed ground"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "掘削量"
+          }
+        }
+      }
+    },
     "Reset Camera": {
       "extractionState": "manual",
       "localizations": {
@@ -983,6 +1136,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "ルートチャンク常駐"
+          }
+        }
+      }
+    },
+    "Saved digs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved digs"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "保存した掘削数"
           }
         }
       }
@@ -1157,6 +1327,23 @@
         }
       }
     },
+    "Source grid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source grid"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "元のグリッド"
+          }
+        }
+      }
+    },
     "Source scale": {
       "extractionState": "manual",
       "localizations": {
@@ -1170,6 +1357,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "入力スケール"
+          }
+        }
+      }
+    },
+    "Source width": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source width"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "元の幅"
           }
         }
       }
@@ -1208,6 +1412,23 @@
         }
       }
     },
+    "Surface path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Surface path"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "表面の処理方法"
+          }
+        }
+      }
+    },
     "Switch to the editable cutaway mesh": {
       "extractionState": "manual",
       "localizations": {
@@ -1221,6 +1442,91 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "断面を編集できるメッシュ表示に切り替えます"
+          }
+        }
+      }
+    },
+    "Terrain cell size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terrain cell size"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "地形のセルサイズ"
+          }
+        }
+      }
+    },
+    "Terrain columns": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terrain columns"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "地形の柱"
+          }
+        }
+      }
+    },
+    "Terrain digs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terrain digs"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "地形の掘削"
+          }
+        }
+      }
+    },
+    "Terrain layer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terrain layer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "地形レイヤー"
+          }
+        }
+      }
+    },
+    "The GPU tests triangle coverage. The CPU resolves boundary cells and assigns attributes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The GPU tests triangle coverage. The CPU resolves boundary cells and assigns attributes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "GPU が三角形との重なりを判定し、CPU が境界セルを確認して属性を割り当てます。"
           }
         }
       }
@@ -1259,6 +1565,23 @@
         }
       }
     },
+    "Top-down dig": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Top-down dig"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "上から掘削"
+          }
+        }
+      }
+    },
     "Tree depth": {
       "extractionState": "manual",
       "localizations": {
@@ -1289,6 +1612,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "八分木用バッファを確保できません。"
+          }
+        }
+      }
+    },
+    "Undo last dig": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo last dig"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "最後の掘削を戻す"
           }
         }
       }
@@ -1408,74 +1748,6 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "拡大率"
-          }
-        }
-      }
-    },
-    "Metal surface bake": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Metal surface bake"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "Metal で表面をベイク"
-          }
-        }
-      }
-    },
-    "Change surface path": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change surface path"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "表面の処理方法を変更"
-          }
-        }
-      }
-    },
-    "Surface path": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Surface path"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "表面の処理方法"
-          }
-        }
-      }
-    },
-    "The GPU tests triangle coverage. The CPU resolves boundary cells and assigns attributes.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The GPU tests triangle coverage. The CPU resolves boundary cells and assigns attributes."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "needs_review",
-            "value": "GPU が三角形との重なりを判定し、CPU が境界セルを確認して属性を割り当てます。"
           }
         }
       }

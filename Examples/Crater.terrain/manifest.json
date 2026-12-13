@@ -1,0 +1,10 @@
+{
+  "byteOrder": "little",
+  "format": "terrain",
+  "height": 5,
+  "layout": "row-major-zx",
+  "spacingMeters": 1,
+  "version": 1,
+  "verticalMetersPerUnit": 0.01,
+  "width": 5
+}

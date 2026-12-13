@@ -15,7 +15,9 @@ struct Controls: View {
                         LabeledContent(LocalizedStringKey(item.0),value:item.1).font(.callout).monospacedDigit()
                     }
                     Divider()
-                    if document.project.isOctree {
+                    if document.project.isTerrain {
+                        TerrainControls(document:document)
+                    } else if document.project.isOctree {
                         Text("Baked octree").font(.headline)
                         Text("This file contains baked voxels. Import a source mesh to change voxelisation settings. Export saves an identical copy.")
                             .font(.callout).foregroundStyle(.secondary)
@@ -48,6 +50,7 @@ struct Controls: View {
                     updated.solid = nil
                     updated.metal = nil
                     updated.edits = nil
+                    if updated.isTerrain { updated["cell"] = 100; updated.terrainDigs = nil }
                     document.change(updated, undo: undo, name: "Reset Controls")
                 }
                 Spacer()

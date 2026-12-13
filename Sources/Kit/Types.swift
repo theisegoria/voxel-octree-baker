@@ -31,6 +31,8 @@ public struct Project: Codable, Sendable, Equatable {
     public var solid: Bool?
     public var metal: Bool?
     public var edits: [VolumeEdit]?
+    var terrain: TerrainSource?
+    public var terrainDigs: [TerrainDig]?
     public var input: Data?
     public var inputName: String?
     public init() {
@@ -52,6 +54,11 @@ public struct Project: Codable, Sendable, Equatable {
         }
         for control in Engine.controls where !control.range.contains(project[control.key]) {
             throw StudioError("Out of range: \(control.title)")
+        }
+        if let terrain = project.terrain {
+            try terrain.validate(project)
+        } else if !(project.terrainDigs ?? []).isEmpty || project.inputName?.lowercased().hasSuffix(".terrain") == true {
+            throw StudioError("The terrain source is missing from this project.")
         }
         try VolumeEdit.validate(project.edits ?? [])
         if project.isOctree && (project.solid == true || !(project.edits ?? []).isEmpty) {

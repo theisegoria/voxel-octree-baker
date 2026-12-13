@@ -10,10 +10,14 @@ public enum Engine {
         Control("gap", "Cell separation", 0...0.4, 0, 0.01)
     ]
     public static let modes = ["Shaded", "Normals", "Morton", "Depth", "Raycast"]
-    public static let inputExtensions = ["obj", "gltf", "svo"]
+    public static let inputExtensions = ["obj", "gltf", "svo", "terrain"]
     public static let outputExtension = "svo"
     public static let help = """
       svo-bake demo [--solid] --out demo.svo
+      svo-bake bake <folder.terrain> [--cell-cm 100] [--dig x,z,cm] --out ground.svo
+      svo-bake recipe <folder.terrain> [--dig x,z,cm] --out ground.svoproject
+      svo-bake compare <folder.terrain|ground.svoproject> [--dig x,z,cm] [--json]
+      Terrain digs are repeatable. Mesh-only options do not apply to direct terrain imports.
       Surface path for bake, demo, compare and recipe: --gpu or --cpu (default CPU).
       svo-bake recipe <scene.obj|scene.gltf|source.svoproject> --solid [--edit cut,x,y,z,r] --out edited.svoproject
       Solid options for bake, demo, compare and recipe: --solid, repeatable --edit op,x,y,z,r in metres.
@@ -34,6 +38,8 @@ public enum Engine {
     /// still need a coarser export resolution after a successful import.
     public static func importing(_ data: Data, named name: String, into project: Project) throws -> Project {
         var next = project
+        next.terrain = nil
+        next.terrainDigs = nil
         next.solid = nil
         next.edits = nil
         next.input = data
@@ -45,7 +51,7 @@ public enum Engine {
     }
 
     public static func preview(_ project: Project, mode: Int, time: Double) throws -> Preview {
-        if mode == 4 || project.isOctree {
+        if mode == 4 || project.isOctree || project.isTerrain {
             let (tree, stats) = try bakeWithStats(project)
             var metrics: [(String,String)] = [
                 ("Occupied cells", String(tree.leaves)),
@@ -54,7 +60,11 @@ public enum Engine {
                 ("Chunks", String(tree.chunks)),
                 ("Nodes",String(tree.nodes)), ("Bytes",String(tree.bytes.count))
             ]
-            if !project.isOctree {
+            if project.isTerrain {
+                metrics.append(("Source width", String(project.terrainWidth)))
+                metrics.append(("Removed ground", "\((tree.terrainMetadata["removed_ground_cm"] as? Int ?? 0)*10) L"))
+                metrics.append(("Removed cells", String(tree.terrainMetadata["removed_cells"] as? Int ?? 0)))
+            } else if !project.isOctree {
                 metrics.append(("Surface path", project.metal == true ? "Metal" : "CPU"))
             }
             if let stats {
@@ -124,6 +134,7 @@ public enum Engine {
     }
 
     private static func bakeWithStats(_ project: Project) throws -> (Octree, SolidStats?) {
+        if project.isTerrain { return (try Octree(data:TerrainColumns(project).encode()),nil) }
         if project.isOctree, let data = project.input {
             guard project.solid != true && (project.edits ?? []).isEmpty else {
                 throw StudioError("Baked files are read-only. Use the original mesh for solid edits.")
@@ -158,7 +169,7 @@ public enum Engine {
             var seen = Set<String>(), i = start
             while i < arguments.count {
                 let key = arguments[i]
-                guard key == "--edit" || seen.insert(key).inserted else { throw StudioError("Duplicate option " + key) }
+                guard key == "--edit" || key == "--dig" || seen.insert(key).inserted else { throw StudioError("Duplicate option " + key) }
                 if values.contains(key) {
                     guard i + 1 < arguments.count, !arguments[i+1].hasPrefix("--") else { throw StudioError(help) }
                     i += 2
@@ -169,6 +180,21 @@ public enum Engine {
         func applyGridOptions(_ project: inout Project) throws {
             let gpu = arguments.contains("--gpu"), cpu = arguments.contains("--cpu")
             guard !(gpu && cpu) else { throw StudioError("Choose either --gpu or --cpu.") }
+            if project.isTerrain {
+                guard !gpu, !arguments.contains("--fit"), !arguments.contains("--edit"),
+                      !arguments.contains("--solid"), !arguments.contains("--width") else {
+                    throw StudioError("Terrain columns use the CPU. Choose --cell-cm or --dig instead of mesh controls.")
+                }
+                var digs = project.terrainDigs ?? []
+                for index in arguments.indices where arguments[index] == "--dig" {
+                    guard index+1 < arguments.count else { throw StudioError(help) }
+                    digs.append(try TerrainDig.parse(arguments[index+1]))
+                }
+                try project.terrain?.validateDigs(digs)
+                project.terrainDigs = digs.isEmpty ? nil : digs
+            } else if arguments.contains("--dig") {
+                throw StudioError("Digs require a terrain bundle or an imported terrain project.")
+            }
             if gpu || cpu {
                 guard !project.isOctree else { throw StudioError("A baked octree has no triangle surface to process.") }
                 project.metal = gpu ? true : nil
@@ -196,22 +222,35 @@ public enum Engine {
             if command == "bake" || command == "recipe" || command == "render" {
                 let input = URL(fileURLWithPath:arguments[1]).standardizedFileURL.resolvingSymlinksInPath()
                 let output = URL(fileURLWithPath:out).standardizedFileURL.resolvingSymlinksInPath()
+                if input.pathExtension.lowercased() == "terrain", output.path.hasPrefix(input.path + "/") {
+                    throw StudioError("Choose an output outside the source terrain bundle.")
+                }
                 guard input != output else { throw StudioError("Choose a separate output path to preserve the source file.") }
             }
             return out
+        }
+        func load(_ input: URL) throws -> Project {
+            if input.pathExtension.lowercased() == "terrain" {
+                return try TerrainSource.importing(input,into:Project())
+            }
+            let bytes = try Data(contentsOf:input)
+            if input.pathExtension.lowercased() == Studio.projectExtension { return try Project.read(bytes) }
+            var project = Project()
+            project.inputName = input.lastPathComponent
+            project.input = bytes
+            return project
         }
         switch command {
         case "compare":
             var project = Project()
             if arguments.count > 1 && !arguments[1].hasPrefix("--") {
                 let url = URL(fileURLWithPath:arguments[1])
-                let bytes = try Data(contentsOf:url)
-                if url.pathExtension == Studio.projectExtension { project = try Project.read(bytes) }
-                else { project.inputName = url.lastPathComponent; project.input = bytes }
+                project = try load(url)
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width","--edit"],switches:["--fit","--json","--solid","--gpu","--cpu"])
+                              values:["--cell-cm","--width","--edit","--dig"],switches:["--fit","--json","--solid","--gpu","--cpu"])
             try applyGridOptions(&project)
+            if project.isTerrain { return try format(TerrainColumns(project).comparison()) }
             let width = arguments.contains("--width") ? Int(try value("--width")) : 128
             guard let width, (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
             return try format(DepthComparison.run(project,width:width))
@@ -219,15 +258,9 @@ public enum Engine {
             var project = Project()
             if command != "demo" {
                 let input = URL(fileURLWithPath: arguments[1])
-                let bytes = try Data(contentsOf: input)
-                if input.pathExtension.lowercased() == Studio.projectExtension {
-                    project = try Project.read(bytes)
-                } else {
-                    project.inputName = input.lastPathComponent
-                    project.input = bytes
-                }
+                project = try load(input)
             }
-            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit"],switches:["--fit","--solid","--gpu","--cpu"])
+            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--dig"],switches:["--fit","--solid","--gpu","--cpu"])
             try applyGridOptions(&project)
             let out = try destination()
             let url = URL(fileURLWithPath: out)
@@ -235,7 +268,8 @@ public enum Engine {
                 guard url.pathExtension == Studio.projectExtension, !project.isOctree else {
                     throw StudioError("Save an editable mesh recipe to a .svoproject path.")
                 }
-                _ = try grid(project, preview:false)
+                if project.isTerrain { _ = try TerrainColumns(project) }
+                else { _ = try grid(project, preview:false) }
                 try project.encoded().write(to:url, options:.atomic)
             } else {
                 try export(project,to:url)
@@ -250,7 +284,7 @@ public enum Engine {
                                             "voxels":tree.leaves, "chunks":tree.chunks, "voxel_size_m":tree.cell,
                                             "bytes_per_voxel":Double(tree.bytes.count) / Double(tree.leaves),
                                             "origin_m":[tree.origin.x,tree.origin.y,tree.origin.z]]
-                return try format(object)
+                return try format(object.merging(tree.terrainMetadata) { old,_ in old })
             }
             let out = try destination()
             let width = arguments.contains("--width") ? Int(try value("--width")) : 256

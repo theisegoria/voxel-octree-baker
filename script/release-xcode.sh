@@ -162,6 +162,9 @@ for item in "$root"/Examples/*."$ext" "$root"/Examples/*.{json,jsonl,obj} \
     if [[ -f "$item" ]]; then copy_payload "$item"; fi
 done
 shopt -u nullglob
+for raster in manifest.json bedrock.u16 height.u16 protected.u8 sediment.u16 soil.u16; do
+    copy_payload "$root/Examples/Crater.terrain/$raster"
+done
 [[ -d "$stage/Runtime" ]] || fail "Missing runtime sources."
 ln -s /Applications "$stage/Applications"
 cat > "$stage/Read Me.txt" <<GUIDE

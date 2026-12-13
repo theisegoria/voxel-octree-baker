@@ -30,6 +30,8 @@ Define append-only `.svoedits` with `SVOE` magic, version, sequence, operation, 
 
 ### 0.2-P1-1 · Terrain bundle import
 
+**Implemented preview.** [Direct terrain columns](Engine.md#direct-terrain-columns) and [SVOB provenance](SVO_FORMAT.md#optional-terrain-provenance) support ground rasters from v1.0 through v1.2, protected top-down cuts, a saved project and exhaustive comparisons. The current exporter has no material index or volume bricks. Those extensions and host-side water and scatter updates remain outside this preview.
+
 The existing importer accepts OBJ, embedded glTF and SVOB. Add a direct column reader after P0-2, using the published terrain bundle and deformation contracts. Validate the manifest and record its hash. For v1 read `height.u16`, `bedrock.u16`, `soil.u16` and `sediment.u16` in centimetres. Define an explicit stratum-to-material mapping when no index exists. Fill from bedrock upward and optionally apply documented `volume/` bricks. Translate a top-down dig into an equivalent voxel edit. Leave under-overhang digging outside the contract.
 
 Check every column to half a voxel of the source height, verify each depth’s material and reproduce the reference crater volume within one voxel layer per column. Test using redistributable fixtures without a sibling checkout.
