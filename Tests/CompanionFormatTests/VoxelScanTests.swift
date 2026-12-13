@@ -1,0 +1,370 @@
+import CompanionFormat
+import Foundation
+import ScanCore
+import ScanFixtures
+import Testing
+import simd
+@testable import StudioKit
+
+/// The synthetic room prepared once for every test.
+enum Fixture {
+    static let room = SyntheticRoom.build()
+    static let world = room.worldMesh()
+    static let prepared = Result { try VoxelScan.prepare(world.mesh, views: room.views) }
+    static let app = VoxelScan.Manifest.App(name: "Voxel Scan", version: "1.0", build: "1")
+    static let device = VoxelScan.Manifest.Device(model: "Test", systemVersion: "27.0", capabilities: ["lidar", "mesh"])
+    static let captureId = UUID(uuid: (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
+    static let createdAt = Date(timeIntervalSince1970: 1_800_000_000)
+
+    static func folder() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("voxelscan-tests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    @discardableResult
+    static func write(_ scan: VoxelScan.Prepared, to url: URL) throws -> VoxelScan.Manifest {
+        try VoxelScan.write(scan, preview: Data([1, 2, 3]), captureId: captureId, createdAt: createdAt, app: app, device: device, to: url)
+    }
+
+    static func byte(_ linear: Float) -> Int { Int((Double(linear) * 255).rounded()) }
+}
+
+@Suite struct RoomScanTests {
+    @Test func everyTriangleGetsItsKnownColour() throws {
+        let scan = try Fixture.prepared.get()
+        #expect(scan.unseen == 0)
+        #expect(scan.studio.triangleCount == Fixture.world.mesh.triangleCount)
+        #expect(scan.studio.paletteSize == SyntheticRoom.colours.count)
+        #expect(Set(scan.palette) == Set(SyntheticRoom.colours))
+        #expect(scan.studio.colorErrorMean == 0 && scan.studio.colorError95 == 0)
+        let matrix = simd_float4x4((0..<4).map { c in SIMD4<Float>((0..<4).map { Float(scan.studio.worldFromScene[c * 4 + $0]) }) })
+        var worst = 0
+        for triangle in 0..<scan.mesh.triangleCount {
+            let world = matrix * SIMD4(scan.mesh.centroid(triangle), 1)
+            let known = try #require(SyntheticRoom.colour(at: SIMD3(world.x, world.y, world.z)))
+            let got = scan.palette[scan.assignment[triangle]]
+            for channel in 0..<3 { worst = max(worst, abs(Int(got[channel]) - Int(known[channel]))) }
+        }
+        #expect(worst <= 1)
+    }
+
+    @Test func theColoursAlsoMatchTheGeneratorsOwnRecord() throws {
+        // The same check against the colour the generator recorded per face, with no geometry involved.
+        let sampled = TriangleColour.sample(Fixture.world.mesh, views: Fixture.room.views)
+        #expect(sampled.unseen == 0)
+        #expect(sampled.colours.count == Fixture.world.colours.count)
+        var wrong = 0
+        for (got, known) in zip(sampled.colours, Fixture.world.colours) where got != known { wrong += 1 }
+        #expect(wrong == 0)
+    }
+
+    @Test func theStudioBlockDescribesTheRoom() throws {
+        let studio = try Fixture.prepared.get().studio
+        #expect(studio.mode == .room && studio.decimatedFrom == nil && !studio.closed && studio.droppedClasses.isEmpty)
+        // 4 by 2.5 by 3 m with 1 cm of noise, standing on Y = 0 and centred in X and Z.
+        for (axis, size) in [(0, 4.0), (1, 2.5), (2, 3.0)] {
+            #expect(abs(studio.boundsM.max[axis] - studio.boundsM.min[axis] - size) <= 0.021)
+        }
+        #expect(studio.boundsM.min[1] == 0)
+        #expect(abs(studio.boundsM.min[0] + studio.boundsM.max[0]) < 1e-5 && abs(studio.boundsM.min[2] + studio.boundsM.max[2]) < 1e-5)
+        #expect(studio.suggestedCellCm == 2)
+        #expect(studio.worldFromScene.count == 16 && studio.worldFromScene[15] == 1)
+        #expect(abs(studio.worldFromScene[12] - 2) < 0.011 && abs(studio.worldFromScene[13]) < 0.011 && abs(studio.worldFromScene[14] - 1.5) < 0.011)
+    }
+
+    @Test func droppingAClassRemovesItsTrianglesAndRecordsIt() throws {
+        let ceiling = SyntheticRoom.Class.ceiling.rawValue
+        let scan = try VoxelScan.prepare(Fixture.world.mesh, views: Fixture.room.views, options: .init(droppedClasses: [ceiling]))
+        let kept = Fixture.world.mesh.classes.filter { $0 != ceiling }.count
+        #expect(scan.studio.triangleCount == kept && kept < Fixture.world.mesh.triangleCount)
+        #expect(scan.studio.droppedClasses == [Int(ceiling)])
+        #expect(scan.classes?.contains(ceiling) == false)
+        #expect(scan.studio.paletteSize == SyntheticRoom.colours.count - 1)
+    }
+
+    @Test func studioKitReadsTheSceneWithTheSameTrianglesAndColours() throws {
+        let scan = try Fixture.prepared.get()
+        let triangles = try GLTF.read(scan.gltf)
+        #expect(triangles.count == scan.studio.triangleCount)
+        var worstColour = 0, positionsDiffer = 0
+        for (index, triangle) in triangles.enumerated() {
+            let palette = scan.palette[scan.assignment[index]]
+            for channel in 0..<3 { worstColour = max(worstColour, abs(Fixture.byte(triangle.color[channel]) - Int(palette[channel]))) }
+            let corners = scan.mesh.corners(index)
+            if triangle.a != corners.0 || triangle.b != corners.1 || triangle.c != corners.2 { positionsDiffer += 1 }
+        }
+        #expect(worstColour <= 1)
+        #expect(positionsDiffer == 0)
+        #expect(try PaletteGLTF.summary(of: scan.gltf) == (scan.studio.triangleCount, scan.studio.paletteSize))
+        // One class per triangle, in the order the reader returns them.
+        #expect(scan.classes?.count == triangles.count)
+        #expect(scan.classes.map(Array.init) == scan.mesh.classes)
+    }
+
+    @Test func theSameInputWritesTheSameBytes() throws {
+        let first = try Fixture.prepared.get()
+        let second = try VoxelScan.prepare(SyntheticRoom.build().worldMesh().mesh, views: SyntheticRoom.build().views)
+        #expect(first.gltf == second.gltf)
+        #expect(first == second)
+        let folder = try Fixture.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let a = folder.appendingPathComponent("a.voxelscan"), b = folder.appendingPathComponent("b.voxelscan")
+        try Fixture.write(first, to: a)
+        try Fixture.write(second, to: b)
+        for name in ["manifest.json", VoxelScan.scenePath, VoxelScan.classesPath, VoxelScan.previewPath] {
+            #expect(try Data(contentsOf: a.appendingPathComponent(name)) == Data(contentsOf: b.appendingPathComponent(name)))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: a.path).sorted() == ["classes.u8", "manifest.json", "preview.heic", "scene.gltf"])
+    }
+}
+
+@Suite struct BundleValidationTests {
+    @Test func aWrittenBundleReadsBack() throws {
+        let scan = try Fixture.prepared.get()
+        let folder = try Fixture.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("room.voxelscan")
+        let manifest = try Fixture.write(scan, to: url)
+        let capture = try VoxelScan.read(url)
+        #expect(capture.manifest == manifest)
+        #expect(capture.manifest.format == "io.github.theisegoria.voxelscan" && capture.manifest.formatVersion == 1)
+        #expect(capture.manifest.files.map(\.role) == ["scene", "classification", "image"])
+        #expect(capture.manifest.studio == scan.studio)
+        #expect(capture.scene == scan.gltf && capture.classes == scan.classes)
+        // A second write to the same place is refused, not merged.
+        #expect(throws: CaptureError.self) { try Fixture.write(scan, to: url) }
+    }
+
+    @Test(arguments: [VoxelScan.scenePath, VoxelScan.classesPath, VoxelScan.previewPath])
+    func aChangedByteFailsValidation(path: String) throws {
+        let folder = try Fixture.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("room.voxelscan")
+        try Fixture.write(try Fixture.prepared.get(), to: url)
+        let file = url.appendingPathComponent(path)
+        var bytes = try Data(contentsOf: file)
+        bytes[bytes.count / 2] ^= 1
+        try bytes.write(to: file)
+        #expect(throws: CaptureError("\(path) does not match its SHA-256 in the manifest.")) { try VoxelScan.read(url) }
+    }
+
+    /// Rewrites the manifest of a fresh bundle and returns the error reading it gives.
+    func message(afterEditing edit: (inout [String: Any]) -> Void, removing path: String? = nil) throws -> String {
+        let folder = try Fixture.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("room.voxelscan")
+        try Fixture.write(try Fixture.prepared.get(), to: url)
+        let manifestURL = url.appendingPathComponent("manifest.json")
+        var object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: manifestURL)) as? [String: Any])
+        edit(&object)
+        try JSONSerialization.data(withJSONObject: object).write(to: manifestURL)
+        if let path { try FileManager.default.removeItem(at: url.appendingPathComponent(path)) }
+        do {
+            _ = try VoxelScan.read(url)
+            return "read"
+        } catch let error as CaptureError {
+            return error.message
+        }
+    }
+
+    @Test func aNewerVersionIsRefusedNamingBothVersions() throws {
+        #expect(try message(afterEditing: { $0["formatVersion"] = 2 }) == "This capture uses format version 2. This build reads up to version 1.")
+        #expect(try message(afterEditing: { $0["format"] = "io.github.theisegoria.groundscan" })
+            == "This capture has format io.github.theisegoria.groundscan. Expected io.github.theisegoria.voxelscan.")
+    }
+
+    @Test func aManifestThatDisagreesWithItsFilesIsRefused() throws {
+        func studio(_ edit: @escaping (inout [String: Any]) -> Void) -> (inout [String: Any]) -> Void {
+            { object in
+                var block = object["studio"] as? [String: Any] ?? [:]
+                edit(&block)
+                object["studio"] = block
+            }
+        }
+        let scan = try Fixture.prepared.get().studio
+        #expect(try message(afterEditing: studio { $0["triangleCount"] = 7 })
+            == "The scan's manifest lists 7 triangles and \(scan.paletteSize) colours. Its scene has \(scan.triangleCount) and \(scan.paletteSize).")
+        #expect(try message(afterEditing: studio { $0["suggestedCellCm"] = 3 }) == "The scan's manifest has a studio field outside its range.")
+        #expect(try message(afterEditing: studio { $0["worldFromScene"] = [1, 0, 0] }) == "The scan's manifest has a studio field outside its range.")
+        #expect(try message(afterEditing: studio { $0["mode"] = "planet" }) == "The capture manifest is missing required fields.")
+        #expect(try message(afterEditing: { $0["files"] = ($0["files"] as? [[String: Any]])?.filter { $0["role"] as? String != "scene" } }) == "The scan has no scene.gltf.")
+        #expect(try message(afterEditing: { _ in }, removing: VoxelScan.classesPath) == "The capture is missing classes.u8.")
+        #expect(try message(afterEditing: { _ in }) == "read")
+    }
+
+    @Test func classesMustMatchTheTriangleCount() throws {
+        var scan = try Fixture.prepared.get()
+        scan.classes?.removeLast()
+        let folder = try Fixture.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("room.voxelscan")
+        try Fixture.write(scan, to: url)
+        #expect(throws: CaptureError("The scan has \(scan.studio.triangleCount - 1) triangle classes for \(scan.studio.triangleCount) triangles.")) { try VoxelScan.read(url) }
+    }
+
+    @Test func unusableMeshesAreRefusedInWords() {
+        let views = Fixture.room.views
+        #expect(throws: CaptureError("The mesh has an incomplete triangle.")) {
+            try VoxelScan.prepare(ScanMesh(positions: [SIMD3(0, 0, 0)], indices: [0, 0]), views: views)
+        }
+        #expect(throws: CaptureError("A triangle names a vertex the mesh does not have.")) {
+            try VoxelScan.prepare(ScanMesh(positions: [SIMD3(0, 0, 0)], indices: [0, 1, 2]), views: views)
+        }
+        #expect(throws: CaptureError("The scan has no triangles to export.")) {
+            try VoxelScan.prepare(ScanMesh(positions: [SIMD3(0, 0, 0), SIMD3(1, 0, 0)], indices: [0, 1, 1]), views: views)
+        }
+        #expect(throws: CaptureError("The scan does not have one colour per triangle.")) {
+            try VoxelScan.prepare(ScanMesh(positions: [SIMD3(0, 0, 0), SIMD3(1, 0, 0), SIMD3(0, 1, 0)], indices: [0, 1, 2]), colours: [])
+        }
+    }
+}
+
+@Suite struct PaletteAndGeometryTests {
+    @Test func fewColoursAreKeptExactly() {
+        let colours: [SIMD3<UInt8>] = [SIMD3(10, 20, 30), SIMD3(200, 0, 0), SIMD3(10, 20, 30), SIMD3(0, 0, 0), SIMD3(255, 255, 255)]
+        let palette = ScanPalette.quantize(colours)
+        #expect(palette.colours.count == 4 && palette.errorMean == 0 && palette.error95 == 0)
+        #expect(zip(colours, palette.assignment).allSatisfy { palette.colours[$1] == $0 })
+        #expect(ScanPalette.quantize(colours) == palette)
+    }
+
+    @Test func manyColoursAreReducedToTheLimit() {
+        var colours = [SIMD3<UInt8>](), state: UInt32 = 7
+        for _ in 0..<6_000 {
+            state = state &* 1_664_525 &+ 1_013_904_223
+            colours.append(SIMD3(UInt8(state >> 24), UInt8((state >> 16) & 255), UInt8((state >> 8) & 255)))
+        }
+        let palette = ScanPalette.quantize(colours)
+        #expect(palette.colours.count == 256 && palette.assignment.count == colours.count)
+        #expect(Set(palette.assignment).count == 256)
+        #expect(palette.errorMean > 0 && palette.errorMean < 0.06 && palette.error95 >= palette.errorMean && palette.error95 < 0.12)
+        #expect(ScanPalette.quantize(colours) == palette)
+        let small = ScanPalette.quantize(colours, limit: 16)
+        #expect(small.colours.count == 16 && small.errorMean > palette.errorMean)
+        // Each colour sits with the nearest entry.
+        for (index, colour) in colours.enumerated().prefix(300) {
+            let lab = Oklab.from(colour)
+            let nearest = palette.colours.map { simd_distance(Oklab.from($0), lab) }.min() ?? 0
+            #expect(simd_distance(Oklab.from(palette.colours[palette.assignment[index]]), lab) <= nearest + 0.02)
+        }
+    }
+
+    @Test func oklabRoundTripsEveryGreyAndPrimary() {
+        for value in stride(from: 0, through: 255, by: 5) {
+            let grey = SIMD3<UInt8>(repeating: UInt8(value))
+            #expect(Oklab.srgb(Oklab.from(grey)) == grey)
+        }
+        for colour in [SIMD3<UInt8>(255, 0, 0), SIMD3(0, 255, 0), SIMD3(0, 0, 255), SIMD3(200, 60, 50), SIMD3(110, 70, 45)] {
+            #expect(Oklab.srgb(Oklab.from(colour)) == colour)
+        }
+        #expect(abs(Oklab.from(SIMD3(255, 255, 255)).x - 1) < 1e-3)
+    }
+
+    static func cube() -> ScanMesh {
+        var mesh = ScanMesh()
+        for i in 0..<8 { mesh.positions.append(SIMD3(Float(i & 1), Float(i >> 1 & 1), Float(i >> 2 & 1))) }
+        for (a, b, c, d) in [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)] {
+            mesh.indices += [UInt32(a), UInt32(b), UInt32(c), UInt32(a), UInt32(c), UInt32(d)]
+        }
+        return mesh
+    }
+
+    @Test func aCubeIsClosedAndAnOpenBoxIsNot() throws {
+        var cube = Self.cube()
+        #expect(ScanGeometry.isClosed(cube))
+        let scan = try VoxelScan.prepare(cube, colours: [SIMD3<UInt8>](repeating: SIMD3(9, 9, 9), count: 12), options: .init(mode: .object))
+        #expect(scan.studio.closed && scan.studio.mode == .object && scan.studio.suggestedCellCm == 1 && scan.classes == nil)
+        #expect(scan.studio.boundsM == .init(min: [-0.5, 0, -0.5], max: [0.5, 1, 0.5]))
+        cube.indices.removeLast(6)
+        #expect(!ScanGeometry.isClosed(cube))
+        #expect(!ScanGeometry.isClosed(ScanMesh()))
+    }
+
+    @Test func cleaningDropsEmptyTrianglesAndUnusedVertices() {
+        let mesh = ScanMesh(positions: [SIMD3(0, 0, 0), SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(2, 0, 0), SIMD3(9, 9, 9), SIMD3(0, 0, 1)],
+                            indices: [0, 1, 2, 0, 1, 1, 0, 1, 3, 0, 2, 5], classes: [1, 1, 1, 4])
+        let clean = ScanGeometry.cleaned(mesh, droppingClasses: [4])
+        #expect(clean == ScanMesh(positions: [SIMD3(0, 0, 0), SIMD3(1, 0, 0), SIMD3(0, 1, 0)], indices: [0, 1, 2], classes: [1]))
+        let frame = ScanGeometry.recentred(ScanMesh(positions: [SIMD3(2, 1, 4), SIMD3(4, 1, 4), SIMD3(2, 3, 8)], indices: [0, 1, 2]))
+        #expect(frame.mesh.positions == [SIMD3(-1, 0, -2), SIMD3(1, 0, -2), SIMD3(-1, 2, 2)])
+        #expect(frame.worldFromScene.columns.3 == SIMD4(3, 1, 6, 1))
+    }
+
+    @Test func cellSizeKeepsTheLongSideUnderAThousandCells() {
+        #expect(ScanGeometry.suggestedCellCm(longestSideM: 0.6) == 1)
+        #expect(ScanGeometry.suggestedCellCm(longestSideM: 4, minimum: 2) == 2)
+        #expect(ScanGeometry.suggestedCellCm(longestSideM: 10) == 1)
+        #expect(ScanGeometry.suggestedCellCm(longestSideM: 12) == 2)
+        #expect(ScanGeometry.suggestedCellCm(longestSideM: 30) == 5)
+        #expect(ScanGeometry.suggestedCellCm(longestSideM: 80) == 10)
+        #expect(ScanGeometry.suggestedCellCm(longestSideM: 400) == 10)
+    }
+}
+
+@Suite struct DecimationTests {
+    /// A flat sheet of `side` by `side` squares, the left half one palette entry and the right half another, with a ripple in Y.
+    static func sheet(side: Int, ripple: Float = 0) -> (mesh: ScanMesh, assignment: [Int]) {
+        var mesh = ScanMesh(), assignment = [Int]()
+        for z in 0...side {
+            for x in 0...side {
+                let bump = ripple * Float((x * 7 + z * 13) % 5) / 5
+                mesh.positions.append(SIMD3(Float(x), bump, Float(z)))
+            }
+        }
+        for z in 0..<side {
+            for x in 0..<side {
+                let a = UInt32(z * (side + 1) + x), b = a + 1, c = a + UInt32(side + 1), d = c + 1
+                mesh.indices += [a, c, b, b, c, d]
+                assignment += [x < side / 2 ? 0 : 1, x < side / 2 ? 0 : 1]
+                mesh.classes += [2, 2]
+            }
+        }
+        return (mesh, assignment)
+    }
+
+    static func area(_ mesh: ScanMesh, _ assignment: [Int], entry: Int) -> Float {
+        var total: Float = 0
+        for triangle in 0..<mesh.triangleCount where assignment[triangle] == entry {
+            let p = mesh.corners(triangle)
+            total += simd_length(simd_cross(p.1 - p.0, p.2 - p.0)) / 2
+        }
+        return total
+    }
+
+    @Test func aMeshUnderTheLimitIsLeftAlone() {
+        let sheet = Self.sheet(side: 8)
+        let result = ScanDecimation.fit(sheet.mesh, assignment: sheet.assignment, limit: 128)
+        #expect(result.decimatedFrom == nil && result.mesh == sheet.mesh && result.assignment == sheet.assignment)
+    }
+
+    @Test func aFlatSheetShrinksAndKeepsItsOutlineAndPaletteBoundary() {
+        let sheet = Self.sheet(side: 40)
+        let result = ScanDecimation.fit(sheet.mesh, assignment: sheet.assignment, limit: 800)
+        #expect(result.decimatedFrom == 3_200)
+        #expect(result.mesh.triangleCount <= 800 && result.mesh.triangleCount == result.assignment.count)
+        #expect(result.mesh.classes.count == result.mesh.triangleCount)
+        #expect(ScanGeometry.fault(in: result.mesh) == nil)
+        #expect(result.mesh.bounds?.minimum == SIMD3(0, 0, 0) && result.mesh.bounds?.maximum == SIMD3(40, 0, 40))
+        // Each colour still covers exactly its half, so the boundary between them did not move.
+        #expect(abs(Self.area(result.mesh, result.assignment, entry: 0) - 800) < 0.01)
+        #expect(abs(Self.area(result.mesh, result.assignment, entry: 1) - 800) < 0.01)
+        // No triangle was folded over.
+        #expect((0..<result.mesh.triangleCount).allSatisfy { result.mesh.normal($0).y < -0.99 || result.mesh.normal($0).y > 0.99 })
+        #expect(Set((0..<result.mesh.triangleCount).map { result.mesh.normal($0).y > 0 }).count == 1)
+        #expect(ScanDecimation.fit(sheet.mesh, assignment: sheet.assignment, limit: 800) == result)
+    }
+
+    @Test func prepareRecordsTheCountBeforeDecimation() throws {
+        let sheet = Self.sheet(side: 40, ripple: 0.02)
+        let colours = sheet.assignment.map { $0 == 0 ? SIMD3<UInt8>(200, 60, 50) : SIMD3<UInt8>(60, 90, 200) }
+        let scan = try VoxelScan.prepare(sheet.mesh, colours: colours, options: .init(mode: .area, triangleLimit: 1_500))
+        #expect(scan.studio.decimatedFrom == 3_200 && scan.studio.triangleCount <= 1_500 && scan.studio.paletteSize == 2)
+        #expect(try GLTF.read(scan.gltf).count == scan.studio.triangleCount)
+        // A mesh that cannot get under the limit is refused: every vertex of this one is on the border or the colour boundary.
+        let tiny = Self.sheet(side: 2)
+        #expect(throws: CaptureError("The scan still has 8 triangles after decimation. The limit is 4.")) {
+            try VoxelScan.prepare(tiny.mesh, colours: tiny.assignment.map { SIMD3<UInt8>(repeating: UInt8($0)) }, options: .init(triangleLimit: 4))
+        }
+    }
+}

@@ -1,0 +1,140 @@
+import CompanionFormat
+import Foundation
+import ScanCore
+import Testing
+import simd
+@testable import VoxelScan
+
+@MainActor @Suite struct RoomReplayTests {
+    /// The seven colours the sample room is made of.
+    static let roomColours: Set<SIMD3<UInt8>> = [SIMD3(150, 120, 90), SIMD3(235, 235, 228), SIMD3(200, 60, 50), SIMD3(60, 160, 80),
+                                                 SIMD3(60, 90, 200), SIMD3(220, 190, 60), SIMD3(110, 70, 45)]
+
+    static func replayed() async throws -> ScanSession {
+        let url = try #require(AppLaunch.fixture("Room.scanrec"))
+        let session = ScanSession(source: try ReplayFrameSource(contentsOf: url, speed: 0))
+        #expect(session.isReplay && session.phase == .ready && !session.canFinish)
+        session.start()
+        for _ in 0..<400 where session.phase != .ended { try await Task.sleep(nanoseconds: 25_000_000) }
+        #expect(session.phase == .ended)
+        return session
+    }
+
+    @Test func theReplayFillsTheScanScreen() async throws {
+        let session = try await Self.replayed()
+        #expect(session.keyframeCount == 30)
+        #expect(session.triangleCount > 1_984 && !session.overBudget && session.canFinish)
+        #expect(session.tracking == .normal)
+        #expect(session.latestFrame?.width == 96 && session.latestFrame?.height == 72)
+        // The room is 4 by 3 m. Noise can add a row or a column of cells.
+        #expect(session.coverage.columns >= 40 && session.coverage.columns <= 41 && session.coverage.rows >= 30 && session.coverage.rows <= 31)
+        #expect(abs(session.coverage.coveredAreaM2 - 12) < 0.8)
+        #expect(session.cameraTrail.count >= 10)
+    }
+
+    @Test func theFixtureExportsABundleThatPassesEveryCheck() async throws {
+        let session = try await Self.replayed()
+        await session.finish()
+        #expect(session.phase == .review)
+        let scan = try #require(session.prepared)
+        #expect(scan.unseen == 0 && Set(scan.palette) == Self.roomColours)
+        #expect(scan.studio.triangleCount == session.triangleCount && scan.studio.suggestedCellCm == 2 && scan.studio.mode == .room)
+        #expect(scan.studio.colorErrorMean == 0)
+        #expect(session.classCounts.keys.sorted() == [1, 2, 3, 4])
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = CaptureStore(folder: folder)
+        let url = try #require(await session.export(to: store))
+        #expect(store.message == nil && session.exported == url)
+        #expect(url.pathExtension == "voxelscan" && url.lastPathComponent.hasPrefix("Room "))
+
+        // P0-2's checks on the exported bundle: it validates, the scene has the palette's colours, and a changed byte is caught.
+        let capture = try VoxelScan.read(url)
+        #expect(capture.manifest.studio == scan.studio && capture.scene == scan.gltf)
+        #expect(capture.manifest.app.name == "Voxel Scan" && capture.manifest.device.capabilities == ["lidar", "mesh", "mesh-classification"])
+        #expect(capture.classes?.count == scan.studio.triangleCount)
+        let summary = try PaletteGLTF.summary(of: capture.scene)
+        #expect(summary.triangles == scan.studio.triangleCount && summary.materials == 7)
+        let scene = try #require(String(data: capture.scene, encoding: .utf8))
+        for colour in Self.roomColours {
+            let factors = (0..<3).map { String(format: "%.9g", PaletteGLTF.factor(colour[$0])) }.joined(separator: ",")
+            #expect(scene.contains("\"baseColorFactor\":[\(factors),1]"))
+        }
+        // Nothing but the scene, its classes, the manifest and (where the system can encode one) the preview: no camera pictures, no world map.
+        let files = try FileManager.default.contentsOfDirectory(atPath: url.path).sorted()
+        #expect(files == ["classes.u8", "manifest.json", "preview.heic", "scene.gltf"] || files == ["classes.u8", "manifest.json", "scene.gltf"])
+        for name in files {
+            let protection = try FileManager.default.attributesOfItem(atPath: url.appendingPathComponent(name).path)[.protectionKey] as? FileProtectionType
+            #expect(protection == .complete || protection == nil)
+        }
+        #expect(store.scans.count == 1 && store.scans[0].problem == nil && store.scans[0].triangleCount == scan.studio.triangleCount)
+
+        let sceneURL = url.appendingPathComponent("scene.gltf")
+        var bytes = try Data(contentsOf: sceneURL)
+        bytes[bytes.count / 2] ^= 1
+        try bytes.write(to: sceneURL)
+        #expect(throws: CaptureError("scene.gltf does not match its SHA-256 in the manifest.")) { try VoxelScan.read(url) }
+        store.refresh()
+        #expect(store.scans[0].problem == "scene.gltf does not match its SHA-256 in the manifest.")
+        store.delete(store.scans[0])
+        #expect(store.scans.isEmpty)
+    }
+
+    @Test func droppingTheCeilingMakesTheScanAgainWithoutIt() async throws {
+        let session = try await Self.replayed()
+        await session.finish()
+        let whole = try #require(session.prepared)
+        session.droppedClasses = [3]
+        await session.prepare()
+        let open = try #require(session.prepared)
+        #expect(open.studio.triangleCount == whole.studio.triangleCount - (session.classCounts[3] ?? 0))
+        #expect(open.studio.droppedClasses == [3] && open.studio.paletteSize == 6)
+        #expect(!open.palette.contains(SIMD3(235, 235, 228)))
+    }
+}
+
+@Suite struct PreviewTests {
+    static func quad(colour: Int = 0) -> (mesh: ScanMesh, assignment: [Int]) {
+        // A 2 m square on the floor, facing up.
+        (ScanMesh(positions: [SIMD3(-1, 0, -1), SIMD3(-1, 0, 1), SIMD3(1, 0, 1), SIMD3(1, 0, -1)], indices: [0, 1, 2, 0, 2, 3]), [colour, colour])
+    }
+
+    @Test func aFloorSeenFromAboveFillsTheMiddleInItsColour() {
+        let quad = Self.quad()
+        let pixels = MeshPreview.render(quad.mesh, palette: [SIMD3(200, 100, 50)], assignment: quad.assignment, yaw: 0, pitch: .pi / 2 - 0.01, width: 64, height: 64)
+        #expect(pixels.count == 64 * 64 * 4)
+        let middle = (32 * 64 + 32) * 4
+        // Lit from above at nearly full strength, so the colour is close to the palette's.
+        #expect(abs(Int(pixels[middle]) - 200) < 30 && abs(Int(pixels[middle + 1]) - 100) < 20 && abs(Int(pixels[middle + 2]) - 50) < 12)
+        #expect(pixels[0] == MeshPreview.background.x && pixels[1] == MeshPreview.background.y && pixels[2] == MeshPreview.background.z)
+        let filled = (0..<(64 * 64)).filter { pixels[$0 * 4] != MeshPreview.background.x }.count
+        // The square's diagonal spans 94% of the picture, so it covers 0.47² × 2 of it.
+        #expect(abs(Double(filled) / 4_096 - 0.4418) < 0.03)
+    }
+
+    @Test func facesTurnedAwayAreLeftOut() {
+        let quad = Self.quad()
+        let below = MeshPreview.render(quad.mesh, palette: [SIMD3(200, 100, 50)], assignment: quad.assignment, yaw: 0, pitch: -1, width: 32, height: 32)
+        #expect((0..<(32 * 32)).allSatisfy { below[$0 * 4] == MeshPreview.background.x })
+        let empty = MeshPreview.render(ScanMesh(), palette: [], assignment: [], yaw: 0, width: 8, height: 8)
+        #expect(empty.count == 256 && empty[3] == 255)
+    }
+
+    @Test func theCoverageMapMarksTheCellsUnderTheMesh() {
+        let quad = Self.quad()
+        let map = CoverageMap(positions: quad.mesh.positions, indices: quad.mesh.indices)
+        #expect(map.columns == 20 && map.rows == 20 && map.origin == SIMD2(-1, -1))
+        #expect(map.coveredCells == 400 && abs(map.coveredAreaM2 - 4) < 1e-4)
+        #expect(map.cell(x: -0.95, z: 0.95)?.column == 0 && map.cell(x: -0.95, z: 0.95)?.row == 19)
+        #expect(map.cell(x: 1.5, z: 0) == nil)
+        #expect(CoverageMap(positions: [], indices: []) == CoverageMap())
+        // Half the square: the other half stays uncovered.
+        let half = CoverageMap(positions: quad.mesh.positions, indices: [0, 1, 2])
+        #expect(half.coveredCells > 200 && half.coveredCells < 240)
+    }
+
+    @Test func classNamesFollowARKit() {
+        #expect((0...8).map { MeshClassName.name(UInt8($0)) } == ["Unclassified", "Walls", "Floor", "Ceiling", "Tables", "Seats", "Windows", "Doors", "Class 8"])
+    }
+}

@@ -1,0 +1,1016 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0F52B8B84DBC6B4F1A3BEFEC /* VoxelViewUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F694E565C7B2673AF143F07 /* VoxelViewUITests.swift */; };
+		19E2AACC7EE397B050F94DC4 /* SVOReader in Frameworks */ = {isa = PBXBuildFile; productRef = 987D6A03301AB3434EF49AFA /* SVOReader */; };
+		1A58CBB75DA949874FBB432D /* AppLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6359DC68B34B93F7582F5474 /* AppLaunch.swift */; };
+		3224D2C29C0859338D4BED21 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = 8BE6044632436BE19E044281 /* Fixtures */; };
+		386E5541801EF6DB59D694E6 /* ScanScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8E672914807321164BBFF1A /* ScanScreen.swift */; };
+		3B46CE559B000A726B2AB41E /* VoxelViewApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21037B3B22BA223100E5AA5C /* VoxelViewApp.swift */; };
+		3FBD65E58028788279913572 /* VoxelScanUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A80D885529CEE69B089685D /* VoxelScanUITests.swift */; };
+		41CFA1769F0FB10CA62791C3 /* ViewerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C50AA8A151052071D643E42F /* ViewerModel.swift */; };
+		53D9B5FCD197C532EACDBF68 /* FirstRunNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDFA8ADD06436BA75F70980A /* FirstRunNote.swift */; };
+		588B093C4CE191F27CBCE19B /* ScanSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C55C66A4193A9F7F59AF917 /* ScanSession.swift */; };
+		5D591978BF0F7CF913F4BC09 /* PixelImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44B69452F7EEF913E5BBB8A9 /* PixelImage.swift */; };
+		65FD60E24E92B18B3B079F38 /* CameraPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CD33ADFAD90EDF51B347E7F /* CameraPath.swift */; };
+		6CC4CD4CE730F970F3AB84E3 /* ModeScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CD362E2366A582299E32B43 /* ModeScreen.swift */; };
+		73AB5FA06426EEA58B3E80CC /* AppLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6359DC68B34B93F7582F5474 /* AppLaunch.swift */; };
+		86F7453F24450FE8AD23FE10 /* LibraryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD763B38D7ED6F59F654D29E /* LibraryScreen.swift */; };
+		88857042C6A43D1BDF1A3EAB /* VoxelViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AD5FFCC2C15C7FCCE653D01 /* VoxelViewTests.swift */; };
+		89FF01D1F911E70A410383CC /* PixelImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44B69452F7EEF913E5BBB8A9 /* PixelImage.swift */; };
+		932AF2F6153B64716436AC74 /* ReviewScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FB1FB5DE76A8458F551DDBA /* ReviewScreen.swift */; };
+		9DFBA60BD0C4E337758E0154 /* VoxelScanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F006E8A767699AED9E59570 /* VoxelScanTests.swift */; };
+		A143B9001723E62321160826 /* PoseSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6603D98471FF5FFB47CD1061 /* PoseSource.swift */; };
+		A1D1354ABFB7D04661287022 /* VoxelScanApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 327B7DC944C8DD05BA3B4E06 /* VoxelScanApp.swift */; };
+		A434100B97A6D79B26E9CB1E /* CaptureStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D5CECAB3ADEF4B94AD7CEC3 /* CaptureStore.swift */; };
+		A7CB01A2370BD926393541C9 /* ViewScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1E0889BE07C465B7D2FCD66 /* ViewScreen.swift */; };
+		ACD0B8D174DF22994AA28079 /* LiveCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 835B325FCF2018E7762BBDFD /* LiveCameraView.swift */; };
+		AD6F8F074A46FA4CFD411FF8 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = 8BE6044632436BE19E044281 /* Fixtures */; };
+		D0ED966D0713BB500BAAE881 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 774FE3952EBE58E433EB616A /* Assets.xcassets */; };
+		D2BB6B2FE7F739B3B4076FEA /* MeshPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DE80572F82957CDA12F2624 /* MeshPreview.swift */; };
+		D5A4EF9E88AA6A36B06C357F /* ViewerLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0062369A0B61D484034CE1C0 /* ViewerLibrary.swift */; };
+		D5D1F7C68756B628BA8641D3 /* ScanCore in Frameworks */ = {isa = PBXBuildFile; productRef = ADFB7F3913B53463FE311F69 /* ScanCore */; };
+		DD9AC59B777722D35CB38E4B /* FirstRunNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDFA8ADD06436BA75F70980A /* FirstRunNote.swift */; };
+		E1352C307C7E7A55893F04E4 /* CompanionFormat in Frameworks */ = {isa = PBXBuildFile; productRef = 7D24F3881CE1C8470FD20DE5 /* CompanionFormat */; };
+		E2AAC368FB274EBF4BC1CDCE /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = DFE475B392254C64275FB9CD /* Assets.xcassets */; };
+		FA9711275AB7F88A503101D9 /* OpenScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CBBBEA8F6306A2A2375A1E4 /* OpenScreen.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A1A79BF07F4B4A5D5EBFEA7A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EE69B5871EAAB8B640248DAA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 93EC72B786F60CA4FEC24892;
+			remoteInfo = VoxelScan;
+		};
+		BAFD2BD45A529AB0C938975D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EE69B5871EAAB8B640248DAA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 93EC72B786F60CA4FEC24892;
+			remoteInfo = VoxelScan;
+		};
+		D42897EAE4A7230AF46FFD04 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EE69B5871EAAB8B640248DAA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D7AFCBBDEA1BD0FE9FA64BFD;
+			remoteInfo = VoxelView;
+		};
+		FA62C192650655254E4DC7D2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EE69B5871EAAB8B640248DAA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D7AFCBBDEA1BD0FE9FA64BFD;
+			remoteInfo = VoxelView;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0062369A0B61D484034CE1C0 /* ViewerLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerLibrary.swift; sourceTree = "<group>"; };
+		0594389DB7C25F48B8D78C98 /* project.yml */ = {isa = PBXFileReference; lastKnownFileType = text.yaml; path = project.yml; sourceTree = "<group>"; };
+		081B45A662FAB466994AD8AA /* make-fixtures.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "make-fixtures.sh"; sourceTree = "<group>"; };
+		0D5CECAB3ADEF4B94AD7CEC3 /* CaptureStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureStore.swift; sourceTree = "<group>"; };
+		1AD5FFCC2C15C7FCCE653D01 /* VoxelViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelViewTests.swift; sourceTree = "<group>"; };
+		21037B3B22BA223100E5AA5C /* VoxelViewApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelViewApp.swift; sourceTree = "<group>"; };
+		2C55C66A4193A9F7F59AF917 /* ScanSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanSession.swift; sourceTree = "<group>"; };
+		327B7DC944C8DD05BA3B4E06 /* VoxelScanApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelScanApp.swift; sourceTree = "<group>"; };
+		44B69452F7EEF913E5BBB8A9 /* PixelImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixelImage.swift; sourceTree = "<group>"; };
+		4565105188E582DCF8D26D0A /* VoxelView.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = VoxelView.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4FB1FB5DE76A8458F551DDBA /* ReviewScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewScreen.swift; sourceTree = "<group>"; };
+		6359DC68B34B93F7582F5474 /* AppLaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLaunch.swift; sourceTree = "<group>"; };
+		6603D98471FF5FFB47CD1061 /* PoseSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoseSource.swift; sourceTree = "<group>"; };
+		6F694E565C7B2673AF143F07 /* VoxelViewUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelViewUITests.swift; sourceTree = "<group>"; };
+		771081DC41625D3665341637 /* Voxel Octree Baker */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Voxel Octree Baker"; path = ..; sourceTree = SOURCE_ROOT; };
+		774FE3952EBE58E433EB616A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		7F006E8A767699AED9E59570 /* VoxelScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelScanTests.swift; sourceTree = "<group>"; };
+		835B325FCF2018E7762BBDFD /* LiveCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCameraView.swift; sourceTree = "<group>"; };
+		8A80D885529CEE69B089685D /* VoxelScanUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelScanUITests.swift; sourceTree = "<group>"; };
+		8BE6044632436BE19E044281 /* Fixtures */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Fixtures; sourceTree = SOURCE_ROOT; };
+		8CD33ADFAD90EDF51B347E7F /* CameraPath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPath.swift; sourceTree = "<group>"; };
+		8CD362E2366A582299E32B43 /* ModeScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeScreen.swift; sourceTree = "<group>"; };
+		8DE80572F82957CDA12F2624 /* MeshPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshPreview.swift; sourceTree = "<group>"; };
+		9CBBBEA8F6306A2A2375A1E4 /* OpenScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenScreen.swift; sourceTree = "<group>"; };
+		B1E0889BE07C465B7D2FCD66 /* ViewScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewScreen.swift; sourceTree = "<group>"; };
+		BDFA8ADD06436BA75F70980A /* FirstRunNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstRunNote.swift; sourceTree = "<group>"; };
+		C4C4615FC6F5E00BAF978295 /* VoxelScan.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = VoxelScan.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C50AA8A151052071D643E42F /* ViewerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerModel.swift; sourceTree = "<group>"; };
+		C5120F2F2DC724F750BFEBFE /* VoxelScanTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VoxelScanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		D4AE27A19BF3D0F3BF044F8F /* VoxelScanUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VoxelScanUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DD763B38D7ED6F59F654D29E /* LibraryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryScreen.swift; sourceTree = "<group>"; };
+		DFE475B392254C64275FB9CD /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		F0DA510B5AF83C4F0EE8E19B /* VoxelViewTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VoxelViewTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F458960FED238A567B33128F /* VoxelViewUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VoxelViewUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F8E672914807321164BBFF1A /* ScanScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanScreen.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		2BB29B14831AC90A9BEAC613 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				19E2AACC7EE397B050F94DC4 /* SVOReader in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6CA149290260684C4F5CF847 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E1352C307C7E7A55893F04E4 /* CompanionFormat in Frameworks */,
+				D5D1F7C68756B628BA8641D3 /* ScanCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		10B82E7276B0CA890A5AE02D /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				8FB544A3843764E9B94901D2 /* VoxelScanTests */,
+				1B2F00E83A80102F890577C9 /* VoxelViewTests */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+		1B2F00E83A80102F890577C9 /* VoxelViewTests */ = {
+			isa = PBXGroup;
+			children = (
+				1AD5FFCC2C15C7FCCE653D01 /* VoxelViewTests.swift */,
+			);
+			path = VoxelViewTests;
+			sourceTree = "<group>";
+		};
+		36CD5B15C4E9F75D2846FE03 /* VoxelScan */ = {
+			isa = PBXGroup;
+			children = (
+				DFE475B392254C64275FB9CD /* Assets.xcassets */,
+				0D5CECAB3ADEF4B94AD7CEC3 /* CaptureStore.swift */,
+				DD763B38D7ED6F59F654D29E /* LibraryScreen.swift */,
+				835B325FCF2018E7762BBDFD /* LiveCameraView.swift */,
+				8DE80572F82957CDA12F2624 /* MeshPreview.swift */,
+				8CD362E2366A582299E32B43 /* ModeScreen.swift */,
+				4FB1FB5DE76A8458F551DDBA /* ReviewScreen.swift */,
+				F8E672914807321164BBFF1A /* ScanScreen.swift */,
+				2C55C66A4193A9F7F59AF917 /* ScanSession.swift */,
+				327B7DC944C8DD05BA3B4E06 /* VoxelScanApp.swift */,
+			);
+			path = VoxelScan;
+			sourceTree = "<group>";
+		};
+		3FBF3220F8B8B789A186E6F6 = {
+			isa = PBXGroup;
+			children = (
+				8BE6044632436BE19E044281 /* Fixtures */,
+				0594389DB7C25F48B8D78C98 /* project.yml */,
+				9E2E1D401D27580621224F68 /* docs */,
+				93288B22080B29E7B130EB45 /* Packages */,
+				917A4BD81F624BB480C7A0B0 /* script */,
+				F685CDF01906C9153653DED2 /* Shared */,
+				10B82E7276B0CA890A5AE02D /* Tests */,
+				EE18FC587FD6D9CDBE77AAA5 /* UITests */,
+				36CD5B15C4E9F75D2846FE03 /* VoxelScan */,
+				73A0F7CCBE842D8C4ABEF246 /* VoxelView */,
+				AAE10FB96414D471667E292F /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		6FD9388EFBF988BA375586F9 /* VoxelViewUITests */ = {
+			isa = PBXGroup;
+			children = (
+				6F694E565C7B2673AF143F07 /* VoxelViewUITests.swift */,
+			);
+			path = VoxelViewUITests;
+			sourceTree = "<group>";
+		};
+		73A0F7CCBE842D8C4ABEF246 /* VoxelView */ = {
+			isa = PBXGroup;
+			children = (
+				774FE3952EBE58E433EB616A /* Assets.xcassets */,
+				8CD33ADFAD90EDF51B347E7F /* CameraPath.swift */,
+				9CBBBEA8F6306A2A2375A1E4 /* OpenScreen.swift */,
+				6603D98471FF5FFB47CD1061 /* PoseSource.swift */,
+				0062369A0B61D484034CE1C0 /* ViewerLibrary.swift */,
+				C50AA8A151052071D643E42F /* ViewerModel.swift */,
+				B1E0889BE07C465B7D2FCD66 /* ViewScreen.swift */,
+				21037B3B22BA223100E5AA5C /* VoxelViewApp.swift */,
+			);
+			path = VoxelView;
+			sourceTree = "<group>";
+		};
+		8FB544A3843764E9B94901D2 /* VoxelScanTests */ = {
+			isa = PBXGroup;
+			children = (
+				7F006E8A767699AED9E59570 /* VoxelScanTests.swift */,
+			);
+			path = VoxelScanTests;
+			sourceTree = "<group>";
+		};
+		917A4BD81F624BB480C7A0B0 /* script */ = {
+			isa = PBXGroup;
+			children = (
+				081B45A662FAB466994AD8AA /* make-fixtures.sh */,
+			);
+			path = script;
+			sourceTree = "<group>";
+		};
+		93288B22080B29E7B130EB45 /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				771081DC41625D3665341637 /* Voxel Octree Baker */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		9E2E1D401D27580621224F68 /* docs */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = docs;
+			sourceTree = "<group>";
+		};
+		AAE10FB96414D471667E292F /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				C4C4615FC6F5E00BAF978295 /* VoxelScan.app */,
+				C5120F2F2DC724F750BFEBFE /* VoxelScanTests.xctest */,
+				D4AE27A19BF3D0F3BF044F8F /* VoxelScanUITests.xctest */,
+				4565105188E582DCF8D26D0A /* VoxelView.app */,
+				F0DA510B5AF83C4F0EE8E19B /* VoxelViewTests.xctest */,
+				F458960FED238A567B33128F /* VoxelViewUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		EE18FC587FD6D9CDBE77AAA5 /* UITests */ = {
+			isa = PBXGroup;
+			children = (
+				FEA3FB4E6E3AEFA0E369E29C /* VoxelScanUITests */,
+				6FD9388EFBF988BA375586F9 /* VoxelViewUITests */,
+			);
+			path = UITests;
+			sourceTree = "<group>";
+		};
+		F685CDF01906C9153653DED2 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				6359DC68B34B93F7582F5474 /* AppLaunch.swift */,
+				BDFA8ADD06436BA75F70980A /* FirstRunNote.swift */,
+				44B69452F7EEF913E5BBB8A9 /* PixelImage.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		FEA3FB4E6E3AEFA0E369E29C /* VoxelScanUITests */ = {
+			isa = PBXGroup;
+			children = (
+				8A80D885529CEE69B089685D /* VoxelScanUITests.swift */,
+			);
+			path = VoxelScanUITests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		93EC72B786F60CA4FEC24892 /* VoxelScan */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DBA235EC20D7FFE14AE8EBCB /* Build configuration list for PBXNativeTarget "VoxelScan" */;
+			buildPhases = (
+				54C0E33EA81A7D1C81A0E241 /* Sources */,
+				363C594DA8A5DED5B9A22D97 /* Resources */,
+				6CA149290260684C4F5CF847 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VoxelScan;
+			packageProductDependencies = (
+				7D24F3881CE1C8470FD20DE5 /* CompanionFormat */,
+				ADFB7F3913B53463FE311F69 /* ScanCore */,
+			);
+			productName = VoxelScan;
+			productReference = C4C4615FC6F5E00BAF978295 /* VoxelScan.app */;
+			productType = "com.apple.product-type.application";
+		};
+		B7C01760987A3128EEFA8006 /* VoxelViewUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 58B64DCDDFE94CB18573255C /* Build configuration list for PBXNativeTarget "VoxelViewUITests" */;
+			buildPhases = (
+				6F1711B824C9BC88FD33B812 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B30409117010AF6C6B598C0D /* PBXTargetDependency */,
+			);
+			name = VoxelViewUITests;
+			packageProductDependencies = (
+			);
+			productName = VoxelViewUITests;
+			productReference = F458960FED238A567B33128F /* VoxelViewUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		D27AB56E4836C885A4EE6C59 /* VoxelViewTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 722A1AEDE71C9FF315B0766C /* Build configuration list for PBXNativeTarget "VoxelViewTests" */;
+			buildPhases = (
+				3D8CA73AD12171CBD66AFCCF /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B559889519B4299CF55B5EF1 /* PBXTargetDependency */,
+			);
+			name = VoxelViewTests;
+			packageProductDependencies = (
+			);
+			productName = VoxelViewTests;
+			productReference = F0DA510B5AF83C4F0EE8E19B /* VoxelViewTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		D7AFCBBDEA1BD0FE9FA64BFD /* VoxelView */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7D5D9D206BDA8F124E1E4CFC /* Build configuration list for PBXNativeTarget "VoxelView" */;
+			buildPhases = (
+				744938FED4471EDBD2E36820 /* Sources */,
+				CF9ABF46A2449FC768A3DE1E /* Resources */,
+				2BB29B14831AC90A9BEAC613 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VoxelView;
+			packageProductDependencies = (
+				987D6A03301AB3434EF49AFA /* SVOReader */,
+			);
+			productName = VoxelView;
+			productReference = 4565105188E582DCF8D26D0A /* VoxelView.app */;
+			productType = "com.apple.product-type.application";
+		};
+		DB23511A4DD780B4050E0BE9 /* VoxelScanTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 69D4A644FAA9CE5F286CF079 /* Build configuration list for PBXNativeTarget "VoxelScanTests" */;
+			buildPhases = (
+				1EE1E52664E8F0BC3919D85B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				5CBA41999EBDABEBBA345B55 /* PBXTargetDependency */,
+			);
+			name = VoxelScanTests;
+			packageProductDependencies = (
+			);
+			productName = VoxelScanTests;
+			productReference = C5120F2F2DC724F750BFEBFE /* VoxelScanTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		EC2F8E12D6094AD51E93E33B /* VoxelScanUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6ACBD6F5AA61F92806C810C2 /* Build configuration list for PBXNativeTarget "VoxelScanUITests" */;
+			buildPhases = (
+				ABA60D7EC71DCD5093225050 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B8A1949220C14C7AD5EEE294 /* PBXTargetDependency */,
+			);
+			name = VoxelScanUITests;
+			packageProductDependencies = (
+			);
+			productName = VoxelScanUITests;
+			productReference = D4AE27A19BF3D0F3BF044F8F /* VoxelScanUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		EE69B5871EAAB8B640248DAA /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					93EC72B786F60CA4FEC24892 = {
+						DevelopmentTeam = "";
+					};
+					B7C01760987A3128EEFA8006 = {
+						DevelopmentTeam = "";
+						TestTargetID = D7AFCBBDEA1BD0FE9FA64BFD;
+					};
+					D27AB56E4836C885A4EE6C59 = {
+						DevelopmentTeam = "";
+					};
+					D7AFCBBDEA1BD0FE9FA64BFD = {
+						DevelopmentTeam = "";
+					};
+					DB23511A4DD780B4050E0BE9 = {
+						DevelopmentTeam = "";
+					};
+					EC2F8E12D6094AD51E93E33B = {
+						DevelopmentTeam = "";
+						TestTargetID = 93EC72B786F60CA4FEC24892;
+					};
+				};
+			};
+			buildConfigurationList = CD2640D9F4EE573D6F9F692C /* Build configuration list for PBXProject "VoxelCompanion" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 3FBF3220F8B8B789A186E6F6;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				B5D209F2E2CDE5A7A33030C9 /* XCLocalSwiftPackageReference ".." */,
+			);
+			preferredProjectObjectVersion = 77;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				93EC72B786F60CA4FEC24892 /* VoxelScan */,
+				DB23511A4DD780B4050E0BE9 /* VoxelScanTests */,
+				EC2F8E12D6094AD51E93E33B /* VoxelScanUITests */,
+				D7AFCBBDEA1BD0FE9FA64BFD /* VoxelView */,
+				D27AB56E4836C885A4EE6C59 /* VoxelViewTests */,
+				B7C01760987A3128EEFA8006 /* VoxelViewUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		363C594DA8A5DED5B9A22D97 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E2AAC368FB274EBF4BC1CDCE /* Assets.xcassets in Resources */,
+				AD6F8F074A46FA4CFD411FF8 /* Fixtures in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CF9ABF46A2449FC768A3DE1E /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D0ED966D0713BB500BAAE881 /* Assets.xcassets in Resources */,
+				3224D2C29C0859338D4BED21 /* Fixtures in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		1EE1E52664E8F0BC3919D85B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9DFBA60BD0C4E337758E0154 /* VoxelScanTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		3D8CA73AD12171CBD66AFCCF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				88857042C6A43D1BDF1A3EAB /* VoxelViewTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		54C0E33EA81A7D1C81A0E241 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				73AB5FA06426EEA58B3E80CC /* AppLaunch.swift in Sources */,
+				A434100B97A6D79B26E9CB1E /* CaptureStore.swift in Sources */,
+				DD9AC59B777722D35CB38E4B /* FirstRunNote.swift in Sources */,
+				86F7453F24450FE8AD23FE10 /* LibraryScreen.swift in Sources */,
+				ACD0B8D174DF22994AA28079 /* LiveCameraView.swift in Sources */,
+				D2BB6B2FE7F739B3B4076FEA /* MeshPreview.swift in Sources */,
+				6CC4CD4CE730F970F3AB84E3 /* ModeScreen.swift in Sources */,
+				5D591978BF0F7CF913F4BC09 /* PixelImage.swift in Sources */,
+				932AF2F6153B64716436AC74 /* ReviewScreen.swift in Sources */,
+				386E5541801EF6DB59D694E6 /* ScanScreen.swift in Sources */,
+				588B093C4CE191F27CBCE19B /* ScanSession.swift in Sources */,
+				A1D1354ABFB7D04661287022 /* VoxelScanApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		6F1711B824C9BC88FD33B812 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0F52B8B84DBC6B4F1A3BEFEC /* VoxelViewUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		744938FED4471EDBD2E36820 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1A58CBB75DA949874FBB432D /* AppLaunch.swift in Sources */,
+				65FD60E24E92B18B3B079F38 /* CameraPath.swift in Sources */,
+				53D9B5FCD197C532EACDBF68 /* FirstRunNote.swift in Sources */,
+				FA9711275AB7F88A503101D9 /* OpenScreen.swift in Sources */,
+				89FF01D1F911E70A410383CC /* PixelImage.swift in Sources */,
+				A143B9001723E62321160826 /* PoseSource.swift in Sources */,
+				A7CB01A2370BD926393541C9 /* ViewScreen.swift in Sources */,
+				D5A4EF9E88AA6A36B06C357F /* ViewerLibrary.swift in Sources */,
+				41CFA1769F0FB10CA62791C3 /* ViewerModel.swift in Sources */,
+				3B46CE559B000A726B2AB41E /* VoxelViewApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ABA60D7EC71DCD5093225050 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3FBD65E58028788279913572 /* VoxelScanUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		5CBA41999EBDABEBBA345B55 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 93EC72B786F60CA4FEC24892 /* VoxelScan */;
+			targetProxy = A1A79BF07F4B4A5D5EBFEA7A /* PBXContainerItemProxy */;
+		};
+		B30409117010AF6C6B598C0D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D7AFCBBDEA1BD0FE9FA64BFD /* VoxelView */;
+			targetProxy = D42897EAE4A7230AF46FFD04 /* PBXContainerItemProxy */;
+		};
+		B559889519B4299CF55B5EF1 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D7AFCBBDEA1BD0FE9FA64BFD /* VoxelView */;
+			targetProxy = FA62C192650655254E4DC7D2 /* PBXContainerItemProxy */;
+		};
+		B8A1949220C14C7AD5EEE294 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 93EC72B786F60CA4FEC24892 /* VoxelScan */;
+			targetProxy = BAFD2BD45A529AB0C938975D /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		1E2E580B83D4601509955F99 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = VoxelView/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.viewer;
+				PRODUCT_MODULE_NAME = VoxelView;
+				PRODUCT_NAME = "Voxel View";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		2A0FAB74BC722E997520DF4D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = VoxelScan/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.capture;
+				PRODUCT_MODULE_NAME = VoxelScan;
+				PRODUCT_NAME = "Voxel Scan";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		3913138D545A802A52F126B4 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		49FFC12B5EEDA0D4A0893340 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.capture.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = VoxelScan;
+			};
+			name = Debug;
+		};
+		5C94B5ADF0F18F1E2D02817D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.capture.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Voxel Scan.app/Voxel Scan";
+			};
+			name = Release;
+		};
+		5EEABADF3A37C17FEE617010 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.viewer.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Voxel View.app/Voxel View";
+			};
+			name = Debug;
+		};
+		85C461BBE09C908FE69FDD03 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.capture.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Voxel Scan.app/Voxel Scan";
+			};
+			name = Debug;
+		};
+		C0411AFFB8E771005E9467FC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGNING_ALLOWED = NO;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 27.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		C1EEFFA9B96657C9B8950DFF /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = VoxelScan/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.capture;
+				PRODUCT_MODULE_NAME = VoxelScan;
+				PRODUCT_NAME = "Voxel Scan";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		C59916F7AB78669AC6B62371 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.viewer.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = VoxelView;
+			};
+			name = Debug;
+		};
+		D90EB7808503C7A3EA7C3C63 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.capture.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = VoxelScan;
+			};
+			name = Release;
+		};
+		FAA2854F025E879EC8BFBB2A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.viewer.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Voxel View.app/Voxel View";
+			};
+			name = Release;
+		};
+		FCDCA1096CE4998F8C23428E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = "";
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = VoxelView/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.viewer;
+				PRODUCT_MODULE_NAME = VoxelView;
+				PRODUCT_NAME = "Voxel View";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		FD7FD173CE7A415207E581E9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.viewer.uitests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = VoxelView;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		58B64DCDDFE94CB18573255C /* Build configuration list for PBXNativeTarget "VoxelViewUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C59916F7AB78669AC6B62371 /* Debug */,
+				FD7FD173CE7A415207E581E9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		69D4A644FAA9CE5F286CF079 /* Build configuration list for PBXNativeTarget "VoxelScanTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				85C461BBE09C908FE69FDD03 /* Debug */,
+				5C94B5ADF0F18F1E2D02817D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		6ACBD6F5AA61F92806C810C2 /* Build configuration list for PBXNativeTarget "VoxelScanUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				49FFC12B5EEDA0D4A0893340 /* Debug */,
+				D90EB7808503C7A3EA7C3C63 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		722A1AEDE71C9FF315B0766C /* Build configuration list for PBXNativeTarget "VoxelViewTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5EEABADF3A37C17FEE617010 /* Debug */,
+				FAA2854F025E879EC8BFBB2A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		7D5D9D206BDA8F124E1E4CFC /* Build configuration list for PBXNativeTarget "VoxelView" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1E2E580B83D4601509955F99 /* Debug */,
+				FCDCA1096CE4998F8C23428E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		CD2640D9F4EE573D6F9F692C /* Build configuration list for PBXProject "VoxelCompanion" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C0411AFFB8E771005E9467FC /* Debug */,
+				3913138D545A802A52F126B4 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		DBA235EC20D7FFE14AE8EBCB /* Build configuration list for PBXNativeTarget "VoxelScan" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2A0FAB74BC722E997520DF4D /* Debug */,
+				C1EEFFA9B96657C9B8950DFF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		B5D209F2E2CDE5A7A33030C9 /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		7D24F3881CE1C8470FD20DE5 /* CompanionFormat */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = CompanionFormat;
+		};
+		987D6A03301AB3434EF49AFA /* SVOReader */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = SVOReader;
+		};
+		ADFB7F3913B53463FE311F69 /* ScanCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ScanCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = EE69B5871EAAB8B640248DAA /* Project object */;
+}

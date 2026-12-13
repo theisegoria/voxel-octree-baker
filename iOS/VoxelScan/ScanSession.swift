@@ -1,0 +1,230 @@
+import CompanionFormat
+import CoreGraphics
+import Foundation
+import ImageIO
+import Observation
+import ScanCore
+import UIKit
+import UniformTypeIdentifiers
+import simd
+
+extension ScanView {
+    /// A stored keyframe as the plain values the triangle colour step takes.
+    init(_ keyframe: Keyframe) {
+        self.init(worldFromCamera: keyframe.worldFromCamera, colourIntrinsics: keyframe.colourIntrinsics.vector,
+                  colourWidth: keyframe.colourIntrinsics.width, colourHeight: keyframe.colourIntrinsics.height, rgb: keyframe.rgb,
+                  depthIntrinsics: keyframe.depthIntrinsics.vector, depthWidth: keyframe.depthIntrinsics.width,
+                  depthHeight: keyframe.depthIntrinsics.height, depthM: keyframe.depthM)
+    }
+}
+
+/// One room scan from the first frame to the exported bundle. The frames come from a `FrameSource`, so a replay runs the
+/// same steps as the LiDAR session.
+@MainActor
+@Observable
+final class ScanSession {
+    enum Phase: Equatable {
+        case ready, scanning, paused
+        /// The source has nothing more to send (a replay reached its end). Finish makes the scan.
+        case ended
+        case processing
+        case review
+        case failed(String)
+    }
+
+    private(set) var phase = Phase.ready
+    private(set) var tracking = TrackingQuality.normal
+    private(set) var triangleCount = 0
+    private(set) var keyframeCount = 0
+    private(set) var coverage = CoverageMap()
+    private(set) var cameraTrail: [SIMD2<Float>] = []
+    private(set) var latestFrame: CGImage?
+    private(set) var warning: String?
+    private(set) var prepared: VoxelScan.Prepared?
+    /// Classes the scan holds, with how many triangles each has.
+    private(set) var classCounts: [UInt8: Int] = [:]
+    var droppedClasses: Set<UInt8> = []
+    private(set) var exported: URL?
+
+    let isReplay: Bool
+    let capability: ScanCapability
+    static let triangleBudget = PaletteGLTF.maximumTriangles
+
+    @ObservationIgnored let source: any FrameSource
+    @ObservationIgnored private var anchors = MeshAnchorStore()
+    @ObservationIgnored private var keyframes = KeyframeStore(policy: .init(minimumTranslation: 0, minimumRotation: 0, maximumCount: 240))
+    @ObservationIgnored private var listener: Task<Void, Never>?
+    @ObservationIgnored private let conditions = DeviceConditionMonitor()
+    @ObservationIgnored private var meshEvents = 0
+    @ObservationIgnored private var world = ScanMesh()
+    @ObservationIgnored private var views: [ScanView] = []
+
+    init(source: any FrameSource) {
+        self.source = source
+        isReplay = source.isReplay
+        capability = source.capability
+    }
+
+    var overBudget: Bool { triangleCount > Self.triangleBudget }
+    var canFinish: Bool { (phase == .scanning || phase == .paused || phase == .ended) && triangleCount > 0 && keyframeCount > 0 }
+
+    func start() {
+        guard phase == .ready else { return }
+        phase = .scanning
+        listener = Task { [weak self] in
+            guard let events = self?.source.events else { return }
+            for await event in events {
+                guard let self else { return }
+                self.handle(event)
+            }
+        }
+        source.start()
+    }
+
+    func pause() {
+        guard phase == .scanning else { return }
+        source.pause()
+        phase = .paused
+    }
+
+    func resume() {
+        guard phase == .paused else { return }
+        phase = .scanning
+        source.resume()
+    }
+
+    private func handle(_ event: ScanEvent) {
+        switch event {
+        case .tracking(let quality):
+            tracking = quality
+        case .camera(let transform):
+            let point = SIMD2(transform.columns.3.x, transform.columns.3.z)
+            if cameraTrail.last.map({ simd_distance($0, point) > 0.05 }) ?? true { cameraTrail.append(point) }
+        case .mesh(let snapshot):
+            anchors.update(snapshot)
+            meshEvents += 1
+            triangleCount = anchors.triangleCount
+            // Rebuilding the map for every anchor update would cost more than the scan itself.
+            if meshEvents % 8 == 1 { refreshCoverage() }
+        case .meshRemoved(let id):
+            anchors.remove(id)
+            triangleCount = anchors.triangleCount
+        case .frame(let frame):
+            if keyframes.offer(frame) {
+                keyframeCount = keyframes.keyframes.count
+                latestFrame = PixelImage.opaque(rgb: frame.rgb, width: frame.colourIntrinsics.width, height: frame.colourIntrinsics.height)
+            }
+            let now = conditions.current
+            warning = now.warning
+            if now.shouldStop, phase == .scanning { pause() }
+        case .finished:
+            refreshCoverage()
+            if phase == .scanning || phase == .paused { phase = .ended }
+        case .failed(let message):
+            phase = .failed(message)
+        }
+    }
+
+    private func refreshCoverage() {
+        let mesh = anchors.worldMesh()
+        coverage = CoverageMap(positions: mesh.positions, indices: mesh.indices)
+    }
+
+    /// Ends the session and turns what it gathered into a coloured, baker-ready scan.
+    func finish() async {
+        guard canFinish else { return }
+        source.stop()
+        listener?.cancel()
+        refreshCoverage()
+        let mesh = anchors.worldMesh()
+        world = ScanMesh(positions: mesh.positions, indices: mesh.indices, classes: mesh.classes)
+        views = keyframes.keyframes.map(ScanView.init)
+        classCounts = Dictionary(world.classes.map { ($0, 1) }, uniquingKeysWith: +)
+        await prepare()
+    }
+
+    /// Makes the scan again from the same capture, for a changed class filter.
+    func prepare() async {
+        phase = .processing
+        let world = world, views = views, dropped = droppedClasses
+        let result = await Task.detached(priority: .userInitiated) {
+            Result { try VoxelScan.prepare(world, views: views, options: .init(mode: .room, droppedClasses: dropped)) }
+        }.value
+        switch result {
+        case .success(let scan):
+            prepared = scan
+            exported = nil
+            phase = .review
+        case .failure(let error):
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    /// Writes the reviewed scan into the store's folder. Returns the bundle, or nil with the reason in `phase`.
+    @discardableResult
+    func export(to store: CaptureStore) async -> URL? {
+        guard let scan = prepared else { return nil }
+        let folder = store.folder, capabilities = capability.names, system = UIDevice.current.systemVersion
+        let result = await Task.detached(priority: .userInitiated) {
+            Result {
+                let size = 512
+                let pixels = MeshPreview.render(scan.mesh, palette: scan.palette, assignment: scan.assignment, yaw: 0.6, width: size, height: size)
+                return try CaptureStore.write(scan, preview: Self.heic(rgba: pixels, width: size, height: size), capabilities: capabilities, systemVersion: system, into: folder)
+            }
+        }.value
+        switch result {
+        case .success(let url):
+            exported = url
+            store.refresh()
+            return url
+        case .failure(let error):
+            store.message = "The scan was not saved. \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    /// HEIC bytes of a picture, or nil where this system has no HEIC encoder. The bundle is valid without a preview.
+    nonisolated static func heic(rgba: [UInt8], width: Int, height: Int) -> Data? {
+        guard let image = PixelImage.opaque(rgba: rgba, width: width, height: height) else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        return CGImageDestinationFinalize(destination) && data.length > 0 ? data as Data : nil
+    }
+
+    /// The LiDAR session on a phone that has one and was not asked to replay; otherwise the bundled sample room.
+    static func makeSource() -> (any FrameSource)? {
+        let speed = Double(AppLaunch.value(after: "--replay-speed") ?? "") ?? 4
+        #if !targetEnvironment(simulator)
+        if !AppLaunch.arguments.contains("--replay"), ScanCapability.current.canScanRooms { return LiveFrameSource() }
+        #endif
+        guard let url = AppLaunch.fixture("Room.scanrec") else { return nil }
+        return try? ReplayFrameSource(contentsOf: url, speed: speed)
+    }
+
+    /// Whether this phone can scan a room itself.
+    static var canScanLive: Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        return ScanCapability.current.canScanRooms
+        #endif
+    }
+}
+
+/// What ARKit calls each mesh class, for the class filter.
+enum MeshClassName {
+    static func name(_ value: UInt8) -> String {
+        switch value {
+        case 0: "Unclassified"
+        case 1: "Walls"
+        case 2: "Floor"
+        case 3: "Ceiling"
+        case 4: "Tables"
+        case 5: "Seats"
+        case 6: "Windows"
+        case 7: "Doors"
+        default: "Class \(value)"
+        }
+    }
+}

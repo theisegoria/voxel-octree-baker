@@ -1,0 +1,179 @@
+name: VoxelCompanion
+options:
+  deploymentTarget:
+    iOS: "27.0"
+  xcodeVersion: "27.2"
+  createIntermediateGroups: true
+  developmentLanguage: en
+fileGroups:
+  - project.yml
+  - docs
+  - script
+packages:
+  # The repository's own package: SVOReader, CompanionFormat and ScanCore.
+  VoxelOctreeBaker:
+    path: ..
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "27.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: NO
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
+    SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+    # The owner signs for his own phone. No team is committed.
+    DEVELOPMENT_TEAM: ''
+    CODE_SIGNING_ALLOWED: NO
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+targets:
+  VoxelView:
+    type: application
+    platform: iOS
+    sources:
+      - path: VoxelView
+        excludes: ["Info.plist"]
+      - path: Shared
+      - path: Fixtures
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: VoxelOctreeBaker
+        product: SVOReader
+    info:
+      path: VoxelView/Info.plist
+      properties:
+        CFBundleDisplayName: Voxel View
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: Voxel View uses the camera to show a baked octree standing in your room. Camera images stay on this iPhone.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Sparse voxel octree
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [io.github.theisegoria.voxeloctreebaker.svo]
+        # The Mac app declares no type for .svo, so the viewer imports this one.
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: io.github.theisegoria.voxeloctreebaker.svo
+            UTTypeDescription: Sparse voxel octree
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [svo]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.voxeloctreebaker.viewer
+        PRODUCT_NAME: Voxel View
+        PRODUCT_MODULE_NAME: VoxelView
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+    scheme:
+      testTargets: [VoxelViewTests, VoxelViewUITests]
+      gatherCoverageData: false
+  VoxelScan:
+    type: application
+    platform: iOS
+    sources:
+      - path: VoxelScan
+        excludes: ["Info.plist"]
+      - path: Shared
+      - path: Fixtures
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - package: VoxelOctreeBaker
+        product: CompanionFormat
+      - package: VoxelOctreeBaker
+        product: ScanCore
+    info:
+      path: VoxelScan/Info.plist
+      properties:
+        CFBundleDisplayName: Voxel Scan
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSCameraUsageDescription: Voxel Scan uses the camera and the LiDAR scanner to measure the shape and colour of a room. Nothing is sent anywhere unless you share a scan.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: io.github.theisegoria.voxelscan
+            UTTypeDescription: Voxel Scan
+            UTTypeConformsTo: [com.apple.package]
+            UTTypeTagSpecification:
+              public.filename-extension: [voxelscan]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.voxeloctreebaker.capture
+        PRODUCT_NAME: Voxel Scan
+        PRODUCT_MODULE_NAME: VoxelScan
+        GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ASSETCATALOG_COMPILER_APPICON_NAME: ""
+    scheme:
+      testTargets: [VoxelScanTests, VoxelScanUITests]
+      gatherCoverageData: false
+  VoxelViewTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/VoxelViewTests]
+    dependencies:
+      - target: VoxelView
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.voxeloctreebaker.viewer.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Voxel View.app/Voxel View"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  VoxelViewUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests/VoxelViewUITests]
+    dependencies:
+      - target: VoxelView
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.voxeloctreebaker.viewer.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: VoxelView
+  VoxelScanTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/VoxelScanTests]
+    dependencies:
+      - target: VoxelScan
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.voxeloctreebaker.capture.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Voxel Scan.app/Voxel Scan"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+  VoxelScanUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests/VoxelScanUITests]
+    dependencies:
+      - target: VoxelScan
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.voxeloctreebaker.capture.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: VoxelScan
