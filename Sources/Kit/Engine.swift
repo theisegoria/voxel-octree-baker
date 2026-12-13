@@ -19,6 +19,8 @@ public enum Engine {
       svo-bake compare <folder.terrain|ground.svoproject> [--dig x,z,cm] [--json]
       Terrain 1.0–1.2 uses height columns and repeatable digs. Terrain 1.3 uses its combined cave mesh.
       Surface path for bake, demo, compare, pack and recipe: --gpu or --cpu (default CPU).
+      Large CPU surfaces: add --partitioned to bake, demo, recipe or compare. It bakes one
+      depth-five block at a time, streams the file and matches the single-pass bytes.
       svo-bake profile-surface [--source] [--samples 9] [--json]
       Mesh scale: --scale 0.001...4 (default 1).
       svo-bake pack <scene.obj|scene.gltf> [--cell-cm 5] [--solid] [--edit op,x,y,z,r] --out <new.svobake>
@@ -45,6 +47,10 @@ public enum Engine {
       svo-bake cast <refined-folder> --ray x,y,z,dx,dy,dz [--json]
       Refinement uses CPU triangle surfaces only. Ray origins and distances are in scaled world metres.
       svo-bake render <file.svo> [--width 256] --out view.ppm
+      svo-bake stream <any bake input|file.svo> [bake options] [--previous old.svo] [--json] --out next.svo
+      svo-bake flatten <stream.svo> --out version1.svo
+      Stream writes the optional SVOB version 2 layout with per-chunk versions. With --previous,
+      unchanged chunks keep their bytes and version. Every other command still writes version 1.
     """
 
     static func grid(_ project: Project, preview: Bool, library: MetalVoxelizer.Library = .automatic) throws -> Grid {
@@ -64,7 +70,7 @@ public enum Engine {
         next.input = data
         next.inputName = name
         next.name = URL(fileURLWithPath:name).deletingPathExtension().lastPathComponent
-        if next.isOctree { _ = try Octree(data:data) }
+        if next.isOctree { _ = try Octree.reading(data) }
         else { _ = try grid(next,preview:true) }
         return next
     }
@@ -87,7 +93,7 @@ public enum Engine {
                 metrics.append(("Removed ground", "\((tree.terrainMetadata["removed_ground_cm"] as? Int ?? 0)*10) L"))
                 metrics.append(("Removed cells", String(tree.terrainMetadata["removed_cells"] as? Int ?? 0)))
             } else if !project.isOctree {
-                metrics.append(("Surface path", project.metal == true ? "Metal" : "CPU"))
+                metrics.append(("Surface path", surfacePath(project)))
             }
             if let stats {
                 metrics.append(("Interior cells", String(stats.filled)))
@@ -148,12 +154,16 @@ public enum Engine {
             }
         }
         return Preview(mesh: mesh, metrics: [
-            ("Surface path", project.metal == true ? "Metal" : "CPU"),
+            ("Surface path", surfacePath(project)),
             ("Source faces", "\(scene.triangles)"),
             ("Preview cells", "\(scene.cells.count)"),
             ("Preview step", String(format:"%.2f cm",scene.voxelSize * 100)),
             ("Tree depth", "\(scene.depth)")
         ], curves: [Array(layers.prefix(extent.z + 1))], labels: ["Occupied cells by Z slice"])
+    }
+
+    private static func surfacePath(_ project: Project) -> String {
+        project.partitioned == true ? "CPU, partitioned" : (project.metal == true ? "Metal" : "CPU")
     }
 
     static func baked(_ project: Project) throws -> Octree {
@@ -166,14 +176,61 @@ public enum Engine {
             guard project.solid != true && (project.edits ?? []).isEmpty else {
                 throw StudioError("Baked files are read-only. Use the original mesh for solid edits.")
             }
-            return (try Octree(data: data), nil)
+            return (try Octree.reading(data), nil)
         }
+        if project.partitioned == true { return (try Octree(data:PartitionedBake.data(project).0), nil) }
         let scene = try grid(project, preview:false)
         return (try Octree(data:Octree.encode(scene)), scene.solidStats)
     }
 
+    /// A partitioned mesh project streams to disk. Everything else writes one validated buffer.
     public static func export(_ project: Project, to url: URL) throws {
-        try baked(project).bytes.write(to: url, options: .atomic)
+        if project.partitioned == true, !project.isTerrain, !project.isOctree {
+            try PartitionedBake.write(project, to: url)
+        } else if project.isOctree, let data = project.input {
+            // An imported snapshot of either version is copied as validated.
+            _ = try Octree.reading(data)
+            try data.write(to: url, options: .atomic)
+        } else {
+            try baked(project).bytes.write(to: url, options: .atomic)
+        }
+    }
+
+    /// SVOB version 2 bytes for `project`. Pass the previous stream of the same
+    /// grid to keep the versions of unchanged chunks.
+    static func streamed(_ project: Project, previous: Data? = nil, restartOnNewGrid: Bool = false) throws -> StreamedOctree {
+        var before = try previous.map { try StreamedOctree(data:$0) }
+        let tree = try baked(project)
+        if restartOnNewGrid, before?.sharesGrid(with:tree) == false { before = nil }
+        var solid = false, materials = [[UInt8]]()
+        if project.isOctree, let data = project.input, StreamedOctree.isStreamed(data) {
+            let source = try StreamedOctree(data:data)
+            (solid,materials) = (source.solid,source.materials)
+        } else if project.solid == true, !project.isOctree, !project.isTerrain {
+            solid = true
+            materials = try Solid.interiorMaterials(Triangle.scene(project))
+        }
+        return try StreamedOctree(data:StreamedOctree.encode(tree,solid:solid,materials:materials,previous:before))
+    }
+
+    /// Publish a version 2 stream. A valid stream of the same grid already at
+    /// `url` becomes the previous generation. Returns the published generation.
+    @discardableResult
+    public static func exportStream(_ project: Project, to url: URL) throws -> Int {
+        var previous = try? Data(contentsOf:url)
+        if let data = previous, (try? StreamedOctree(data:data)) == nil { previous = nil }
+        let next = try streamed(project,previous:previous,restartOnNewGrid:true)
+        try next.bytes.write(to:url,options:.atomic)
+        return next.generation
+    }
+
+    static func streamSummary(_ stream: StreamedOctree) -> [String:Any] {
+        let live = stream.entries.filter { !$0.isEmpty }
+        return ["version":2,"generation":stream.generation,"solid":stream.solid,"interior_materials":stream.materials.count,
+                "chunks":live.count,"empty_entries":stream.entries.count-live.count,
+                "chunks_at_generation":live.filter { $0.version == stream.generation }.count,
+                "emptied_at_generation":stream.entries.filter { $0.isEmpty && $0.version == stream.generation }.count,
+                "bytes":stream.bytes.count]
     }
 
     public static func run(_ arguments: [String]) throws -> String {
@@ -226,6 +283,12 @@ public enum Engine {
                 guard !project.isOctree else { throw StudioError("A baked octree has no triangle surface to process.") }
                 project.metal = gpu ? true : nil
             }
+            if arguments.contains("--partitioned") {
+                guard !project.isOctree, !project.isTerrain else {
+                    throw StudioError("Partitioned bakes need a source triangle mesh.")
+                }
+                project.partitioned = true
+            }
             if arguments.contains("--scale") {
                 guard !project.isOctree, let scale = Double(try value("--scale")), (0.001...4).contains(scale) else {
                     throw StudioError("Use --scale between 0.001 and 4 on a source mesh.")
@@ -248,6 +311,9 @@ public enum Engine {
                     project.edits = (project.edits ?? []) + edits
                     try VolumeEdit.validate(project.edits ?? [])
                 }
+            }
+            if project.partitioned == true, project.solid == true || project.metal == true {
+                throw StudioError("Partitioned bakes use the CPU surface path. Turn off Solid interiors and Metal surface bake.")
             }
         }
         func destination() throws -> String {
@@ -399,10 +465,11 @@ public enum Engine {
                 project = try load(url)
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width","--edit","--dig","--scale"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine"])
+                              values:["--cell-cm","--width","--edit","--dig","--scale"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine","--partitioned"])
             try applyGridOptions(&project)
             let refine = arguments.contains("--refine")
             if refine && project.isTerrain { throw StudioError("Use a triangle mesh for refinement, not terrain columns.") }
+            if refine && project.partitioned == true { throw StudioError("Triangle refinement uses the single-pass CPU bake. Remove --partitioned.") }
             if project.isTerrain { return try format(TerrainColumns(project).comparison()) }
             let width = arguments.contains("--width") ? Int(try value("--width")) : 128
             guard let width, (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
@@ -413,7 +480,7 @@ public enum Engine {
                 let input = URL(fileURLWithPath: arguments[1])
                 project = try load(input)
             }
-            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--dig","--scale"],switches:["--fit","--solid","--gpu","--cpu"])
+            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--dig","--scale"],switches:["--fit","--solid","--gpu","--cpu","--partitioned"])
             try applyGridOptions(&project)
             let out = try destination()
             let url = URL(fileURLWithPath: out)
@@ -422,6 +489,10 @@ public enum Engine {
                 guard url.pathExtension.lowercased() == expected else {
                     throw StudioError("Use a new .\(expected) destination.")
                 }
+                if command == "bake", project.partitioned == true {
+                    try PartitionedBake.write(project,to:url,exclusive:true)
+                    return out
+                }
                 let snapshot = try baked(project).bytes
                 try EditLog.publish(command == "recipe" ? project.encoded() : snapshot,to:url)
             } else if command == "recipe" {
@@ -429,11 +500,34 @@ public enum Engine {
                     throw StudioError("Save an editable mesh recipe to a .svoproject path.")
                 }
                 if project.isTerrain { _ = try TerrainColumns(project) }
+                else if project.partitioned == true { _ = try GridFrame(Triangle.scene(project),size:Float(project["cell"])/100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5) }
                 else { _ = try grid(project, preview:false) }
                 try project.encoded().write(to:url, options:.atomic)
             } else {
                 try export(project,to:url)
             }
+            return out
+        case "stream":
+            try validateFlags(after:2,values:["--out","--previous","--cell-cm","--edit","--dig","--scale"],
+                              switches:["--fit","--solid","--gpu","--cpu","--partitioned","--json"])
+            var project = try load(URL(fileURLWithPath:arguments[1]))
+            try applyGridOptions(&project)
+            let out = try value("--out")
+            guard URL(fileURLWithPath:out).pathExtension.lowercased() == "svo",
+                  URL(fileURLWithPath:out).standardizedFileURL != URL(fileURLWithPath:arguments[1]).standardizedFileURL else {
+                throw StudioError("Stream to a .svo path other than the input.")
+            }
+            let previous = arguments.contains("--previous") ? try Data(contentsOf:URL(fileURLWithPath:value("--previous"))) : nil
+            let stream = try streamed(project,previous:previous)
+            try Task.checkCancellation()
+            try stream.bytes.write(to:URL(fileURLWithPath:out),options:.atomic)
+            return try format(streamSummary(stream))
+        case "flatten":
+            try validateFlags(after:2,values:["--out"],switches:[])
+            let data = try Data(contentsOf:URL(fileURLWithPath:arguments[1]))
+            guard StreamedOctree.isStreamed(data) else { throw StudioError("Choose an SVOB version 2 stream to flatten.") }
+            let out = try value("--out")
+            try EditLog.publish(StreamedOctree(data:data).flattened,to:URL(fileURLWithPath:out))
             return out
         case "inspect", "render":
             try validateFlags(after:2,values:command == "render" ? ["--out","--width"] : [],
@@ -456,12 +550,17 @@ public enum Engine {
                 return try format(["format":"SVOE","version":1,"target_crc32":log.targetCRC,"target_bytes":log.targetBytes,
                                    "edit_count":log.edits.count,"records":records])
             }
-            let tree = try Octree(data: Data(contentsOf:input))
+            let raw = try Data(contentsOf:input)
+            let tree = try Octree.reading(raw)
             if command == "inspect" {
-                let object: [String:Any] = ["version":1, "depth":tree.depth, "nodes":tree.nodes, "nodes_per_level":tree.levelCounts,
+                var object: [String:Any] = ["version":1, "depth":tree.depth, "nodes":tree.nodes, "nodes_per_level":tree.levelCounts,
                                             "voxels":tree.leaves, "chunks":tree.chunks, "voxel_size_m":tree.cell,
                                             "bytes_per_voxel":Double(tree.bytes.count) / Double(tree.leaves),
                                             "origin_m":[tree.origin.x,tree.origin.y,tree.origin.z]]
+                if StreamedOctree.isStreamed(raw) {
+                    object.merge(streamSummary(try StreamedOctree(data:raw))) { _,new in new }
+                    object["bytes_per_voxel"] = Double(raw.count) / Double(tree.leaves)
+                }
                 return try format(object.merging(tree.terrainMetadata) { old,_ in old })
             }
             let out = try destination()

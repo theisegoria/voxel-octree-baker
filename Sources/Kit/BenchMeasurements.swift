@@ -23,6 +23,17 @@ extension StudioBench {
                                         threshold:key == "missed_triangle_hits" ? 0 : nil))
             }
         }
+        if gate == "cpu" {
+            // Half-centimetre cells give a depth-eight tree with separate chunks.
+            var fine = Project()
+            fine["cell"] = 0.5
+            let single = try Octree.encode(Engine.grid(fine,preview:false))
+            fine.partitioned = true
+            let began = DispatchTime.now().uptimeNanoseconds
+            let split = try PartitionedBake.data(fine).0
+            rows.append(BenchMetric("voxel.aqueduct5mm.partitioned",elapsed(began),"ms"))
+            rows.append(BenchMetric("voxel.aqueduct5mm.partitioned_mismatch",split == single ? 0 : 1,"files",threshold:0))
+        }
         return (rows,0)
     }
 }

@@ -145,6 +145,15 @@ enum Solid {
         return groups.keys.sorted().compactMap { groups[$0] }
     }
 
+    /// One nominal interior record per closed shell, in fill order. A span
+    /// still takes 62% of its own entry face, so a shell with several base
+    /// colours can hold interior cells that differ from its record.
+    static func interiorMaterials(_ source: [Triangle]) throws -> [[UInt8]] {
+        try components(source).compactMap { group in
+            group.first.map { Surface(color:source[$0].color * 0.62, normal:V3(0,0,-1)).bytes }
+        }
+    }
+
     static func fill(_ source: [Triangle], scale: Float, origin: V3, cell: Float, side: Int,
                      cells: inout [Int:Surface], edits: [VolumeEdit]) throws -> SolidStats {
         try VolumeEdit.validate(edits)

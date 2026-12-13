@@ -4,7 +4,7 @@ The first solid authoring preview keeps [SVOB version 1](Engine.md) as a read-on
 
 An editable `.svoproject` stores an optional Boolean `solid` and up to 128 ordered `edits`. Each edit stores `operation`, `center` (three numbers in scaled world metres) and `radius` in metres (half-extent for boxes). A capsule uses `center` and `end` for the centres of its two caps. For additions and colour paint, an optional `material` selects amber, slate or chalk. Absent material keeps the original amber default. Leaving `solid` and `edits` out reproduces the original project bytes. Disabled solid mode retains edits but does not apply them. Keep the source project for later edits. Older tools ignore these optional fields and would re-export a shell.
 
-Optional [SVOE v1 logs](#binary-edit-logs) carry ordered operations separately from the recipe. SVOB v2 flags, interior tables and copy-on-write chunk versions remain future work. The editor can reuse the current ray preview for appended attribute strokes. Export rebuilds the full tree from the source and ordered operations before writing the completed snapshot atomically.
+Optional [SVOE v1 logs](#binary-edit-logs) carry ordered operations separately from the recipe. The optional [SVOB version 2 stream](#svob-version-2-streaming-layout) adds a solid flag, an interior material table and per-chunk versions for hosts that update chunks. It is never written by default. The editor can reuse the current ray preview for appended attribute strokes. Export rebuilds the full tree from the source and ordered operations before writing the completed snapshot atomically.
 
 ## Reproduce a bake
 
@@ -47,7 +47,7 @@ Use `recipe` with the same edits and a fresh `.svoproject` path to keep editing.
 
 The app uses this path when edits extend the same ray-view recipe with paint alone. Undo, a changed mesh, modified grid controls, cuts and additions still rebuild from the source. The mesh preview uses a coarser grid. For both paths the capsule test minimises segment-to-cell-box squared distance on the intervals between the six box planes. This covers oblique crossings and tangencies. Exposed cut faces point toward the nearest point on the segment.
 
-`written_chunks` counts distinct leaf chunks receiving changes. `leaf_writes` counts changed leaves per stroke, so two channels on the same leaf may count twice. The directory has one root chunk for trees up to depth six. Deeper trees group leaves under depth-five prefixes. The patch path still copies the whole byte buffer and the viewer uploads a whole buffer. It provides no mutable file or versioned streaming protocol.
+`written_chunks` counts distinct leaf chunks receiving changes. `leaf_writes` counts changed leaves per stroke, so two channels on the same leaf may count twice. The directory has one root chunk for trees up to depth six. Deeper trees group leaves under depth-five prefixes. The patch path still copies the whole byte buffer and the viewer uploads a whole buffer. It provides no mutable file. Publish chunk versions with the separate [version 2 stream](#svob-version-2-streaming-layout).
 
 ## Portable scene recipes
 
@@ -176,7 +176,7 @@ Centres are finite and limited to ±4 × 10¹² metres per axis. Size must be po
 - Use a triangulated, watertight mesh with exactly two incident triangles per undirected edge. Vertex positions are welded by exact coordinate equality after import. Open, non-manifold and degenerate inputs fail explicit solid requests. Disable **Solid interiors** to bake a surface. Edge pairing alone cannot detect every self-intersection or a non-manifold vertex.
 - A positive-Z scan through XY cell centres pairs crossings within each edge-connected shell. Half-open projected triangle edges assign a shared diagonal to one face. Independent shells combine by union. A separate nested shell will not create a cavity. Original surface attributes win. Interiors take 62% of the entry face’s base colour and a placeholder negative-Z normal. Cut faces use the shape’s inward normal.
 - Sphere, capsule and axis-aligned cube operations touch cells whose boxes overlap the primitive, including tangencies. Cuts only remove occupied cells, additions populate empty cells with the selected material, and painting affects only existing cells. Operations outside the power-of-two root have no effect. The preview uses its own coarser grid, so inspect the full ray view before export. An entirely empty result is rejected.
-- The baker limits total occupancy to two million leaves, projected crossings to four million per component and combined fill spans and edit candidates to 75 million. It still applies the original triangle test budget. Raise cell size or split large scenes. GPU fill, signed distance brick edits, custom material definitions, dynamic host updates and incremental topology rebuilds remain open.
+- The baker limits total occupancy to two million leaves, projected crossings to four million per component and combined fill spans and edit candidates to 75 million. It still applies the original triangle test budget. Raise cell size or split large scenes. GPU fill, signed distance brick edits, custom material definitions and incremental topology rebuilds remain open. A host can pick up changed chunks from a [version 2 stream](#svob-version-2-streaming-layout), which is still published from a full rebuild.
 
 ## Reference checks
 
@@ -199,6 +199,105 @@ Build the Release CLI, then run `python3 script/measure_edits.py`. Set `SVO_META
 The first two columns time separate phases inside `repaint` and exclude file publication. The last three include process startup, geometry construction, editing, encoding and disk output. Metal accelerates the initial triangle pass only. Solid fill and all brush operations run on CPU. CPU and Metal-assisted cuts matched byte for byte in these trials. The local phase is relevant to a cached editor preview. It cannot predict display refresh or total command time.
 
 The 2 cm aqueduct had 16,198 surface and 12,356 interior cells. The 48 × 48 comparison missed zero source hits. With solid mode off the aqueduct export and sample project matched their pre-change bytes. The Swift tests also cover add-back occupancy, paint, open and non-manifold failures, invalid edits, masked edits and read-only imports.
+
+## SVOB version 2 streaming layout
+
+Version 2 is optional. Every bake, export, edit log and refinement pair still reads and writes [version 1](Engine.md#svob-version-1), byte for byte as before. Only `svo-bake stream` and **Inspector → Export → Export Streaming Octree…** write version 2. The viewer, `inspect`, `render` and `stream` read both versions. Version 1 readers, including `Runtime/svo.hpp` and `Runtime/svo_stream.hpp`, reject a version 2 file at the version field. `svo-bake flatten` converts a stream back to the canonical version 1 bytes.
+
+A stream holds the same tree as version 1. It stores each chunk as one independent byte range with its own version and checksum, behind a directory at the front of the file. A host that already holds generation N can read the directory of generation N+1 and fetch only the chunks whose version changed.
+
+```sh
+swift build -j 3
+cli="$(swift build --show-bin-path)/svo-bake"
+mkdir -p build
+work="$(mktemp -d "$PWD/build/v2.XXXXXXXX")"
+"$cli" stream Examples/Cube.obj --solid --cell-cm 1.25 --json --out "$work/live.svo"
+"$cli" stream Examples/Cube.obj --solid --cell-cm 1.25 --edit cut-box,0.5,0.5,0.5,0.2 \
+    --previous "$work/live.svo" --json --out "$work/live.svo"
+"$cli" inspect "$work/live.svo" --json
+"$cli" flatten "$work/live.svo" --out "$work/flat.svo"
+./script/test_stream.sh
+```
+
+`stream` accepts any bake input and the usual bake options, or an existing `.svo` of either version. `--previous` names the last published stream of the same grid. The output may replace it. Publication writes a temporary file and renames it, so a reader sees the complete old file or the complete new one. The editor command treats a valid stream of the same grid at the chosen destination as the previous generation, and starts again at generation 1 otherwise. The bake behind a stream is still a full rebuild. Version 2 changes what is published, not how the tree is rebuilt.
+
+### Generations and chunk versions
+
+- A new stream has generation 1 and every entry has version 1.
+- With a previous stream, a chunk whose bytes are unchanged keeps its version and its bytes. A changed or new chunk takes the new generation as its version.
+- A depth-five block that lost all its cells keeps a directory entry with no payload. This explicitly empty entry takes the generation in which the block was emptied and stays until the block is occupied again.
+- The generation advances by one when any chunk, the solid flag or the material table changed. Republishing an unchanged scene returns the previous bytes.
+- The grid must match the previous stream in depth, cell size and origin, bit for bit. Otherwise start a new stream.
+
+### Header
+
+Integers are unsigned 32-bit little-endian. CRC-32 is the zlib convention used by SVOE. The header is 160 bytes. Offsets 12 through 43 and 56 through 127 have their version 1 meaning, including the optional [terrain provenance](#optional-terrain-provenance).
+
+| Offset | Meaning |
+|---:|---|
+| 0, 4, 8 | ASCII `SVOB`, version 2, header length 160 |
+| 12, 16, 20 | Tree depth, node count and attribute count over all live chunks |
+| 24 | Directory entry count, 1–65,536, including empty entries |
+| 28–43 | Cell size and origin as in version 1 |
+| 44, 48, 52 | Byte offsets of the directory (160), the interior material table and the first chunk |
+| 56–127 | Source triangle count and reserved bytes as in version 1 |
+| 128 | Flags. Bit 0 marks a snapshot baked with solid interiors. Other bits are zero |
+| 132 | Generation, starting at 1 |
+| 136 | Interior material count, 0–65,535. Nonzero only with the solid flag |
+| 140 | Live chunk count |
+| 144 | File byte count |
+| 148 | CRC-32 of the directory and material table |
+| 152 | Reserved, zero |
+| 156 | CRC-32 of header bytes 0 through 155 |
+
+### Directory, materials and chunks
+
+Each directory entry is 32 bytes. Entry zero is the resident chunk with prefix 0 and level 0. It is always live. Later entries have level 5 and strictly increasing Morton prefixes below 32,768. A tree of depth six or less has only the resident entry.
+
+| Entry offset | Meaning |
+|---:|---|
+| 0, 4 | Morton prefix and level |
+| 8 | Version, from 1 to the header generation |
+| 12 | Byte offset of the chunk, or 0 for an empty entry |
+| 16, 20 | Node count and attribute count. Both are 0 for an empty entry |
+| 24 | CRC-32 of the chunk bytes, or 0 for an empty entry |
+| 28 | Reserved, zero |
+
+The material table follows the directory. It holds one 8-byte attribute record per closed source shell, in the order the fill processes shells, which is by lowest source triangle. Each record is 62% of that triangle's base colour with the placeholder negative-Z normal. It is the nominal interior material of the shell. A fill span still takes its colour from its own entry face, so a shell with several base colours can contain interior cells that differ from its record. Surface bakes, terrain and version 1 input have an empty table.
+
+Live chunks follow in directory order with no gaps. A chunk is its 8-byte nodes followed by its 8-byte attributes, in version 1 order. Child indices are relative to the chunk.
+
+- In the resident chunk, nodes above level five index nodes of the resident chunk. A level-five node keeps its occupancy mask and stores zero as its index. Find its subtree by Morton prefix in the directory. That subtree must be live.
+- In a subtree chunk, the children of the level-five node start at node 0. Inner nodes index nodes of the chunk. Nodes at the last level index attributes of the chunk.
+- With depth six or less, the last-level nodes of the resident chunk index its own attributes.
+
+The Swift reader checks both header checksums, every chunk checksum, the packing, the ordering, that every index stays inside its chunk and that every level-five node has a live subtree. It then rebuilds the version 1 layout and runs the full version 1 validation.
+
+### Portable reader
+
+`svo::chunk_stream` in `Runtime/svo_chunks.hpp` reads a stream from a local file. It keeps the header, directory, material table and resident chunk, plus one replaceable subtree chunk, inside a byte budget that defaults to 8 MiB. It checks each chunk checksum on load. `entry(i)` and `find(prefix)` expose versions and empty entries so a host can compare two generations. A reader keeps its file open and continues to serve the old generation after the path is replaced by a rename.
+
+```cpp
+#include "svo_chunks.hpp"
+
+std::size_t changed(svo::chunk_stream& held, const std::filesystem::path& path) {
+    svo::chunk_stream next(path);
+    std::size_t count = 0;
+    for (std::uint32_t i = 1; i < next.entries(); ++i) {
+        const auto slot = held.find(next.entry(i).prefix);
+        if (!slot || held.entry(*slot).version != next.entry(i).version) ++count;
+    }
+    return count;
+}
+```
+
+### Measurements
+
+`script/test_stream.sh` and the [Swift tests](../Tests/KitTests/StreamTests.swift) use the one-metre cube with solid interiors at 1.25 cm, a depth-seven tree of 531,441 cells in 9,262 chunks. Version 1 took 5,112,064 bytes and the first stream 5,186,192 bytes, 1.4% more. Cutting a 40 cm box from the centre published generation 2 with 495,504 cells. Of 9,261 subtree entries it kept 8,289 with identical bytes and version 1, rewrote 460 and left 512 explicitly empty. The resident chunk was rewritten because the occupancy masks above the emptied blocks changed. Flattening each generation reproduced the direct version 1 bake byte for byte. Adding the box back in the Swift test gave every emptied block a live entry at the new generation.
+
+The portable check compared all 2,097,152 coordinates of each cube generation and of the 5 cm Crater terrain, and all 262,144 of the root-only aqueduct, against the version 1 reader. It replaced the live stream by rename half way through a scan. The open reader finished and repeated the old generation without a mismatch, and a new reader saw generation 2. The Swift tests also reject ten single-byte corruptions and eleven structurally inconsistent files whose checksums were recomputed.
+
+**Limits.** A stream is limited to 4 GiB. The baker still rebuilds the whole tree before publishing, and the viewer still uploads a whole tree. Studio Link, edit logs and the refinement pair remain bound to version 1 snapshots. The stream has no per-chunk compression, authentication or partial-file transport of its own. A host that skips generations must compare the whole directory.
 
 ## Optional terrain provenance
 

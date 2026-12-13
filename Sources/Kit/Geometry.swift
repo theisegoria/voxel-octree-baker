@@ -127,6 +127,67 @@ struct Surface {
     }
 }
 
+/// Grid placement and per-triangle candidate bounds. The single-pass and
+/// partitioned bakers share this arithmetic so their cells agree bit for bit.
+struct GridFrame {
+    struct Candidate {
+        let xs: ClosedRange<Int>
+        let ys: ClosedRange<Int>
+        let zs: ClosedRange<Int>
+        let test: BoxTest
+        let sample: Surface
+        var count: Int { xs.count * ys.count * zs.count }
+    }
+    let depth: Int
+    let base: V3
+    let cell: Float
+    let scale: Float
+    var maxCoord: Int { (1 << depth) - 1 }
+
+    init(_ source: [Triangle], size requested: Float, limit: Int, scale: Float, fit: Bool) throws {
+        guard let first = source.first else { throw StudioError("No triangle geometry in this scene.") }
+        var low = first.a, high = low
+        for tri in source {
+            for point in [tri.a,tri.b,tri.c] {
+                guard simd_reduce_max(simd_abs(point)) <= 1e12, point.x.isFinite, point.y.isFinite, point.z.isFinite else {
+                    throw StudioError("Scene contains invalid coordinates.")
+                }
+                low = simd_min(low, point)
+                high = simd_max(high, point)
+            }
+        }
+        let extent = simd_reduce_max(high - low) * scale
+        let cell = fit ? max(requested, extent / Float(limit - 2)) : requested
+        guard extent / cell <= Float(limit - 1) else {
+            throw StudioError("Scene exceeds \(limit) cells per axis. Increase the cell size, reduce the source scale or enable Fit.")
+        }
+        base = low * scale - V3(repeating: cell * 0.5)
+        var depth = 1
+        while Float(1 << depth) < extent / cell + 1 { depth += 1 }
+        self.depth = depth
+        self.cell = cell
+        self.scale = scale
+    }
+
+    /// Nil for a degenerate triangle, which contributes no cells and no budget.
+    func candidate(_ tri: Triangle) -> Candidate? {
+        let maxCoord = maxCoord
+        let a = (tri.a * scale - base) / cell
+        let b = (tri.b * scale - base) / cell
+        let c = (tri.c * scale - base) / cell
+        let n = simd_cross(b-a,c-a)
+        if simd_length_squared(n) < 1e-16 { return nil }
+        let minCorner = simd_min(a,simd_min(b,c)) - V3(repeating: 0.00005)
+        let maxCorner = simd_max(a,simd_max(b,c)) + V3(repeating: 0.00005)
+        func bounds(_ k: Int) -> ClosedRange<Int> {
+            let l = min(maxCoord,max(0,Int(floor(minCorner[k]))))
+            return l...min(maxCoord,max(l,Int(floor(maxCorner[k]))))
+        }
+        return Candidate(xs: bounds(0), ys: bounds(1), zs: bounds(2), test: BoxTest(a,b,c),
+                         sample: Surface(color: tri.color, normal: simd_normalize(n)))
+    }
+}
+
 struct Grid {
     let depth: Int
     let origin: V3
@@ -168,45 +229,16 @@ struct Grid {
             throw StudioError("Triangle refinement requires a CPU surface bake with at most one million triangles.")
         }
         var faces = [Int:[UInt32]](), references = 0
-        guard let first = source.first else { throw StudioError("No triangle geometry in this scene.") }
-        var low = first.a, high = low
-        for tri in source {
-            for point in [tri.a,tri.b,tri.c] {
-                guard simd_reduce_max(simd_abs(point)) <= 1e12, point.x.isFinite, point.y.isFinite, point.z.isFinite else {
-                    throw StudioError("Scene contains invalid coordinates.")
-                }
-                low = simd_min(low, point)
-                high = simd_max(high, point)
-            }
-        }
-        let extent = simd_reduce_max(high - low) * scale
-        let cell = fit ? max(requested, extent / Float(limit - 2)) : requested
-        guard extent / cell <= Float(limit - 1) else {
-            throw StudioError("Scene exceeds \(limit) cells per axis. Increase the cell size, reduce the source scale or enable Fit.")
-        }
-        let base = low * scale - V3(repeating: cell * 0.5)
-        var depth = 1
-        while Float(1 << depth) < extent / cell + 1 { depth += 1 }
-        let maxCoord = (1 << depth) - 1
+        let frame = try GridFrame(source, size: requested, limit: limit, scale: scale, fit: fit)
+        let base = frame.base, cell = frame.cell, depth = frame.depth
         var result = [Int: Surface](), budget = 75_000_000
         let voxelizer = metal ? try MetalVoxelizer(library) : nil
         for (index, tri) in source.enumerated() {
             if index % 256 == 0 { try Task.checkCancellation() }
-            let a = (tri.a * scale - base) / cell
-            let b = (tri.b * scale - base) / cell
-            let c = (tri.c * scale - base) / cell
-            let n = simd_cross(b-a,c-a)
-            if simd_length_squared(n) < 1e-16 { continue }
-            let sample = Surface(color: tri.color, normal: simd_normalize(n))
-            let minCorner = simd_min(a,simd_min(b,c)) - V3(repeating: 0.00005)
-            let maxCorner = simd_max(a,simd_max(b,c)) + V3(repeating: 0.00005)
-            let test = BoxTest(a,b,c)
-            func bounds(_ k: Int) -> ClosedRange<Int> {
-                let l = min(maxCoord,max(0,Int(floor(minCorner[k]))))
-                return l...min(maxCoord,max(l,Int(floor(maxCorner[k]))))
-            }
-            let xs = bounds(0), ys = bounds(1), zs = bounds(2)
-            budget -= xs.count * ys.count * zs.count
+            guard let item = frame.candidate(tri) else { continue }
+            let sample = item.sample, test = item.test
+            let xs = item.xs, ys = item.ys, zs = item.zs
+            budget -= item.count
             guard budget >= 0 else { throw StudioError("Triangle bounds exceed the bake budget. Use larger cells or split the scene.") }
             if let voxelizer {
                 try voxelizer.append(xs, ys, zs, test: test, sample: sample, cells: &result)

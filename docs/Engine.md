@@ -16,7 +16,7 @@ Use a self-contained glTF 2.0 file or a UTF-8 Wavefront OBJ. The glTF reader app
 
 Coordinates are in metres with Y up. The **Shaded** view shows surface colors. **Level** shows discrete near-to-far distance bands calibrated to the tree depth. All leaves in this file version have the same depth. **Normal** decodes the octahedral surface normals. **Chunks** assigns colors to the depth-five Morton prefixes, with a single cyan color for a root-only file. The GPU renderer keeps all chunks resident.
 
-Enable **Fly** to switch to a perspective camera. Drag or use the arrow keys to turn. W and S move along the view direction, A and D strafe, Q and E move vertically, and Shift increases the step size. Double-click to return to the initial view. Select **Mesh** to edit cutaway depth and cell separation, with a preview limited to 40 cells per axis. Cutaway and cell separation affect the preview only. Export uses the requested resolution. Fit allows a larger effective step for scenes exceeding 1024 cells per axis. A single bake is bounded to two million occupied cells and 75 million candidate box tests. For terrain from Terrain Studio, try 100 cm cells on a 65 × 65 or 257 × 257 map.
+Enable **Fly** to switch to a perspective camera. Drag or use the arrow keys to turn. W and S move along the view direction, A and D strafe, Q and E move vertically, and Shift increases the step size. Double-click to return to the initial view. Select **Mesh** to edit cutaway depth and cell separation, with a preview limited to 40 cells per axis. Cutaway and cell separation affect the preview only. Export uses the requested resolution. Fit allows a larger effective step for scenes exceeding 1024 cells per axis. A single-pass bake is bounded to two million occupied cells and 75 million candidate box tests. A [partitioned CPU bake](#partitioned-cpu-bakes) lifts both limits for surface shells. For terrain from Terrain Studio, try 100 cm cells on a 65 × 65 or 257 × 257 map.
 
 ## Optional solid authoring
 
@@ -62,7 +62,7 @@ Tests cover Morton round trips, an unbroken single-sheet surface, invalid file r
 
 ## File-backed runtime
 
-Use `svo::disk_tree` from `Runtime/svo_stream.hpp` for individual cell queries from a local file. The constructor accepts a path and a maximum payload size in bytes. The default budget is 8 MiB. The reader retains the header budget, directory and root levels plus one replaceable prefix subtree. If the next subtree would exceed the byte limit, it throws `std::length_error`. The measured byte count excludes allocator overhead, stream buffers and operating system caches. Queries return copies of the 8-byte attributes. Use a separate reader per thread.
+Use `svo::disk_tree` from `Runtime/svo_stream.hpp` for individual cell queries from a local file. The constructor accepts a path and a maximum payload size in bytes. The default budget is 8 MiB. The reader retains the header budget, directory and root levels plus one replaceable prefix subtree. If the next subtree would exceed the byte limit, it throws `std::length_error`. The measured byte count excludes allocator overhead, stream buffers and operating system caches. Queries return copies of the 8-byte attributes. Use a separate reader per thread. For the optional version 2 stream use `svo::chunk_stream` from `Runtime/svo_chunks.hpp`, described in the [format guide](SVO_FORMAT.md#svob-version-2-streaming-layout).
 
 ```sh
 clang++ -std=c++23 -Wall -Wextra -Werror -O2 Tests/Runtime/stream.cpp -o /tmp/svo-stream
@@ -101,7 +101,48 @@ The extended Release test on an Apple M5 checked 1,000 seeded scenes with coinci
 | Aqueduct at 2 cm | 16,198 | 0.976 ms | 1.172 ms |
 | Cube shell at 5 mm | 240,002 | 8.159 ms | 7.650 ms |
 
-The nine warm measurements alternate backend order and include surface construction, transfers and merging. They exclude file encoding, pipeline compilation and display. The CPU won on the smaller scene and Metal had a small advantage on the larger one. Device load affects these numbers. The two-million-cell and 75-million-candidate limits still apply. The planned 100-million-cell comparison needs a partitioned baker.
+The nine warm measurements alternate backend order and include surface construction, transfers and merging. They exclude file encoding, pipeline compilation and display. The CPU won on the smaller scene and Metal had a small advantage on the larger one. Device load affects these numbers. The two-million-cell and 75-million-candidate limits still apply to the Metal path. The [partitioned CPU baker](#partitioned-cpu-bakes) has baked a 96-million-cell scene. The Metal half of that comparison has not been run, because the Metal path is not partitioned.
+
+## Partitioned CPU bakes
+
+A surface shell above two million cells needs the partitioned baker. In the inspector, enable **Partitioned CPU bake** for an editable mesh. The optional `partitioned` Boolean is saved in the source project. Leaving it out reproduces the original project bytes. The CLI offers `--partitioned` for demo, bake, recipe and compare.
+
+```sh
+swift build -c release -j 3 --product svo-bake
+cli="$(swift build -c release --show-bin-path)/svo-bake"
+mkdir -p build
+"$cli" demo --cell-cm 0.5 --out build/single.svo
+"$cli" demo --cell-cm 0.5 --partitioned --out build/partitioned.svo
+cmp build/single.svo build/partitioned.svo
+"$cli" compare --cell-cm 0.5 --partitioned --json
+swift test -j 3 --filter partitioned
+```
+
+The baker places the grid with the single-pass arithmetic. It then bins each triangle into the depth-five Morton blocks its candidate bounds touch. A block is at most 32 cells per side. The blocks are baked one at a time in Morton order, with the triangles of a block visited in source order, so the last overlapping triangle still wins. Each block becomes one chunk of the [SVOB version 1](#svob-version-1) file. Chunk nodes and attributes go to two hidden temporary files beside the output. The resident levels are built last from the occupied block prefixes. The finished file is validated through a read-only mapping and then renamed over the destination. Temporary files are removed on success and on failure. Free disk space of about twice the output size is needed during the bake.
+
+The file format is unchanged and has no partition marker. A reader cannot tell which baker wrote a file. On every scene that fits the single-pass limits the two bakers must agree byte for byte. A tree of depth six or less is a single chunk and uses the single-pass baker directly.
+
+| Limit | Single pass | Partitioned |
+| --- | ---: | ---: |
+| Cells per axis | 1,024 | 1,024 |
+| Occupied cells | 2,000,000 | Bounded by the 4 GiB file |
+| Candidate box tests | 75,000,000 | 4,800,000,000 |
+| Triangle and block pairs | Not used | 64,000,000 |
+| Cells resident during the surface pass | All | 32,768 |
+
+The partitioned path covers CPU surface shells. It rejects Metal surface generation, solid interiors and edits, triangle refinement, terrain columns and baked input. The 1,024-cell axis limit comes from the ten-level tree and is not lifted. The ray preview and `compare` assemble the tree in memory and stop above 24 million leaves. Export from the Mesh view or with `svo-bake bake` for larger scenes. The viewer still keeps a whole opened file resident.
+
+The [regression tests](../Tests/KitTests/PartitionedTests.swift) compare 48 seeded scenes at depths six through ten, with faces that cross many blocks, coincident reversed faces, a degenerate face, a source scale and Fit. Every file matched the single-pass bytes and candidate count. A 600-cell cube is rejected by the single-pass baker. Its streamed tree held 2,160,002 leaves, and 60,000 sampled cells matched direct per-cell triangle tests for occupancy and attribute bytes.
+
+These Release measurements are from one Apple M5 with 24 GB, using `/usr/bin/time -l` on `svo-bake bake`. They include process startup, OBJ parsing, validation and disk output. The first row is the median of three runs and the others are single runs. Peak memory is the reported peak footprint. The scenes are a 10 m cube, and 30 nested cubes spaced 10 cm apart.
+
+| Scene | Occupied cells | File bytes | Single pass | Partitioned |
+| --- | ---: | ---: | ---: | ---: |
+| Cube, 560 cells per side | 1,881,602 | 20,110,736 | 0.67 s, 507 MB | 0.24 s, 11.9 MB |
+| Cube at 1 cm | 6,000,002 | 64,133,024 | Over the limit | 0.76 s, 17.7 MB |
+| 30 nested cubes at 1 cm | 96,132,060 | 1,024,304,864 | Over the limit | 14.14 s, 151 MB |
+
+The two files in the first row were identical. Most of the 151 MB in the last row is the validator's two per-node and per-leaf flag arrays. Mapped file pages raised the resident set to 411 MB. The single-pass default is unchanged. `bench --gate cpu` records `voxel.aqueduct5mm.partitioned` in milliseconds and `voxel.aqueduct5mm.partitioned_mismatch`, which must stay zero.
 
 ## Direct terrain columns
 

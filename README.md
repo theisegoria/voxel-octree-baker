@@ -24,11 +24,11 @@ Choose **Cut capsule** to carve between two endpoints. Try **Paint capsule** to 
 
 Use **Save Log** to write ordered edits separately and **Replay Log** to apply them to the original solid recipe. The [binary edit log guide](docs/SVO_FORMAT.md#binary-edit-logs) includes CLI append, base verification and a byte-for-byte replay check.
 
-The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, controls, measurements and limits. To reproduce the sphere and capsule cavities and test 100,000 rays per shape, run `./script/test_solids.sh`.
+The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, controls, measurements and limits. To reproduce the sphere and capsule cavities and test 100,000 rays per shape, run `./script/test_solids.sh`. For hosts that update chunks, `svo-bake stream` writes the optional [version 2 layout](docs/SVO_FORMAT.md#svob-version-2-streaming-layout) with per-chunk versions. Check it with `./script/test_stream.sh`.
 
 ## Metal baking
 
-Use **Metal surface bake** in the inspector or `svo-bake bake Examples/Cube.obj --gpu --out cube.svo`. Both paths produce the same SVOB format. The [comparison and repeatable timings](docs/Engine.md#metal-surface-voxelisation) explain when the CPU is faster.
+Use **Metal surface bake** in the inspector or `svo-bake bake Examples/Cube.obj --gpu --out cube.svo`. Both paths produce the same SVOB format. The [comparison and repeatable timings](docs/Engine.md#metal-surface-voxelisation) explain when the CPU is faster. For surfaces above two million cells add `--partitioned` or enable **Partitioned CPU bake**. The [partitioned baker](docs/Engine.md#partitioned-cpu-bakes) streams the same bytes with bounded memory.
 
 The native app and standalone Xcode CLI carry a precompiled coverage kernel. Try `svo-bake profile-surface --json` to check [first use and warm bakes](docs/Benchmarks.md#first-use-of-metal). SwiftPM compiles the same kernel from source at runtime.
 
@@ -100,7 +100,7 @@ To send an existing asset, substitute its path in `svo-bake link send Aqueduct.s
 
 Run `svo-bake bench` to record a local measurement. The [benchmark guide](docs/Benchmarks.md) explains how to compare measurements, combine histories and interpret alerts.
 
-Both gates measure the aqueduct surface build, exact SVOB file digest, bytes per occupied cell, and 128 × 128 depth comparisons against the triangle reference. The GPU gate uses the Metal surface backend. This single-shot command includes first-use costs. For warm medians see the [engine guide](docs/Engine.md#metal-surface-voxelisation).
+Both gates measure the aqueduct surface build, exact SVOB file digest, bytes per occupied cell, and 128 × 128 depth comparisons against the triangle reference. The GPU gate uses the Metal surface backend. The CPU gate also times a partitioned half-centimetre aqueduct bake and checks that its bytes match the single-pass bake. This single-shot command includes first-use costs. For warm medians see the [engine guide](docs/Engine.md#metal-surface-voxelisation).
 
 ## Verification
 

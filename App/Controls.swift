@@ -8,6 +8,7 @@ struct Controls: View {
     let mesh: Bool
     let canExport: Bool
     let exportPair: () -> Void
+    let exportStream: () -> Void
     @Environment(\.undoManager) private var undo
     var body: some View {
         VStack(spacing: 0) {
@@ -29,10 +30,18 @@ struct Controls: View {
                     Toggle("Metal surface bake", isOn: Binding(get: { document.project.metal == true }, set: { enabled in
                         var next = document.project
                         next.metal = enabled ? true : nil
+                        if enabled { next.partitioned = nil }
                         document.change(next, undo: undo, name: String(localized: "Change surface path"))
                     }))
                     Text("The GPU tests triangle coverage. The CPU resolves boundary cells and assigns attributes.")
                         .font(.caption).foregroundStyle(.secondary)
+                    Toggle("Partitioned CPU bake", isOn: Binding(get: { document.project.partitioned == true }, set: { enabled in
+                        var next = document.project
+                        next.partitioned = enabled ? true : nil
+                        document.change(next, undo: undo, name: String(localized: "Change surface path"))
+                    })).disabled(document.project.metal == true || document.project.solid == true)
+                    Text("Bakes one block of cells at a time and streams the export, for surfaces above two million cells. The file matches the single-pass bake.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     SolidControls(document:document)
                     ForEach(Engine.controls.filter { mesh || ($0.key != "gap" && $0.key != "clip") }) { control in
                         ParameterRow(control: control, document: document)
@@ -45,6 +54,9 @@ struct Controls: View {
                         .disabled(!canExport || document.project.metal == true || document.project.solid == true)
                     Text("For triangle hits, turn off Metal surface bake and Solid interiors. The extra file contains the source geometry. The viewer still shows voxel coverage.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    Button("Export Streaming Octree…",action:exportStream).disabled(!canExport)
+                    Text("Writes the optional version 2 layout with a version for every chunk. Older readers need the normal export.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                     Label("." + Engine.outputExtension, systemImage: "doc").font(.system(.caption, design: .monospaced))
                 }.padding(18)
@@ -56,6 +68,7 @@ struct Controls: View {
                     updated.values = Project().values
                     updated.solid = nil
                     updated.metal = nil
+                    updated.partitioned = nil
                     updated.edits = nil
                     if updated.isTerrain { updated["cell"] = 100; updated.terrainDigs = nil }
                     document.change(updated, undo: undo, name: "Reset Controls")
@@ -148,7 +161,10 @@ private struct SolidControls: View {
     var body: some View {
         VStack(alignment:.leading, spacing:9) {
             Toggle("Solid interiors",isOn:Binding(get: { document.project.solid == true }, set:{ enabled in
-                update("Solid interiors") { $0.solid = enabled ? true : nil }
+                update("Solid interiors") {
+                    $0.solid = enabled ? true : nil
+                    if enabled { $0.partitioned = nil }
+                }
             }))
             if document.project.solid == true {
                 Text("Closed meshes only. Edits use scaled world metres.").font(.caption).foregroundStyle(.secondary)

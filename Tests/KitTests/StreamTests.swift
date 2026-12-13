@@ -1,0 +1,198 @@
+import Foundation
+import Testing
+@testable import StudioKit
+
+private func cube(_ edits: [String] = [], cell: Double = 1) throws -> Project {
+    var project = Project()
+    project.input = try Data(contentsOf:URL(fileURLWithPath:#filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../Examples/Cube.obj"))
+    project.inputName = "Cube.obj"
+    project["cell"] = cell
+    project.solid = true
+    project.edits = try edits.map(VolumeEdit.parse)
+    return project
+}
+
+private func payload(_ stream: StreamedOctree, _ entry: StreamedOctree.Entry) -> Data {
+    stream.bytes.subdata(in:entry.offset..<(entry.offset+entry.byteCount))
+}
+
+@Test func streamRoundTripsEveryFixtureToVersionOneBytes() throws {
+    var solid = Project()
+    solid.solid = true
+    var fine = Project()
+    fine["cell"] = 0.5
+    var terrain = try TerrainSource.importing(URL(fileURLWithPath:#filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../Examples/Crater.terrain"),into:Project())
+    terrain["cell"] = 5
+    for (project,chunked) in [(Project(),false),(solid,false),(fine,true),(try cube(cell:1.25),true),(terrain,true)] {
+        let v1 = try Engine.baked(project).bytes
+        let stream = try Engine.streamed(project)
+        #expect(stream.flattened == v1)
+        #expect(try Octree.reading(stream.bytes).bytes == v1)
+        #expect(stream.generation == 1 && stream.entries.allSatisfy { $0.version == 1 && !$0.isEmpty })
+        #expect((stream.entries.count > 1) == chunked)
+        #expect(stream.solid == (project.solid == true))
+        #expect(stream.materials.count == (project.solid == true ? (project.input == nil ? 26 : 1) : 0))
+        // Republishing an unchanged scene returns the same bytes and generation.
+        #expect(try Engine.streamed(project,previous:stream.bytes).bytes == stream.bytes)
+        // Every default writer still produces version 1.
+        #expect(!StreamedOctree.isStreamed(v1))
+        #expect(throws:StudioError.self) { try Octree(data:stream.bytes) }
+    }
+}
+
+@Test func streamKeepsUntouchedChunksAndMarksEmptiedOnes() throws {
+    let base = try Engine.streamed(cube())
+    // Paint near one corner, then a cut that removes whole blocks, then an addition that restores them.
+    let nick = try Engine.streamed(cube(["paint,0.06,0.06,0.06,0.03,chalk"]),previous:base.bytes)
+    #expect(nick.generation == 2)
+    let before = Dictionary(uniqueKeysWithValues:base.entries.dropFirst().map { ($0.prefix,$0) })
+    var kept = 0, rewritten = 0
+    for entry in nick.entries.dropFirst() {
+        let old = try #require(before[entry.prefix])
+        if entry.version == 1 {
+            kept += 1
+            #expect(payload(nick,entry) == payload(base,old) && entry.crc == old.crc)
+        } else {
+            rewritten += 1
+            #expect(entry.version == 2 && payload(nick,entry) != payload(base,old))
+        }
+    }
+    #expect(rewritten > 0 && kept > rewritten * 20 && nick.entries.count == base.entries.count)
+    #expect(nick.flattened == (try Engine.baked(cube(["paint,0.06,0.06,0.06,0.03,chalk"])).bytes))
+
+    let hole = ["paint,0.06,0.06,0.06,0.03,chalk","cut-box,0.5,0.5,0.5,0.2"]
+    let emptied = try Engine.streamed(cube(hole),previous:nick.bytes)
+    let tombstones = emptied.entries.filter(\.isEmpty)
+    #expect(emptied.generation == 3 && !tombstones.isEmpty)
+    #expect(tombstones.allSatisfy { $0.version == 3 && $0.offset == 0 && $0.crc == 0 && before[$0.prefix] != nil })
+    #expect(emptied.entries.count == base.entries.count)
+    #expect(emptied.flattened == (try Engine.baked(cube(hole)).bytes))
+    #expect(try Octree(data:emptied.flattened).chunks == emptied.entries.count - tombstones.count)
+    // The corner chunks painted in generation two are untouched by the central cut.
+    #expect(emptied.entries.contains { $0.version == 2 } && emptied.entries.contains { $0.version == 1 && $0.level == 5 })
+
+    let restored = try Engine.streamed(cube(hole+["add-box,0.5,0.5,0.5,0.2,slate"]),previous:emptied.bytes)
+    #expect(restored.generation == 4 && restored.entries.filter(\.isEmpty).isEmpty)
+    for prefix in tombstones.map(\.prefix) {
+        #expect(restored.entries.first { $0.prefix == prefix && $0.level == 5 }?.version == 4)
+    }
+    // A stale tombstone keeps the generation in which its block was emptied.
+    let later = try Engine.streamed(cube(hole+["paint,0.06,0.9,0.9,0.05,chalk"]),previous:emptied.bytes)
+    #expect(later.generation == 4 && later.entries.filter(\.isEmpty).allSatisfy { $0.version == 3 })
+    #expect(throws:StudioError.self) { try Engine.streamed(cube(cell:2),previous:base.bytes) }
+    #expect(try Engine.streamed(cube(cell:2),previous:base.bytes,restartOnNewGrid:true).generation == 1)
+}
+
+@Test func streamRejectsDamageAndInconsistentDirectories() throws {
+    let stream = try Engine.streamed(cube(["cut-box,0.5,0.5,0.5,0.2"],cell:1.25),previous:Engine.streamed(cube(cell:1.25)).bytes)
+    let good = stream.bytes
+    #expect(!stream.entries.filter(\.isEmpty).isEmpty)
+    func word(_ data: Data, _ at: Int) -> UInt32 { data.subdata(in:at..<(at+4)).withUnsafeBytes { $0.loadUnaligned(as:UInt32.self) } }
+    func sealed(_ edit: (inout Data) -> Void) -> Data {
+        var data = good
+        edit(&data)
+        // Recompute both header checksums so only the structural checks can object.
+        let table = Int(word(data,52))
+        var middle = EditLog.checksum(data.subdata(in:160..<table)).littleEndian
+        data.replaceSubrange(148..<152,with:Data(bytes:&middle,count:4))
+        var head = EditLog.checksum(data.prefix(156)).littleEndian
+        data.replaceSubrange(156..<160,with:Data(bytes:&head,count:4))
+        return data
+    }
+    #expect(try StreamedOctree(data:sealed { _ in }).bytes == good)
+    for offset in [5,13,29,130,133,150,161,200,good.count-1,good.count-9] {
+        var data = good
+        data[offset] ^= 0x40
+        #expect(throws:StudioError.self) { try StreamedOctree(data:data) }
+    }
+    #expect(throws:StudioError.self) { try StreamedOctree(data:good.dropLast()) }
+    #expect(throws:StudioError.self) { try StreamedOctree(data:good+Data([0])) }
+    let lastLive = stream.entries.indices.last { !stream.entries[$0].isEmpty && $0 > 0 }
+    let firstEmpty = stream.entries.firstIndex(where:\.isEmpty)
+    let live = try #require(lastLive), empty = try #require(firstEmpty)
+    let cases: [(inout Data) -> Void] = [
+        { $0[128] = 3 },                                   // unknown flag
+        { $0[132] = 0 },                                   // generation zero
+        { $0[160 + live*32 + 8] = 9 },                     // version after the generation
+        { $0[160 + live*32 + 4] = 4 },                     // wrong chunk level
+        { $0[160 + live*32 + 12] ^= 8 },                   // offset breaks the packing
+        { $0[160 + empty*32 + 24] = 1 },                   // checksum on an empty entry
+        { $0[160 + 32] = 0xff; $0[160 + 33] = 0x7f },      // prefixes out of order
+        { $0[160 + live*32 + 28] = 1 },                    // reserved word
+        { $0[160 + 16] ^= 1 },                             // resident node count
+    ]
+    for edit in cases { #expect(throws:StudioError.self) { try StreamedOctree(data:sealed(edit)) } }
+    // A resident link must stay zero, and a chunk index must stay inside its chunk.
+    let root = stream.entries[0], chunk = stream.entries[live]
+    var patched = good
+    var links = 0
+    for at in stride(from:root.offset,to:root.offset+root.nodes*8,by:8) where word(good,at+4) == 0 && at > root.offset {
+        patched[at+4] = 1
+        links += 1
+        break
+    }
+    #expect(links == 1)
+    func resealed(_ data: Data, _ index: Int) -> Data {
+        let entry = stream.entries[index]
+        return sealed { out in
+            out = data
+            var crc = EditLog.checksum(data.subdata(in:entry.offset..<(entry.offset+entry.byteCount))).littleEndian
+            out.replaceSubrange((160+index*32+24)..<(160+index*32+28),with:Data(bytes:&crc,count:4))
+        }
+    }
+    #expect(throws:StudioError.self) { try StreamedOctree(data:resealed(patched,0)) }
+    var escaped = good
+    escaped[chunk.offset+6] = 0x7f
+    #expect(throws:StudioError.self) { try StreamedOctree(data:resealed(escaped,live)) }
+}
+
+@Test func streamCommandsPublishFlattenAndInspect() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("stream-"+UUID().uuidString)
+    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
+    defer { try? FileManager.default.removeItem(at:folder) }
+    func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
+    func json(_ arguments: [String]) throws -> [String:Any] {
+        try #require(JSONSerialization.jsonObject(with:Data(Engine.run(arguments+["--json"]).utf8)) as? [String:Any])
+    }
+    try cube().input?.write(to:URL(fileURLWithPath:path("Cube.obj")))
+    let options = ["--solid","--cell-cm","1.25"]
+    let first = try json(["stream",path("Cube.obj")]+options+["--out",path("live.svo")])
+    #expect(first["generation"] as? Int == 1 && first["version"] as? Int == 2 && first["solid"] as? Bool == true)
+    #expect(first["interior_materials"] as? Int == 1 && first["empty_entries"] as? Int == 0)
+    let old = try Data(contentsOf:URL(fileURLWithPath:path("live.svo")))
+    // Publish the next generation over the same path.
+    let second = try json(["stream",path("Cube.obj")]+options+["--edit","cut-box,0.5,0.5,0.5,0.2",
+                           "--previous",path("live.svo"),"--out",path("live.svo")])
+    #expect(second["generation"] as? Int == 2)
+    #expect(try #require(second["emptied_at_generation"] as? Int) > 0)
+    let rewritten = try #require(second["chunks_at_generation"] as? Int), total = try #require(second["chunks"] as? Int)
+    #expect(rewritten < total)
+    _ = try Engine.run(["bake",path("Cube.obj")]+options+["--edit","cut-box,0.5,0.5,0.5,0.2","--out",path("direct.svo")])
+    _ = try Engine.run(["flatten",path("live.svo"),"--out",path("flat.svo")])
+    let direct = try Data(contentsOf:URL(fileURLWithPath:path("direct.svo")))
+    #expect(try Data(contentsOf:URL(fileURLWithPath:path("flat.svo"))) == direct)
+    #expect(throws:StudioError.self) { try Engine.run(["flatten",path("direct.svo"),"--out",path("again.svo")]) }
+    #expect(throws:StudioError.self) { try Engine.run(["flatten",path("live.svo"),"--out",path("flat.svo")]) }
+    let report = try json(["inspect",path("live.svo")]), plain = try json(["inspect",path("direct.svo")])
+    #expect(report["version"] as? Int == 2 && plain["version"] as? Int == 1 && plain["generation"] == nil)
+    #expect(report["voxels"] as? Int == plain["voxels"] as? Int && report["nodes"] as? Int == plain["nodes"] as? Int)
+    // A stream can be re-streamed, imported and exported as the same bytes.
+    let again = try json(["stream",path("live.svo"),"--out",path("copy.svo")])
+    #expect(again["generation"] as? Int == 1 && again["solid"] as? Bool == true)
+    let live = try Data(contentsOf:URL(fileURLWithPath:path("live.svo")))
+    let imported = try Engine.importing(live,named:"live.svo",into:Project())
+    try Engine.export(imported,to:URL(fileURLWithPath:path("exported.svo")))
+    #expect(try Data(contentsOf:URL(fileURLWithPath:path("exported.svo"))) == live)
+    #expect(try Engine.baked(imported).bytes == direct)
+    // The editor export continues a stream already at the destination, or starts over on a new grid.
+    let url = URL(fileURLWithPath:path("editor.svo"))
+    #expect(try Engine.exportStream(cube(cell:1.25),to:url) == 1)
+    #expect(try Engine.exportStream(cube(["cut-box,0.5,0.5,0.5,0.2"],cell:1.25),to:url) == 2)
+    #expect(try Data(contentsOf:url) == live)
+    #expect(try Engine.exportStream(cube(cell:5),to:url) == 1)
+    try direct.write(to:url)
+    #expect(try Engine.exportStream(cube(cell:1.25),to:url) == 1)
+    #expect(try Data(contentsOf:url) == old)
+}

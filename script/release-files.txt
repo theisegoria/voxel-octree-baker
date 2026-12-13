@@ -18,10 +18,12 @@ Resources/IconArtwork/Previews/Default-128.png
 Runtime/studiolink.h
 Runtime/svo.hpp
 Runtime/svo_cast.metal
+Runtime/svo_chunks.hpp
 Runtime/svo_refine.hpp
 Runtime/svo_stream.hpp
 THIRD_PARTY_NOTICES.md
 Tests/Runtime/check.cpp
+Tests/Runtime/chunks.cpp
 Tests/Runtime/refine.cpp
 Tests/Runtime/solid.cpp
 Tests/Runtime/stream.cpp

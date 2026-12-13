@@ -30,6 +30,8 @@ public struct Project: Codable, Sendable, Equatable {
     public var values: [String: Double]
     public var solid: Bool?
     public var metal: Bool?
+    /// Bake the CPU surface in spatial partitions. Absent keeps the single-pass baker.
+    public var partitioned: Bool?
     public var edits: [VolumeEdit]?
     var terrain: TerrainSource?
     public var terrainDigs: [TerrainDig]?

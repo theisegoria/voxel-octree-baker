@@ -5,18 +5,19 @@ struct DepthComparison {
     static func run(_ project: Project, width: Int, refine: Bool = false) throws -> [String:Any] {
         guard !project.isOctree else { throw StudioError("Compare requires the original triangle scene or project.") }
         let source = try Triangle.scene(project)
-        let grid = try Grid(source,size:Float(project["cell"]) / 100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5,
+        let partitioned = project.partitioned == true ? try PartitionedBake.data(project) : nil
+        let grid = partitioned == nil ? try Grid(source,size:Float(project["cell"]) / 100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5,
                             solid:project.solid == true, edits:project.edits ?? [], metal:project.metal == true,
-                            retainFaces:refine)
-        let tree = try Octree(data:Octree.encode(grid))
+                            retainFaces:refine) : nil
+        let tree = try Octree(data:partitioned?.0 ?? grid.map(Octree.encode) ?? Data())
         let side = Float(1 << tree.depth)
         let step = side / Float(width)
         var reference = [Float](repeating:.infinity,count:width * width)
         let scale = Float(project["scale"])
-        let companion = refine ? try RefinedScene.encode(tree:tree,grid:grid,faces:source,scale:scale) : nil
+        let companion = try grid.flatMap { refine ? try RefinedScene.encode(tree:tree,grid:$0,faces:source,scale:scale) : nil }
         let precise = try companion.map { try RefinedScene(snapshot:tree.bytes,refinement:$0) }
         func projected(_ p: V3) -> V3 {
-            let q = (p * scale - grid.origin) / grid.voxelSize
+            let q = (p * scale - tree.origin) / tree.cell
             return V3(q.x / step - 0.5,q.y / step - 0.5,q.z)
         }
         for face in source {
@@ -65,8 +66,15 @@ struct DepthComparison {
         errors.sort()
         var result: [String:Any] = ["rays":width*width,"matched_hits":common,"missed_triangle_hits":misses,
                                    "extra_voxel_hits":extra,"cell_m":tree.cell,"axis":"+Z"]
-        result["surface_path"] = grid.gpuRechecks == nil ? "cpu" : "metal"
-        result["surface_candidates"] = grid.candidates
+        result["surface_path"] = partitioned != nil ? "cpu-partitioned" : (grid?.gpuRechecks == nil ? "cpu" : "metal")
+        result["surface_candidates"] = partitioned?.1.candidates ?? grid?.candidates ?? 0
+        if let report = partitioned?.1 {
+            result["partitions"] = report.partitions
+            result["partition_references"] = report.references
+            result["largest_partition_cells"] = report.largestPartition
+            result["occupied_cells"] = report.leaves
+            result["svob_bytes"] = report.bytes
+        }
         if let precise, let companion {
             result["refined_matched_hits"] = surfaceErrors.count
             result["refined_missed_triangle_hits"] = surfaceMisses
@@ -81,12 +89,12 @@ struct DepthComparison {
                 result["refined_max_absolute_depth_m"] = surfaceErrors.last
             }
         }
-        if let checked = grid.gpuRechecks {
+        if let grid, let checked = grid.gpuRechecks {
             result["metal_library"] = try MetalVoxelizer().startup.library
             result["metal_batches"] = grid.gpuBatches
             result["cpu_boundary_checks"] = checked
         }
-        if let stats = grid.solidStats {
+        if let grid, let stats = grid.solidStats {
             result["reference"] = "original_triangles"
             result["surface_cells"] = stats.shell
             result["interior_cells"] = stats.filled
