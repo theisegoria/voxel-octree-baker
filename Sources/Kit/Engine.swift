@@ -14,6 +14,7 @@ public enum Engine {
     public static let outputExtension = "svo"
     public static let help = """
       svo-bake demo [--solid] --out demo.svo
+      Surface path for bake, demo, compare and recipe: --gpu or --cpu (default CPU).
       svo-bake recipe <scene.obj|scene.gltf|source.svoproject> --solid [--edit cut,x,y,z,r] --out edited.svoproject
       Solid options for bake, demo, compare and recipe: --solid, repeatable --edit op,x,y,z,r in metres.
       Operations: cut, add, paint, cut-box, add-box. A box uses r as the half-extent.
@@ -26,7 +27,7 @@ public enum Engine {
     static func grid(_ project: Project, preview: Bool) throws -> Grid {
         try Grid(Triangle.scene(project), size: Float(project["cell"]) / 100,
                  limit: preview ? 40 : 1024, scale: Float(project["scale"]), fit: preview || project["fit"] > 0.5,
-                 solid: project.solid == true, edits: project.edits ?? [])
+                 solid: project.solid == true, edits: project.edits ?? [], metal: project.metal == true)
     }
 
     /// Decode the candidate before replacing the active document. A mesh may
@@ -53,6 +54,9 @@ public enum Engine {
                 ("Chunks", String(tree.chunks)),
                 ("Nodes",String(tree.nodes)), ("Bytes",String(tree.bytes.count))
             ]
+            if !project.isOctree {
+                metrics.append(("Surface path", project.metal == true ? "Metal" : "CPU"))
+            }
             if let stats {
                 metrics.append(("Interior cells", String(stats.filled)))
                 metrics.append(("Removed cells", String(stats.removed)))
@@ -107,6 +111,7 @@ public enum Engine {
             }
         }
         return Preview(mesh: mesh, metrics: [
+            ("Surface path", project.metal == true ? "Metal" : "CPU"),
             ("Source faces", "\(scene.triangles)"),
             ("Preview cells", "\(scene.cells.count)"),
             ("Preview step", String(format:"%.2f cm",scene.voxelSize * 100)),
@@ -162,6 +167,12 @@ public enum Engine {
             }
         }
         func applyGridOptions(_ project: inout Project) throws {
+            let gpu = arguments.contains("--gpu"), cpu = arguments.contains("--cpu")
+            guard !(gpu && cpu) else { throw StudioError("Choose either --gpu or --cpu.") }
+            if gpu || cpu {
+                guard !project.isOctree else { throw StudioError("A baked octree has no triangle surface to process.") }
+                project.metal = gpu ? true : nil
+            }
             if arguments.contains("--cell-cm") {
                 guard let cm = Double(try value("--cell-cm")), (0.5...100).contains(cm) else { throw StudioError(help) }
                 project["cell"] = cm
@@ -199,7 +210,7 @@ public enum Engine {
                 else { project.inputName = url.lastPathComponent; project.input = bytes }
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width","--edit"],switches:["--fit","--json","--solid"])
+                              values:["--cell-cm","--width","--edit"],switches:["--fit","--json","--solid","--gpu","--cpu"])
             try applyGridOptions(&project)
             let width = arguments.contains("--width") ? Int(try value("--width")) : 128
             guard let width, (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
@@ -216,7 +227,7 @@ public enum Engine {
                     project.input = bytes
                 }
             }
-            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit"],switches:["--fit","--solid"])
+            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit"],switches:["--fit","--solid","--gpu","--cpu"])
             try applyGridOptions(&project)
             let out = try destination()
             let url = URL(fileURLWithPath: out)

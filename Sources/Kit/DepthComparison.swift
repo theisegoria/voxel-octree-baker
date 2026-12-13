@@ -6,7 +6,7 @@ struct DepthComparison {
         guard !project.isOctree else { throw StudioError("Compare requires the original triangle scene or project.") }
         let source = try Triangle.scene(project)
         let grid = try Grid(source,size:Float(project["cell"]) / 100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5,
-                            solid:project.solid == true, edits:project.edits ?? [])
+                            solid:project.solid == true, edits:project.edits ?? [], metal:project.metal == true)
         let tree = try Octree(data:Octree.encode(grid))
         let side = Float(1 << tree.depth)
         let step = side / Float(width)
@@ -52,6 +52,12 @@ struct DepthComparison {
         errors.sort()
         var result: [String:Any] = ["rays":width*width,"matched_hits":common,"missed_triangle_hits":misses,
                                    "extra_voxel_hits":extra,"cell_m":tree.cell,"axis":"+Z"]
+        result["surface_path"] = grid.gpuRechecks == nil ? "cpu" : "metal"
+        result["surface_candidates"] = grid.candidates
+        if let checked = grid.gpuRechecks {
+            result["metal_batches"] = grid.gpuBatches
+            result["cpu_boundary_checks"] = checked
+        }
         if let stats = grid.solidStats {
             result["reference"] = "original_triangles"
             result["surface_cells"] = stats.shell

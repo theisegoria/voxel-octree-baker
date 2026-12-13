@@ -20,6 +20,10 @@ Try **Inspector → Solid interiors** on the aqueduct, then **Cut sphere → App
 
 The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, controls, measurements and limits. To reproduce a cavity and check its depth with 100,000 rays, run `./script/test_solids.sh`.
 
+## Metal baking
+
+Use **Metal surface bake** in the inspector or `svo-bake bake Examples/Cube.obj --gpu --out cube.svo`. Both paths produce the same SVOB format. The [comparison and repeatable timings](docs/Engine.md#metal-surface-voxelisation) explain when the CPU is faster.
+
 ## Xcode
 
 Open [VoxelOctreeBaker.xcodeproj](VoxelOctreeBaker.xcodeproj) directly. Select **My Mac** on Apple silicon. XcodeGen and a development team are unnecessary for local builds.

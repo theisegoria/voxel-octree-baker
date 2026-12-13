@@ -133,6 +133,9 @@ struct Grid {
     let cells: [Int: Surface]
     let triangles: Int
     let solidStats: SolidStats?
+    let gpuRechecks: Int?
+    let gpuBatches: Int
+    let candidates: Int
 
     static func morton(_ x: Int, _ y: Int, _ z: Int) -> Int {
         func spread(_ v: Int) -> Int {
@@ -155,7 +158,8 @@ struct Grid {
         return SIMD3(compact(key),compact(key >> 1),compact(key >> 2))
     }
 
-    init(_ source: [Triangle], size requested: Float, limit: Int, scale: Float = 1, fit: Bool = false, solid: Bool = false, edits: [VolumeEdit] = []) throws {
+    init(_ source: [Triangle], size requested: Float, limit: Int, scale: Float = 1, fit: Bool = false,
+         solid: Bool = false, edits: [VolumeEdit] = [], metal: Bool = false) throws {
         guard let first = source.first else { throw StudioError("No triangle geometry in this scene.") }
         var low = first.a, high = low
         for tri in source {
@@ -177,6 +181,7 @@ struct Grid {
         while Float(1 << depth) < extent / cell + 1 { depth += 1 }
         let maxCoord = (1 << depth) - 1
         var result = [Int: Surface](), budget = 75_000_000
+        let voxelizer = metal ? try MetalVoxelizer() : nil
         for (index, tri) in source.enumerated() {
             if index % 256 == 0 { try Task.checkCancellation() }
             let a = (tri.a * scale - base) / cell
@@ -195,6 +200,10 @@ struct Grid {
             let xs = bounds(0), ys = bounds(1), zs = bounds(2)
             budget -= xs.count * ys.count * zs.count
             guard budget >= 0 else { throw StudioError("Triangle bounds exceed the bake budget. Use larger cells or split the scene.") }
+            if let voxelizer {
+                try voxelizer.append(xs, ys, zs, test: test, sample: sample, cells: &result)
+                continue
+            }
             for z in zs {
                 try Task.checkCancellation()
                 for y in ys {
@@ -207,6 +216,10 @@ struct Grid {
                 }
             }
         }
+        try voxelizer?.flush(into: &result)
+        candidates = 75_000_000 - budget
+        gpuRechecks = voxelizer?.rechecks
+        gpuBatches = voxelizer?.batches ?? 0
         guard !result.isEmpty else { throw StudioError("Scene contains only degenerate triangles.") }
         solidStats = solid ? try Solid.fill(source, scale:scale, origin:base, cell:cell,
                                              side:1 << depth, cells:&result, edits:edits) : nil

@@ -29,6 +29,7 @@ public struct Project: Codable, Sendable, Equatable {
     public var name: String
     public var values: [String: Double]
     public var solid: Bool?
+    public var metal: Bool?
     public var edits: [VolumeEdit]?
     public var input: Data?
     public var inputName: String?

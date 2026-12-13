@@ -8,6 +8,8 @@ The [current baker](Engine.md) builds a conservative surface shell on the CPU, s
 
 ### 0.2-P0-1 · Metal voxelisation
 
+**Implemented preview.** The [Metal bake comparison](Engine.md#metal-surface-voxelisation) covers all 1,000 seeded scenes, two timings and exact bytes. CPU attributes and boundary checks remain part of the algorithm. The CPU remains the default after the smaller fixture ran faster there. Large partitioned scenes remain open.
+
 Port the triangle–box test in `Geometry.swift` to a compute kernel. Reuse arithmetic order and the CPU’s last-source-triangle rule. Dispatch small triangles individually and large ones by triangle and tile. Feed Morton records to the existing deterministic merge. Start with CPU attribute generation and enable GPU attributes only after parity. Keep bake-path metadata in the comparison report for v1 so changing backend alone cannot change file bytes.
 
 - Compare occupancy on procedural scenes and 1,000 seeded triangle soups. Require exact equality to promote Metal to the default and keep `--cpu` for reference. An experimental fallback may differ only inside the conservative epsilon band and by fewer than one voxel per million. Report any mismatch and retain CPU as default.

@@ -1411,6 +1411,74 @@
           }
         }
       }
+    },
+    "Metal surface bake": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metal surface bake"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Metal で表面をベイク"
+          }
+        }
+      }
+    },
+    "Change surface path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change surface path"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "表面の処理方法を変更"
+          }
+        }
+      }
+    },
+    "Surface path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Surface path"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "表面の処理方法"
+          }
+        }
+      }
+    },
+    "The GPU tests triangle coverage. The CPU resolves boundary cells and assigns attributes.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The GPU tests triangle coverage. The CPU resolves boundary cells and assigns attributes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "GPU が三角形との重なりを判定し、CPU が境界セルを確認して属性を割り当てます。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

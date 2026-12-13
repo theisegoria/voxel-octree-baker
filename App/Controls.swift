@@ -21,6 +21,13 @@ struct Controls: View {
                             .font(.callout).foregroundStyle(.secondary)
                     } else {
                     Text(LocalizedStringKey(Workspace.section)).font(.headline)
+                    Toggle("Metal surface bake", isOn: Binding(get: { document.project.metal == true }, set: { enabled in
+                        var next = document.project
+                        next.metal = enabled ? true : nil
+                        document.change(next, undo: undo, name: String(localized: "Change surface path"))
+                    }))
+                    Text("The GPU tests triangle coverage. The CPU resolves boundary cells and assigns attributes.")
+                        .font(.caption).foregroundStyle(.secondary)
                     SolidControls(document:document)
                     ForEach(Engine.controls.filter { mesh || ($0.key != "gap" && $0.key != "clip") }) { control in
                         ParameterRow(control: control, document: document)
@@ -39,6 +46,7 @@ struct Controls: View {
                     var updated = document.project
                     updated.values = Project().values
                     updated.solid = nil
+                    updated.metal = nil
                     updated.edits = nil
                     document.change(updated, undo: undo, name: "Reset Controls")
                 }

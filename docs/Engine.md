@@ -74,3 +74,29 @@ The reference tool checks every coordinate against an in-memory reader. On a ter
 ## Reference depth comparison
 
 `svo-bake compare` traces a square grid of positive-Z rays through the baked tree and separately projects the source triangles onto the same sample positions. Include a source OBJ, embedded glTF or project path to replace the default scene. Use the same `--cell-cm` and `--fit` options as the bake, or pass a saved project to reproduce its grid settings. The 64 × 64 aqueduct run matched 1,152 occupied samples, missed zero triangle samples and included 165 additional voxel hits. Those additional hits include the conservative shell. Mean absolute depth error on shared hits was 1.53 cm and the 95th percentile was 2.00 cm.
+
+## Metal surface voxelisation
+
+In the inspector, enable **Metal surface bake** for an editable mesh. The optional `metal` Boolean is saved in the source project. With no override, the CPU remains the default. The CLI offers `--gpu` and `--cpu` for demo, bake, recipe and compare. A missing GPU or kernel failure produces an error if Metal was requested. A baked octree contains no source triangles, so opening one bypasses surface generation.
+
+```sh
+swift build -c release -j 3
+cli="$(swift build -c release --show-bin-path)/svo-bake"
+mkdir -p build
+"$cli" demo --cpu --out build/reference.svo
+"$cli" demo --gpu --out build/metal.svo
+cmp build/reference.svo build/metal.svo
+"$cli" compare --gpu --json
+SVO_EXTENDED_METAL=1 swift test -c release -j 3 --no-parallel --filter MetalBakeTests
+```
+
+The CPU computes the triangle bounds and separating-axis intervals once. A Metal threadgroup examines up to 256 candidate centres. Each cell owns one output slot containing a Morton key, a rejection sentinel or a request to recheck a projection close to an interval limit. A batch holds at most 1,048,576 candidates and 8,192 triangle segments. CPU arbitration at the boundary avoids differences from dot-product contraction. The CPU assigns colours and normals in source order so the last overlapping triangle wins. Solid filling, edits, sorting and encoding still run on the CPU. Comparison JSON reports the path and candidate counts without changing canonical SVOB bytes.
+
+The extended Release test on an Apple M5 checked 1,000 seeded scenes with coincident and reversed faces. Across 3,057,564 candidates and 326,452 occupied cells, 27 candidates required a CPU recheck. Every occupied key and every output byte matched. A separate test crosses a batch boundary inside a single large triangle.
+
+| Fixture | Occupied cells | CPU median | Metal median |
+| --- | ---: | ---: | ---: |
+| Aqueduct at 2 cm | 16,198 | 0.976 ms | 1.172 ms |
+| Cube shell at 5 mm | 240,002 | 8.159 ms | 7.650 ms |
+
+The nine warm measurements alternate backend order and include surface construction, transfers and merging. They exclude file encoding, pipeline compilation and display. The CPU won on the smaller scene and Metal had a small advantage on the larger one. Device load affects these numbers. The two-million-cell and 75-million-candidate limits still apply. The planned 100-million-cell comparison needs a partitioned baker.
