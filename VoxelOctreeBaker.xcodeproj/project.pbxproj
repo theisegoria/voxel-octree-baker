@@ -11,6 +11,7 @@
 		1C09DB9FCB63A21994AC437D /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68D4AD8B56AB6A780B007D92 /* Controls.swift */; };
 		30FCCD2EB9629B41195CD69E /* Viewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5755F8FB2A7B4DCD4A8233 /* Viewport.swift */; };
 		5DD104510632472395D3E4E0 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 713E2BC0609B4EF447E89288 /* Theme.swift */; };
+		81EDF16D0C13B9431B28500C /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 95853CA0E77B6C9855FAED92 /* Localizable.xcstrings */; };
 		875F6FBE182A10B9308D5C29 /* Scene.metal in Sources */ = {isa = PBXBuildFile; fileRef = 8B9B9F6394E839D27A587219 /* Scene.metal */; };
 		99F6B95E9103B15A83A8651B /* Editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 900466304DF3096BC2E712BA /* Editor.swift */; };
 		BEB1E06D4D3B8AA24A94B023 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3046E33C2E933674D1CDCA12 /* Assets.xcassets */; };
@@ -31,6 +32,7 @@
 		713E2BC0609B4EF447E89288 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		8B9B9F6394E839D27A587219 /* Scene.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Scene.metal; sourceTree = "<group>"; };
 		900466304DF3096BC2E712BA /* Editor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Editor.swift; sourceTree = "<group>"; };
+		95853CA0E77B6C9855FAED92 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		B1993BBB43CDFA7A0C94FCC0 /* VoxelOctreeBaker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VoxelOctreeBaker.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BF98216611EA9AAB56DF1B99 /* Workspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workspace.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -61,6 +63,7 @@
 				3046E33C2E933674D1CDCA12 /* Assets.xcassets */,
 				68D4AD8B56AB6A780B007D92 /* Controls.swift */,
 				900466304DF3096BC2E712BA /* Editor.swift */,
+				95853CA0E77B6C9855FAED92 /* Localizable.xcstrings */,
 				8B9B9F6394E839D27A587219 /* Scene.metal */,
 				1BBEDD58EA7781B651745A4A /* StudioApp.swift */,
 				713E2BC0609B4EF447E89288 /* Theme.swift */,
@@ -141,6 +144,7 @@
 			knownRegions = (
 				Base,
 				en,
+				ja,
 			);
 			mainGroup = ACB908AE6A58ABD9BA34A4D6;
 			minimizedProjectReferenceProxies = 1;
@@ -162,6 +166,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BEB1E06D4D3B8AA24A94B023 /* Assets.xcassets in Resources */,
+				81EDF16D0C13B9431B28500C /* Localizable.xcstrings in Resources */,
 				006FABC32239FBE1985C68BD /* Runtime in Resources */,
 				D73580E946A6936576EB439F /* VoxelOctreeBaker.icon in Resources */,
 			);

@@ -76,11 +76,11 @@ struct Editor: View {
                 .inspectorColumnWidth(min: 245, ideal: 285, max: 380)
         }
         .navigationTitle(Studio.name)
-        .navigationSubtitle(document.project.inputName ?? document.project.name)
+        .navigationSubtitle(document.project.inputName ?? (document.project.name == Studio.sample ? NSLocalizedString(Studio.sample,comment:"Demo name") : document.project.name))
         .toolbar {
             if !Engine.inputExtensions.isEmpty {
                 Button("Import", systemImage: "square.and.arrow.down") { importing = true }
-                    .help("Import " + Engine.inputExtensions.joined(separator: ", "))
+                    .help(String(format:NSLocalizedString("Import %@",comment:"Accepted file extensions"),Engine.inputExtensions.joined(separator:", ")))
                     .keyboardShortcut("i", modifiers: [.command, .shift])
             }
             Button("Reset Camera", systemImage: "viewfinder") { reset() }
@@ -139,7 +139,7 @@ struct Editor: View {
                         Viewport(mesh:preview.mesh, revision:revision, camera:camera) { rendererFailure = $0 }
                     }
                 }
-                    .accessibilityLabel("\(document.project.name), \(preview.octree == nil ? "Mesh" : displays[mode])")
+                    .accessibilityLabel(document.project.name + ", " + NSLocalizedString(preview.octree == nil ? "Mesh" : displays[mode],comment:"Voxel display mode"))
                     .gesture(DragGesture().onChanged { value in
                         focused = true
                         let start = dragStart ?? camera
@@ -150,13 +150,13 @@ struct Editor: View {
                     .onTapGesture(count: 2) { reset() }
             }
             if let issue = rendererFailure ?? failure {
-                ContentUnavailableView("Preview unavailable", systemImage: "exclamationmark.triangle", description: Text(issue))
+                ContentUnavailableView("Preview unavailable", systemImage: "exclamationmark.triangle", description: Text(LocalizedStringKey(issue)))
                     .preferredColorScheme(.dark)
             } else if preview == nil { ProgressView().controlSize(.large) }
         }
         .overlay(alignment:.topLeading) {
             if showMetrics, preview != nil, failure == nil {
-                StudioHUD(text:flight ? "Fly camera" : "Orbit camera").padding(12).allowsHitTesting(false)
+                StudioHUD(text:flight ? String(localized:"Fly camera") : String(localized:"Orbit camera")).padding(12).allowsHitTesting(false)
             }
         }
         .overlay(alignment:.topTrailing) {
@@ -168,7 +168,7 @@ struct Editor: View {
         }
         .overlay(alignment:.bottomLeading) {
             if hints, preview != nil, failure == nil {
-                StudioHUD(text:flight ? "WASD · Q/E height · Arrow keys to turn" : "Drag to orbit · Double-click to reset")
+                StudioHUD(text:flight ? String(localized:"WASD · Q/E height · Arrow keys to turn") : String(localized:"Drag to orbit · Double-click to reset"))
                     .padding(12).allowsHitTesting(false)
             }
         }
@@ -188,8 +188,8 @@ struct Editor: View {
     private var statusBar: some View {
         HStack(spacing: 12) {
             if let preview, !busy, !exporting, !meshMode {
-                Text("\(preview.metrics.first?.1 ?? "") cells").monospacedDigit()
-                if preview.metrics.count > 2 { Text("Depth \(preview.metrics[2].1)") }
+                Text(String(format:NSLocalizedString("%@ cells",comment:"Voxel count"),preview.metrics.first?.1 ?? "")).monospacedDigit()
+                if preview.metrics.count > 2 { Text(String(format:NSLocalizedString("Depth %@",comment:"Tree depth"),preview.metrics[2].1)) }
             }
             if busy || exporting { ProgressView().controlSize(.small) }
             if exporting { Text("Exporting…") }
@@ -234,7 +234,7 @@ struct Editor: View {
             next.input = data
             next.inputName = url.lastPathComponent
             next.name = url.deletingPathExtension().lastPathComponent
-            document.change(next, undo: undo, name: "Import")
+            document.change(next, undo: undo, name: String(localized:"Import"))
         } catch { NSAlert(error: error).runModal() }
     }
 
