@@ -63,8 +63,7 @@ targets:
         OTHER_SWIFT_FLAGS: "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit"
     scheme:
       testTargets: [VoxelOctreeBakerTests]
-      gatherCoverageData: true
-      coverageTargets: [VoxelOctreeBakerKit]
+      gatherCoverageData: false
   VoxelOctreeBakerKit:
     type: library.static
     platform: macOS
@@ -75,6 +74,7 @@ targets:
         SKIP_INSTALL: YES
         PRODUCT_MODULE_NAME: VoxelOctreeBakerKit
         DEFINES_MODULE: YES
+        SWIFT_INSTALL_OBJC_HEADER: NO
   VoxelOctreeBakerCLI:
     type: tool
     productName: "svo-bake"
@@ -94,8 +94,7 @@ targets:
       commandLineArguments:
         '--help': true
       testTargets: [VoxelOctreeBakerTests]
-      gatherCoverageData: true
-      coverageTargets: [VoxelOctreeBakerKit]
+      gatherCoverageData: false
   VoxelOctreeBakerTests:
     type: bundle.unit-test
     platform: macOS
