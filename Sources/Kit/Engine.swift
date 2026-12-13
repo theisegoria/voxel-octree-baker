@@ -22,6 +22,11 @@ public enum Engine {
       svo-bake recipe <scene.obj|scene.gltf|source.svoproject> --solid [--edit cut,x,y,z,r] --out edited.svoproject
       Solid options for bake, demo, compare and recipe: --solid, repeatable --edit op,x,y,z,r in metres.
       Operations: cut, add, paint, cut-box, add-box. A box uses r as the half-extent.
+      Append ,amber (default), ,slate or ,chalk to add, add-box or paint to choose the material.
+      svo-bake edit-log <solid.svoproject> [--edit op,x,y,z,r] --out <new.svoedits>
+      svo-bake append <solid.svoproject> <log.svoedits> --edit op,x,y,z,r [--expect-count N]
+      svo-bake replay <solid.svoproject> <log.svoedits> [--expect-count N] --out <new.svo|new.svoproject>
+      svo-bake inspect <log.svoedits> [--json]
       svo-bake bake <scene.gltf|scene.obj|source.svoproject> [--cell-cm 2] [--fit] --out file.svo
       svo-bake inspect <file.svo> [--json]
       svo-bake compare [scene.obj|scene.gltf|sample.svoproject] [--cell-cm 2] [--fit] [--width 128] [--json]
@@ -241,6 +246,52 @@ public enum Engine {
             return project
         }
         switch command {
+        case "edit-log", "append", "replay":
+            let input = URL(fileURLWithPath:arguments[1])
+            guard input.pathExtension.lowercased() == Studio.projectExtension else {
+                throw StudioError("Use a solid .svoproject source recipe. Baked .svo files are read-only.")
+            }
+            let creating = command == "edit-log"
+            guard creating || (arguments.count >= 4 && !arguments[2].hasPrefix("--")) else { throw StudioError(help) }
+            let allowed: Set<String> = creating ? ["--edit","--out"] :
+                (command == "append" ? ["--edit","--expect-count"] : ["--expect-count","--out"])
+            try validateFlags(after:creating ? 2 : 3,values:allowed,switches:[])
+            let source = try load(input)
+            guard source.solid == true, !source.isOctree, !source.isTerrain else {
+                throw StudioError("Enable Solid interiors on a source mesh before using edit logs.")
+            }
+            let additions = try arguments.indices.filter { arguments[$0] == "--edit" }.map {
+                try VolumeEdit.parse(arguments[$0+1])
+            }
+            if creating {
+                let out = try value("--out")
+                var candidate = source
+                candidate.edits = (source.edits ?? []) + additions
+                try exportEditLog(candidate,to:URL(fileURLWithPath:out))
+                return out
+            }
+            let path = URL(fileURLWithPath:arguments[2])
+            var expected: Int?
+            if arguments.contains("--expect-count") {
+                guard let n = Int(try value("--expect-count")), (1...EditLog.limit).contains(n) else {
+                    throw StudioError("Use an expected count between 1 and 128.")
+                }
+                expected = n
+            }
+            if command == "append" {
+                let count = try EditLog.append(additions,to:path,source:source,expected:expected)
+                return "\(count) edits · \(path.lastPathComponent)"
+            }
+            let out = try value("--out"), destination = URL(fileURLWithPath:out)
+            guard ["svo",Studio.projectExtension].contains(destination.pathExtension.lowercased()) else {
+                throw StudioError("Replay to a new .svo or .svoproject file.")
+            }
+            let replay = try EditLog.read(path).checkedProject(source,expected:expected)
+            let snapshot = try baked(replay).bytes
+            let result = try destination.pathExtension.lowercased() == "svo" ? snapshot : replay.encoded()
+            try Task.checkCancellation()
+            try EditLog.publish(result,to:destination)
+            return out
         case "compare":
             var project = Project()
             if arguments.count > 1 && !arguments[1].hasPrefix("--") {
@@ -278,7 +329,17 @@ public enum Engine {
         case "inspect", "render":
             try validateFlags(after:2,values:command == "render" ? ["--out","--width"] : [],
                               switches:command == "inspect" ? ["--json"] : [])
-            let tree = try Octree(data: Data(contentsOf: URL(fileURLWithPath: arguments[1])))
+            let input = URL(fileURLWithPath:arguments[1])
+            if command == "inspect", input.pathExtension.lowercased() == "svoedits" {
+                let log = try EditLog.read(input)
+                let records: [[String:Any]] = log.edits.enumerated().map { i, edit in
+                    ["sequence":i+1,"operation":edit.operation.rawValue,"material":edit.effectiveMaterial?.rawValue ?? "none",
+                     "center_m":[edit.center.x,edit.center.y,edit.center.z],"radius_m":edit.radius]
+                }
+                return try format(["format":"SVOE","version":1,"target_crc32":log.targetCRC,"target_bytes":log.targetBytes,
+                                   "edit_count":log.edits.count,"records":records])
+            }
+            let tree = try Octree(data: Data(contentsOf:input))
             if command == "inspect" {
                 let object: [String:Any] = ["version":1, "depth":tree.depth, "nodes":tree.nodes, "nodes_per_level":tree.levelCounts,
                                             "voxels":tree.leaves, "chunks":tree.chunks, "voxel_size_m":tree.cell,

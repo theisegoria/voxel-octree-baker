@@ -5,17 +5,41 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
     public enum Operation: String, Codable, CaseIterable, Sendable {
         case cut, add, paint, cutBox = "cut-box", addBox = "add-box"
     }
+    public enum Material: String, Codable, CaseIterable, Sendable {
+        case amber, slate, chalk
+
+        var color: SIMD3<Float> {
+            switch self {
+            case .amber: SIMD3(0.88,0.43,0.17)
+            case .slate: SIMD3(0.27,0.42,0.52)
+            case .chalk: SIMD3(0.85,0.82,0.74)
+            }
+        }
+    }
+
     public let operation: Operation
     public let center: SIMD3<Double>
     public let radius: Double
+    /// A missing material keeps the original amber default for add and paint.
+    public let material: Material?
+    var effectiveMaterial: Material? {
+        switch operation {
+        case .cut, .cutBox: nil
+        case .add, .addBox, .paint: material ?? .amber
+        }
+    }
 
-    public init(operation: Operation, center: SIMD3<Double>, radius: Double) {
+    public init(operation: Operation, center: SIMD3<Double>, radius: Double, material: Material? = nil) {
         self.operation = operation
         self.center = center
         self.radius = radius
+        self.material = material
     }
 
     static func validate(_ edits: [Self]) throws {
+        guard !edits.contains(where: { $0.effectiveMaterial == nil && $0.material != nil }) else {
+            throw StudioError("Cut operations do not accept a material.")
+        }
         guard edits.count <= 128, edits.allSatisfy({ edit in
             (0...2).allSatisfy { abs(edit.center[$0]) <= 4e12 } &&
             edit.radius.isFinite && edit.radius > 0 && edit.radius <= 4e12
@@ -24,12 +48,14 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
 
     static func parse(_ raw: String) throws -> Self {
         let fields = raw.split(separator: ",", omittingEmptySubsequences: false)
-        guard fields.count == 5, let op = Operation(rawValue: String(fields[0])),
+        guard (5...6).contains(fields.count), let op = Operation(rawValue: String(fields[0])),
               let x = Double(fields[1]), let y = Double(fields[2]), let z = Double(fields[3]),
               let radius = Double(fields[4]) else {
             throw StudioError("Expected --edit cut,x,y,z,radius in metres.")
         }
-        let edit = Self(operation: op, center: SIMD3(x,y,z), radius: radius)
+        let material = fields.count == 6 ? Material(rawValue:String(fields[5])) : nil
+        guard fields.count == 5 || material != nil else { throw StudioError("Choose amber, slate or chalk.") }
+        let edit = Self(operation: op, center: SIMD3(x,y,z), radius: radius, material:material)
         try validate([edit])
         return edit
     }
@@ -147,8 +173,8 @@ enum Solid {
             }
         }
         stats.filled = cells.count - stats.shell
-        let accent = V3(0.88,0.43,0.17)
         for edit in edits {
+            let accent = (edit.effectiveMaterial ?? .amber).color
             let center = (edit.center-D(origin))/Double(cell), r = edit.radius/Double(cell)
             let box = edit.operation == .cutBox || edit.operation == .addBox
             func range(_ k: Int) -> ClosedRange<Int> { clip(center[k]-r-0.00001)...clip(center[k]+r+0.00001) }

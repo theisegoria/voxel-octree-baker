@@ -78,6 +78,7 @@ struct Editor: View {
         .navigationTitle(Studio.name)
         .navigationSubtitle(document.project.inputName ?? (document.project.name == Studio.sample ? NSLocalizedString(Studio.sample,comment:"Demo name") : document.project.name))
         .toolbar {
+            GameLinkButton(document:document)
             if !Engine.inputExtensions.isEmpty {
                 Button("Import", systemImage: "square.and.arrow.down") { importing = true }
                     .help(String(format:NSLocalizedString("Import %@",comment:"Accepted file extensions"),Engine.inputExtensions.joined(separator:", ")))

@@ -18,6 +18,8 @@ Drag to orbit, use the zoom slider to inspect details, and double-click to reset
 
 Try **Inspector → Solid interiors** on the aqueduct, then **Cut sphere → Apply edit**. The default centre passes through the front of the left pier. **Mesh** and **Cutaway depth** show a coarse cross-section. Return to the ray view for the actual export resolution and edit counts. Save a project to keep the source and edits. Export creates a read-only SVOB v1 snapshot.
 
+Use **Save Log** to write ordered edits separately and **Replay Log** to apply them to the original solid recipe. The [binary edit log guide](docs/SVO_FORMAT.md#binary-edit-logs) includes CLI append, base verification and a byte-for-byte replay check.
+
 The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, controls, measurements and limits. To reproduce a cavity and check its depth with 100,000 rays, run `./script/test_solids.sh`.
 
 ## Metal baking
@@ -61,6 +63,12 @@ mkdir -p build
 ```
 
 [Engine guide](docs/Engine.md) · [Runtime](Runtime) · [Architecture and roadmap](docs/Roadmap.md) · [Contributing](CONTRIBUTING.md) · [Packaging](docs/Release.md)
+
+## Send to Game
+
+Use **Send to Game** (⌥⌘L) to publish a snapshot into a local development channel. The [Studio Link guide](docs/STUDIOLINK.md) covers optional sending after save, file transfer and host acknowledgements. This tool supports `.svo` octrees and `.svoedits` edit logs. An edit log needs a compatible solid source recipe. Check the base size, checksum and expected sequence before replay.
+
+To send an existing asset, substitute its path in `svo-bake link send Aqueduct.svo --channel preview --id sample`. Use the returned sequence number with `svo-bake link status --channel preview --seq 1`. Run `./script/check_link.sh` for an isolated sender and C99 receiver check. The inspection receiver deliberately rejects updates.
 
 ## Local benchmarks
 

@@ -7,10 +7,12 @@ Examples/Crater.terrain/sediment.u16
 Examples/Crater.terrain/soil.u16
 Examples/Cube.obj
 Examples/Sample.svoproject
+Examples/receiver.c
 LICENSE
 NOTICE
 README.md
 Resources/IconArtwork/Previews/Default-128.png
+Runtime/studiolink.h
 Runtime/svo.hpp
 Runtime/svo_cast.metal
 Runtime/svo_stream.hpp
@@ -22,5 +24,6 @@ docs/Benchmarks.md
 docs/Engine.md
 docs/Release.md
 docs/Roadmap.md
+docs/STUDIOLINK.md
 docs/SVO_FORMAT.md
 docs/Version-0.2.md

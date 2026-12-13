@@ -1,0 +1,260 @@
+import Darwin
+import Foundation
+import zlib
+
+/// A log is anchored to the exact unedited SVOB snapshot of a solid recipe.
+/// No mutable flags, counts or offsets are stored in the header.
+struct EditLog: Sendable {
+    static let headerSize = 24, recordSize = 56, limit = 128
+    static let maxBytes = headerSize + limit * recordSize
+
+    let targetCRC: UInt32
+    let targetBytes: UInt64
+    let edits: [VolumeEdit]
+    let bytes: Data
+
+    static func checksum(_ data: Data) -> UInt32 {
+        data.withUnsafeBytes { UInt32(zlib.crc32_z(0,$0.bindMemory(to:UInt8.self).baseAddress,$0.count)) }
+    }
+
+    private static func operationID(_ op: VolumeEdit.Operation) -> UInt16 {
+        switch op {
+        case .cut: 1
+        case .add: 2
+        case .paint: 3
+        case .cutBox: 4
+        case .addBox: 5
+        }
+    }
+    private static func materialID(_ material: VolumeEdit.Material?) -> UInt16 {
+        switch material {
+        case nil: 0
+        case .amber: 1
+        case .slate: 2
+        case .chalk: 3
+        }
+    }
+
+    private static func unedited(_ source: Project) throws -> Project {
+        guard source.solid == true, !source.isOctree, !source.isTerrain else {
+            throw StudioError("Use a solid mesh .svoproject. Baked .svo files are read-only and terrain uses digs.")
+        }
+        var base = source
+        base.edits = nil
+        return base
+    }
+
+    /// Encoding is canonical. An absent material and the legacy amber default
+    /// produce identical records. Positive and negative zero keep their bits.
+    init(project: Project) throws {
+        let base = try Self.unedited(project)
+        let edits = project.edits ?? []
+        try VolumeEdit.validate(edits)
+        guard !edits.isEmpty else { throw StudioError("Apply an edit before saving an edit log.") }
+        let snapshot = try Engine.baked(base).bytes
+        try self.init(project:project,targetCRC:Self.checksum(snapshot),targetBytes:UInt64(snapshot.count))
+    }
+
+    /// Reuse an already verified immutable base when appending.
+    private init(project: Project, targetCRC: UInt32, targetBytes: UInt64) throws {
+        let edits = project.edits ?? []
+        try Task.checkCancellation()
+        // Never publish operations that cannot produce a valid occupied tree.
+        _ = try Engine.grid(project,preview:false)
+        var data = Data("SVOE".utf8)
+        data.putLE(UInt32(1))
+        data.putLE(targetCRC)
+        data.putLE(targetBytes)
+        var previous = Self.checksum(data)
+        data.putLE(previous)
+        for (i,edit) in edits.enumerated() {
+            var record = Data()
+            record.putLE(UInt64(i+1))
+            record.putLE(Self.operationID(edit.operation))
+            record.putLE(Self.materialID(edit.effectiveMaterial))
+            record.putLE(targetCRC)
+            for value in [edit.center.x,edit.center.y,edit.center.z,edit.radius] { record.putLE(value.bitPattern) }
+            record.putLE(previous)
+            previous = Self.checksum(record)
+            record.putLE(previous)
+            data.append(record)
+        }
+        try self.init(data)
+    }
+
+    init(_ raw: Data) throws {
+        let size = raw.count-Self.headerSize
+        guard size >= Self.recordSize, raw.count <= Self.maxBytes, size.isMultiple(of:Self.recordSize) else {
+            throw StudioError("An SVOE log must contain 1–128 complete records.")
+        }
+        // Normalise sliced Data so all offsets below are relative to zero.
+        let data = Data(raw)
+        guard data.starts(with:"SVOE".utf8), data.getLE(4,UInt32.self) == 1,
+              data.getLE(20,UInt32.self) == Self.checksum(data.prefix(20)) else {
+            throw StudioError("Invalid SVOE header, version or checksum.")
+        }
+        let crc = data.getLE(8,UInt32.self)
+        let length = data.getLE(12,UInt64.self)
+        guard (168...UInt64(UInt32.max)).contains(length), length.isMultiple(of:8) else {
+            throw StudioError("Invalid SVOE base size.")
+        }
+        var previous = data.getLE(20,UInt32.self), edits = [VolumeEdit]()
+        for index in 0..<(size/Self.recordSize) {
+            let pos = Self.headerSize + index*Self.recordSize
+            guard data.getLE(pos,UInt64.self) == UInt64(index+1) else {
+                throw StudioError("Missing or reordered SVOE record at sequence \(index+1).")
+            }
+            guard data.getLE(pos+12,UInt32.self) == crc, data.getLE(pos+48,UInt32.self) == previous,
+                  data.getLE(pos+52,UInt32.self) == Self.checksum(data[pos..<(pos+52)]) else {
+                throw StudioError("Wrong target or invalid SVOE checksum at sequence \(index+1).")
+            }
+            let opID = data.getLE(pos+8,UInt16.self), materialID = data.getLE(pos+10,UInt16.self)
+            guard let op = VolumeEdit.Operation.allCases.first(where:{ Self.operationID($0) == opID }) else {
+                throw StudioError("Unknown SVOE edit operation.")
+            }
+            let material = VolumeEdit.Material.allCases.first { Self.materialID($0) == materialID }
+            func number(_ at: Int) -> Double { Double(bitPattern:data.getLE(pos+at,UInt64.self)) }
+            let edit = VolumeEdit(operation:op,center:SIMD3(number(16),number(24),number(32)),
+                                  radius:number(40),material:material == .amber ? nil : material)
+            guard materialID == Self.materialID(edit.effectiveMaterial) else {
+                throw StudioError("Invalid SVOE material for \(op.rawValue).")
+            }
+            edits.append(edit)
+            previous = data.getLE(pos+52,UInt32.self)
+        }
+        try VolumeEdit.validate(edits)
+        self.edits = edits
+        targetCRC = crc
+        targetBytes = length
+        bytes = data
+    }
+
+    func checkedProject(_ source: Project, expected: Int? = nil) throws -> Project {
+        if let expected, expected != edits.count { throw StudioError("Expected \(expected) edits, found \(edits.count).") }
+        var project = try Self.unedited(source)
+        let existing = source.edits ?? []
+        guard existing.count <= edits.count, zip(existing,edits).allSatisfy({ a,b in
+            a.operation == b.operation && a.center == b.center && a.radius == b.radius &&
+            a.effectiveMaterial == b.effectiveMaterial
+        }) else {
+            throw StudioError("The source contains conflicting edits. Use the original solid recipe.")
+        }
+        try checkBase(Engine.baked(project).bytes)
+        project.edits = edits
+        return project
+    }
+
+    func checkBase(_ snapshot: Data) throws {
+        guard UInt64(snapshot.count) == targetBytes, Self.checksum(snapshot) == targetCRC else {
+            throw StudioError("Wrong SVOE base. Use the original mesh, scale and solid bake settings.")
+        }
+    }
+
+    /// Publish complete new artifacts only. RENAME_EXCL never replaces an
+    /// existing path, even if another writer raced us during the bake.
+    static func publish(_ data: Data, to url: URL) throws {
+        let temporary = url.deletingLastPathComponent().appendingPathComponent(".svoe-"+UUID().uuidString)
+        try data.write(to:temporary,options:.withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at:temporary) }
+        try Task.checkCancellation()
+        guard renamex_np(temporary.path,url.path,UInt32(RENAME_EXCL)) == 0 else {
+            if errno == EEXIST { throw StudioError("Choose a new destination. Existing files are preserved.") }
+            throw StudioError("Cannot publish the new file. Choose a writable local folder.")
+        }
+    }
+
+    private static func locked<T>(_ url: URL, append: Bool, body: (Int32, EditLog) throws -> T) throws -> T {
+        guard url.pathExtension.lowercased() == "svoedits" else { throw StudioError("Choose a .svoedits file.") }
+        let flags = append ? O_RDWR|O_APPEND : O_RDONLY
+        let fd = open(url.path,flags|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
+        guard fd >= 0 else { throw StudioError("Cannot open the edit log. Select a regular file.") }
+        defer { close(fd) }
+        var info = stat()
+        guard flock(fd,append ? LOCK_EX : LOCK_SH) == 0,
+              fstat(fd,&info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              !append || info.st_nlink == 1, info.st_size >= 0, info.st_size <= maxBytes else {
+            throw StudioError("Invalid or oversized edit log. Append requires a regular file without additional hard links.")
+        }
+        var bytes = Data(count:Int(info.st_size))
+        try bytes.withUnsafeMutableBytes { raw in
+            var offset = 0
+            while offset < raw.count {
+                let n = pread(fd,raw.baseAddress!.advanced(by:offset),raw.count-offset,off_t(offset))
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { throw StudioError("Cannot read the complete edit log.") }
+                offset += n
+            }
+        }
+        return try body(fd,Self(bytes))
+    }
+
+    static func read(_ url: URL) throws -> Self {
+        try locked(url,append:false) { _,log in log }
+    }
+
+    static func append(_ additions: [VolumeEdit], to url: URL, source: Project, expected: Int?) throws -> Int {
+        guard !additions.isEmpty else { throw StudioError("Specify at least one --edit to append.") }
+        return try locked(url,append:true) { fd,log in
+            var project = try log.checkedProject(source,expected:expected)
+            project.edits = log.edits + additions
+            try VolumeEdit.validate(project.edits ?? [])
+            let updated = try Self(project:project,targetCRC:log.targetCRC,targetBytes:log.targetBytes)
+            guard updated.bytes.starts(with:log.bytes) else { throw StudioError("The edit log prefix changed.") }
+            try Task.checkCancellation()
+            // O_APPEND and the exclusive file lock preserve the exact existing
+            // bytes. A torn tail cannot pass the record-length and CRC checks.
+            try updated.bytes.withUnsafeBytes { raw in
+                var offset = log.bytes.count
+                while offset < raw.count {
+                    let n = Darwin.write(fd,raw.baseAddress!.advanced(by:offset),raw.count-offset)
+                    if n < 0 && errno == EINTR { continue }
+                    guard n > 0 else { throw StudioError("Could not finish appending the edit log. Verify it before reuse.") }
+                    offset += n
+                }
+            }
+            guard fsync(fd) == 0 else { throw StudioError("Cannot sync the edit log. Check its count before retrying.") }
+            return updated.edits.count
+        }
+    }
+}
+
+private extension Data {
+    mutating func putLE<T: FixedWidthInteger>(_ number: T) {
+        Swift.withUnsafeBytes(of:number.littleEndian) { append(contentsOf:$0) }
+    }
+    func getLE<T: FixedWidthInteger>(_ offset: Int, _ type: T.Type) -> T {
+        withUnsafeBytes { T(littleEndian:$0.loadUnaligned(fromByteOffset:offset,as:T.self)) }
+    }
+}
+
+extension Engine {
+    /// Structural validation alone cannot bind a log to a particular scene.
+    public static func validateEditLog(_ data: Data) throws -> Int {
+        try EditLog(data).edits.count
+    }
+
+    /// A host can match the exact original snapshot without loading a recipe.
+    /// The immutable SVOB v1 bytes are never used as an editable source.
+    public static func validateEditLog(_ data: Data, against snapshot: Data, expectedCount: Int? = nil) throws -> Int {
+        let log = try EditLog(data)
+        if let expectedCount, log.edits.count != expectedCount {
+            throw StudioError("Unexpected SVOE record count.")
+        }
+        try log.checkBase(snapshot)
+        _ = try Octree(data:Data(snapshot))
+        return log.edits.count
+    }
+
+    public static func exportEditLog(_ project: Project, to url: URL) throws {
+        guard url.pathExtension.lowercased() == "svoedits" else { throw StudioError("Save to a .svoedits file.") }
+        let log = try EditLog(project:project)
+        try Task.checkCancellation()
+        try EditLog.publish(log.bytes,to:url)
+    }
+
+    public static func replayEditLog(_ url: URL, onto source: Project, expected: Int? = nil) throws -> Project {
+        let project = try EditLog.read(url).checkedProject(source,expected:expected)
+        _ = try grid(project,preview:false)
+        return project
+    }
+}

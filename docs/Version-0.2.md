@@ -17,13 +17,13 @@ Port the triangle–box test in `Geometry.swift` to a compute kernel. Reuse arit
 
 ### 0.2-P0-2 · Solid interiors and local edits
 
-**Implemented preview.** [Solid authoring](SVO_FORMAT.md) supports CPU fill, ordered sphere and cube edits, amber paint, a saved source project and SVOB v1 snapshots. The v2 streaming layout, copy-on-write commits, standalone edit log, additional shapes and host integration below remain proposed.
+**Implemented preview.** [Solid authoring](SVO_FORMAT.md) supports CPU fill, ordered sphere and cube edits, three materials, a saved source project and immutable SVOB v1 snapshots. [SVOE v1](SVO_FORMAT.md#binary-edit-logs) supports checked append and full recipe replay. The v2 streaming layout, copy-on-write commits, additional shapes and runtime chunk updates remain proposed.
 
 Build this on validated subtree chunks. The CPU path must work independently of P0-1. Specify `SVO_FORMAT.md` for SVOB v2 with a solid flag, per-mesh interior materials, chunk versions and explicitly empty entries. Fill closed meshes by parity on one axis and use a darkened base colour as the initial interior material. Detect open meshes and retain surface-only mode. Explain how to rebake an unsupported v1, open or shared-subtree asset before editing.
 
 Add or subtract spheres, boxes, capsules and small signed distance bricks. Support attribute painting. Restrict conservative tests to affected Morton ranges, derive exposed attributes from the interior material and shape normals, then rebuild touched subtrees and ancestor aggregates. Publish copy-on-write chunk versions at a host-selected boundary. Report removed voxels so the host can handle debris.
 
-Define append-only `.svoedits` with `SVOE` magic, version, sequence, operation, Float64 shape parameters, material and expected target CRC. Reject missing records and base mismatches. Replay must produce identical output bytes.
+The append-only `.svoedits` stream records sequence, operation, Float64 parameters, material and expected target CRC. Recipe replay checks base identity and sequence. Pass an expected count to detect rollback to a valid shorter prefix. Direct mutation of a baked tree remains unsupported.
 
 - Subtract a sphere from a solid cube and compare 100,000 analytic rays. Allow at most a voxel diagonal of hit-distance error and no passage through solid regions.
 - Verify untouched subtree bytes, boundary edits, a fully emptied chunk and restoration by addition. Confirm readers see either the complete old or complete new version. Measure 0.5, 1 and 2 m radii at the default 2 cm cell size on CPU and, when available, GPU.
@@ -38,15 +38,13 @@ Check every column to half a voxel of the source height, verify each depth’s m
 
 ## Shared suite work
 
-Define the three contracts first in a proposed `studio-suite` package with a C99 header, Swift utilities and conformance vectors. Pin each imported file by version and SHA-256. Test the vendored vectors here so this project can build independently. The work below is part of this tool’s 0.2 scope.
+The transport and benchmark utilities originate in the local `studio-suite` project. This tool includes its own copies and builds independently. The proposed persistent history remains separate.
 
 ### 0.2-S1 · Local live link
 
-Send `svo` and `svoedits` for validated `.svo` and `.svoedits` as presentation data. Validate the base CRC and sequence before accepting an edit stream. Add **Send to Game**, a channel picker, the last acknowledgement and optional send-on-save with a 500 ms debounce. Expose `svo-bake link send <asset> --channel <name>`. Use a watched `StudioLink/<channel>` folder in per-user Application Support, with no network or socket. Aim for a visible change within one second.
+**Available in the source preview.** [Studio Link 1.0](STUDIOLINK.md) supports `.svo` octrees and `.svoedits` edit logs. Use the toolbar, the 500 ms send-on-save option or `svo-bake link send`. [Pinned files](../script/studio-link-1.0.sha256) cover the Swift sender, editor integration, C99 receiver and checks. An edit log needs a compatible solid source recipe. Check the base size, checksum and expected sequence before replay.
 
-Specify `STUDIOLINK.md`. Flush and atomically rename the staged asset before publishing its ticket the same way. Use sorted JSON `studiolink.ticket` schema 1 with sender identity, monotonically increasing 64-bit `seq`, tool and version, `assetKind`, stable `assetId`, relative path, byte count, CRC32, format version and authority. Retain at most 32 tickets per asset, removing only sender-owned data. The single-threaded `studiolink.h` receiver has no global state and exposes `sl_open`, `sl_poll` and `sl_ack`. The host validates the asset, chooses a frame boundary and returns applied or rejected with a reason. Only the authoritative host may accept simulation changes.
-
-Test 1,000 tickets across two senders in per-sender order and 1,000 interrupted writes with zero incomplete published assets. Require rejection acknowledgements for CRC and version errors, bounded offline retention and no allocations after warm-up. Measure rename-to-poll latency at 60 Hz against a 100 ms target and report idle polling cost.
+The shared test host saw 1,000 ordered tickets from two senders. A separate test exercised 1,000 process exits at 28 points in publication, including incomplete temporary writes. No committed payload was missing or had an incorrect CRC. The 60 Hz polling test measured about 9 ms median and 20 ms maximum from the start of the marker rename to a returned ticket on this Mac. This excludes export and any subsequent host work. No allocator callbacks or direct header allocations were detected after opening. System library internals were outside the measurement.
 
 ### 0.2-S2 · Benchmark history
 
@@ -54,7 +52,7 @@ Test 1,000 tickets across two senders in per-sender order and 1,000 interrupted 
 
 Add `svo-bake bench [--gate cpu|gpu|long] [--out file]`. Record occupancy, node and chunk counts, resident bytes, bake and ray timings, shared depth errors and missed and additional hits from `DepthComparison.swift`, GPU parity and edit cost. Document stable metric IDs in the README. Append one `studio.bench` schema 1 JSON record per metric to ignored `.bench/history.jsonl` with tool version, commit or `unknown`, dirty flag, UTC date, machine model, chip, memory, OS, gate, metric, value, unit, better direction, item, threshold and seed.
 
-The proposed `studio-bench` command emits deterministic Markdown and standalone HTML with inline SVG trends, latest values, bounds and status. Separate machines and gates. Use the previous five clean runs per metric, median baseline and noise equal to 1.4826 times median absolute deviation with a floor of 1% of the baseline magnitude. Flag a worsening beyond three noise units, any threshold breach or any exact hash change. Show insufficient history explicitly. Let `--fail-on-regression` return a failing status.
+The standalone `studio-bench` command emits deterministic Markdown and standalone HTML with inline SVG trends, latest values, bounds and status. Separate machines and gates. Use the previous five clean runs per metric, median baseline and noise equal to 1.4826 times median absolute deviation with a floor of 1% of the baseline magnitude. Flag a worsening beyond three noise units, any threshold breach or any exact hash change. Show insufficient history explicitly. Let `--fail-on-regression` return a failing status.
 
 Check every injected shift of at least four noise units on seeded histories. Target fewer than 1% false alarms across 100 noise-only series of 50 runs. Report misses and false alarms before adopting the rule. Test machine isolation, a single changed hash, absent metrics and renames via an alias map and byte-identical board regeneration.
 

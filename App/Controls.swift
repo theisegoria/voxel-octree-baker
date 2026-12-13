@@ -1,5 +1,6 @@
 import SwiftUI
 import StudioKit
+import UniformTypeIdentifiers
 
 struct Controls: View {
     let document: StudioDocument
@@ -104,6 +105,7 @@ private struct SolidControls: View {
     let document: StudioDocument
     @Environment(\.undoManager) private var undo
     @State private var operation = VolumeEdit.Operation.cut
+    @State private var material = VolumeEdit.Material.amber
     @State private var x = -0.38
     @State private var y = 0.28
     @State private var z = -0.15
@@ -120,7 +122,7 @@ private struct SolidControls: View {
         switch op {
         case .cut: "Cut sphere"
         case .add: "Add sphere"
-        case .paint: "Paint amber"
+        case .paint: "Paint sphere"
         case .cutBox: "Cut box"
         case .addBox: "Add box"
         }
@@ -136,6 +138,13 @@ private struct SolidControls: View {
                 Picker("Shape",selection:$operation) {
                     ForEach(VolumeEdit.Operation.allCases,id:\.self) { op in Text(label(op)).tag(op) }
                 }
+                if operation != .cut && operation != .cutBox {
+                    Picker("Edit material",selection:$material) {
+                        Text("Amber").tag(VolumeEdit.Material.amber)
+                        Text("Slate").tag(VolumeEdit.Material.slate)
+                        Text("Chalk").tag(VolumeEdit.Material.chalk)
+                    }
+                }
                 HStack {
                     TextField("X",value:$x,format:.number)
                     TextField("Y",value:$y,format:.number)
@@ -150,7 +159,8 @@ private struct SolidControls: View {
                 }
                 HStack {
                     Button("Apply edit") {
-                        let edit = VolumeEdit(operation:operation,center:SIMD3(x,y,z),radius:radius)
+                        let selected = operation == .cut || operation == .cutBox || material == .amber ? nil : material
+                        let edit = VolumeEdit(operation:operation,center:SIMD3(x,y,z),radius:radius,material:selected)
                         update("Apply edit") { $0.edits = edits + [edit] }
                     }.disabled(radius <= 0 || edits.count >= 128 || ![x,y,z,radius].allSatisfy { abs($0) <= 4e12 })
                     Button("Remove last") {
@@ -158,7 +168,68 @@ private struct SolidControls: View {
                     }.disabled(edits.isEmpty)
                 }
                 LabeledContent("Saved edits", value: String(edits.count))
+                EditLogControls(document:document)
             }
         }
+    }
+}
+
+private struct EditLogControls: View {
+    let document: StudioDocument
+    @Environment(\.undoManager) private var undo
+    private struct Request: Equatable {
+        let url: URL
+        let saving: Bool
+        let project: Project
+    }
+    @State private var pending: Request?
+    @State private var message: String?
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                Button("Save Log…") { choose(saving:true) }
+                    .disabled(document.project.edits?.isEmpty != false)
+                Button("Replay Log…") { choose(saving:false) }
+                if pending != nil { ProgressView().controlSize(.small) }
+            }.disabled(pending != nil)
+            Text("Logs use the unedited solid as their base. Replay is undoable.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            if let message { Text(message).font(.caption).fixedSize(horizontal:false,vertical:true) }
+        }
+        .task(id:pending) {
+            guard let request = pending else { return }
+            let task = Task.detached(priority:.userInitiated) { () throws -> Project? in
+                let access = request.url.startAccessingSecurityScopedResource()
+                defer { if access { request.url.stopAccessingSecurityScopedResource() } }
+                if request.saving {
+                    try Engine.exportEditLog(request.project,to:request.url)
+                    return nil
+                }
+                return try Engine.replayEditLog(request.url,onto:request.project)
+            }
+            do {
+                let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+                try Task.checkCancellation()
+                if let result {
+                    if request.project == document.project {
+                        document.change(result,undo:undo,name:String(localized:"Replay Log"))
+                        message = String(localized:"Edit log replayed.")
+                    } else {
+                        message = String(localized:"The project changed. Select the log again.")
+                    }
+                } else { message = String(localized:"Edit log saved.") }
+            } catch is CancellationError {} catch { message = error.localizedDescription }
+            if pending == request { pending = nil }
+        }
+    }
+
+    private func choose(saving: Bool) {
+        let panel: NSSavePanel = saving ? NSSavePanel() : NSOpenPanel()
+        panel.allowedContentTypes = [UTType(filenameExtension:"svoedits") ?? .data]
+        if saving { panel.nameFieldStringValue = document.project.name + ".svoedits" }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        message = nil
+        pending = Request(url:url,saving:saving,project:document.project)
     }
 }
