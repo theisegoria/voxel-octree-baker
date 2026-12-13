@@ -132,6 +132,7 @@ struct Grid {
     let voxelSize: Float
     let cells: [Int: Surface]
     let triangles: Int
+    let solidStats: SolidStats?
 
     static func morton(_ x: Int, _ y: Int, _ z: Int) -> Int {
         func spread(_ v: Int) -> Int {
@@ -154,7 +155,7 @@ struct Grid {
         return SIMD3(compact(key),compact(key >> 1),compact(key >> 2))
     }
 
-    init(_ source: [Triangle], size requested: Float, limit: Int, scale: Float = 1, fit: Bool = false) throws {
+    init(_ source: [Triangle], size requested: Float, limit: Int, scale: Float = 1, fit: Bool = false, solid: Bool = false, edits: [VolumeEdit] = []) throws {
         guard let first = source.first else { throw StudioError("No triangle geometry in this scene.") }
         var low = first.a, high = low
         for tri in source {
@@ -207,6 +208,8 @@ struct Grid {
             }
         }
         guard !result.isEmpty else { throw StudioError("Scene contains only degenerate triangles.") }
+        solidStats = solid ? try Solid.fill(source, scale:scale, origin:base, cell:cell,
+                                             side:1 << depth, cells:&result, edits:edits) : nil
         self.depth = depth
         self.origin = base
         voxelSize = cell

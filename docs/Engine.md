@@ -18,6 +18,10 @@ Coordinates are in metres with Y up. The **Shaded** view shows surface colors. *
 
 Enable **Fly** to switch to a perspective camera. Drag or use the arrow keys to turn. W and S move along the view direction, A and D strafe, Q and E move vertically, and Shift increases the step size. Double-click to return to the initial view. Select **Mesh** to edit cutaway depth and cell separation, with a preview limited to 40 cells per axis. Cutaway and cell separation affect the preview only. Export uses the requested resolution. Fit allows a larger effective step for scenes exceeding 1024 cells per axis. A single bake is bounded to two million occupied cells and 75 million candidate box tests. For terrain from Terrain Studio, try 100 cm cells on a 65 × 65 or 257 × 257 map.
 
+## Optional solid authoring
+
+Enable [solid interiors](SVO_FORMAT.md) to fill closed geometry and edit the result on the CPU. Surface mode is unchanged. The same validated SVOB v1 snapshots work with the viewer and both portable readers.
+
 ## Pipeline
 
 1. Transform static triangles, discard degeneracies and compute a grid around the scene with a half-cell margin. For each candidate cell, test overlap against the triangle normal, nine edge cross products and the three box axes. This produces a conservative surface shell. Overlaps use the last triangle in source order.

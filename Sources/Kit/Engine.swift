@@ -13,8 +13,11 @@ public enum Engine {
     public static let inputExtensions = ["obj", "gltf", "svo"]
     public static let outputExtension = "svo"
     public static let help = """
-      svo-bake demo --out demo.svo
-      svo-bake bake <scene.gltf|scene.obj> [--cell-cm 2] [--fit] --out file.svo
+      svo-bake demo [--solid] --out demo.svo
+      svo-bake recipe <scene.obj|scene.gltf|source.svoproject> --solid [--edit cut,x,y,z,r] --out edited.svoproject
+      Solid options for bake, demo, compare and recipe: --solid, repeatable --edit op,x,y,z,r in metres.
+      Operations: cut, add, paint, cut-box, add-box. A box uses r as the half-extent.
+      svo-bake bake <scene.gltf|scene.obj|source.svoproject> [--cell-cm 2] [--fit] --out file.svo
       svo-bake inspect <file.svo> [--json]
       svo-bake compare [scene.obj|scene.gltf|sample.svoproject] [--cell-cm 2] [--fit] [--width 128] [--json]
       svo-bake render <file.svo> [--width 256] --out view.ppm
@@ -22,13 +25,16 @@ public enum Engine {
 
     static func grid(_ project: Project, preview: Bool) throws -> Grid {
         try Grid(Triangle.scene(project), size: Float(project["cell"]) / 100,
-                 limit: preview ? 40 : 1024, scale: Float(project["scale"]), fit: preview || project["fit"] > 0.5)
+                 limit: preview ? 40 : 1024, scale: Float(project["scale"]), fit: preview || project["fit"] > 0.5,
+                 solid: project.solid == true, edits: project.edits ?? [])
     }
 
     /// Decode the candidate before replacing the active document. A mesh may
     /// still need a coarser export resolution after a successful import.
     public static func importing(_ data: Data, named name: String, into project: Project) throws -> Project {
         var next = project
+        next.solid = nil
+        next.edits = nil
         next.input = data
         next.inputName = name
         next.name = URL(fileURLWithPath:name).deletingPathExtension().lastPathComponent
@@ -39,14 +45,21 @@ public enum Engine {
 
     public static func preview(_ project: Project, mode: Int, time: Double) throws -> Preview {
         if mode == 4 || project.isOctree {
-            let tree = try baked(project)
-            var view = Preview(mesh: Mesh(), metrics: [
+            let (tree, stats) = try bakeWithStats(project)
+            var metrics: [(String,String)] = [
                 ("Occupied cells", String(tree.leaves)),
                 ("Cell size", String(format:"%.2f cm",tree.cell * 100)),
                 ("Tree depth", String(tree.depth)),
                 ("Chunks", String(tree.chunks)),
                 ("Nodes",String(tree.nodes)), ("Bytes",String(tree.bytes.count))
-            ])
+            ]
+            if let stats {
+                metrics.append(("Interior cells", String(stats.filled)))
+                metrics.append(("Removed cells", String(stats.removed)))
+                metrics.append(("Added cells", String(stats.added)))
+                metrics.append(("Painted cells", String(stats.painted)))
+            }
+            var view = Preview(mesh: Mesh(), metrics: metrics)
             view.octree = tree.bytes
             return view
         }
@@ -102,8 +115,18 @@ public enum Engine {
     }
 
     static func baked(_ project: Project) throws -> Octree {
-        if project.isOctree, let data = project.input { return try Octree(data: data) }
-        return try Octree(data:Octree.encode(grid(project, preview:false)))
+        try bakeWithStats(project).0
+    }
+
+    private static func bakeWithStats(_ project: Project) throws -> (Octree, SolidStats?) {
+        if project.isOctree, let data = project.input {
+            guard project.solid != true && (project.edits ?? []).isEmpty else {
+                throw StudioError("Baked files are read-only. Use the original mesh for solid edits.")
+            }
+            return (try Octree(data: data), nil)
+        }
+        let scene = try grid(project, preview:false)
+        return (try Octree(data:Octree.encode(scene)), scene.solidStats)
     }
 
     public static func export(_ project: Project, to url: URL) throws {
@@ -130,7 +153,7 @@ public enum Engine {
             var seen = Set<String>(), i = start
             while i < arguments.count {
                 let key = arguments[i]
-                guard seen.insert(key).inserted else { throw StudioError("Duplicate option " + key) }
+                guard key == "--edit" || seen.insert(key).inserted else { throw StudioError("Duplicate option " + key) }
                 if values.contains(key) {
                     guard i + 1 < arguments.count, !arguments[i+1].hasPrefix("--") else { throw StudioError(help) }
                     i += 2
@@ -144,10 +167,22 @@ public enum Engine {
                 project["cell"] = cm
             }
             if arguments.contains("--fit") { project["fit"] = 1 }
+            let edits = try arguments.indices.filter { arguments[$0] == "--edit" }.map { index in
+                guard index + 1 < arguments.count else { throw StudioError(help) }
+                return try VolumeEdit.parse(arguments[index+1])
+            }
+            if arguments.contains("--solid") || !edits.isEmpty {
+                guard !project.isOctree else { throw StudioError("Use the original mesh to edit a read-only octree.") }
+                project.solid = true
+                if !edits.isEmpty {
+                    project.edits = (project.edits ?? []) + edits
+                    try VolumeEdit.validate(project.edits ?? [])
+                }
+            }
         }
         func destination() throws -> String {
             let out = try value("--out")
-            if command == "bake" || command == "render" {
+            if command == "bake" || command == "recipe" || command == "render" {
                 let input = URL(fileURLWithPath:arguments[1]).standardizedFileURL.resolvingSymlinksInPath()
                 let output = URL(fileURLWithPath:out).standardizedFileURL.resolvingSymlinksInPath()
                 guard input != output else { throw StudioError("Choose a separate output path to preserve the source file.") }
@@ -164,22 +199,36 @@ public enum Engine {
                 else { project.inputName = url.lastPathComponent; project.input = bytes }
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width"],switches:["--fit","--json"])
+                              values:["--cell-cm","--width","--edit"],switches:["--fit","--json","--solid"])
             try applyGridOptions(&project)
             let width = arguments.contains("--width") ? Int(try value("--width")) : 128
             guard let width, (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
             return try format(DepthComparison.run(project,width:width))
-        case "bake","demo":
+        case "bake","demo","recipe":
             var project = Project()
-            if command == "bake" {
+            if command != "demo" {
                 let input = URL(fileURLWithPath: arguments[1])
-                project.inputName = input.lastPathComponent
-                project.input = try Data(contentsOf: input)
+                let bytes = try Data(contentsOf: input)
+                if input.pathExtension.lowercased() == Studio.projectExtension {
+                    project = try Project.read(bytes)
+                } else {
+                    project.inputName = input.lastPathComponent
+                    project.input = bytes
+                }
             }
-            try validateFlags(after:command == "bake" ? 2 : 1,values:["--out","--cell-cm"],switches:["--fit"])
+            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit"],switches:["--fit","--solid"])
             try applyGridOptions(&project)
             let out = try destination()
-            try export(project,to: URL(fileURLWithPath: out))
+            let url = URL(fileURLWithPath: out)
+            if command == "recipe" {
+                guard url.pathExtension == Studio.projectExtension, !project.isOctree else {
+                    throw StudioError("Save an editable mesh recipe to a .svoproject path.")
+                }
+                _ = try grid(project, preview:false)
+                try project.encoded().write(to:url, options:.atomic)
+            } else {
+                try export(project,to:url)
+            }
             return out
         case "inspect", "render":
             try validateFlags(after:2,values:command == "render" ? ["--out","--width"] : [],

@@ -15,6 +15,8 @@ Port the triangle–box test in `Geometry.swift` to a compute kernel. Reuse arit
 
 ### 0.2-P0-2 · Solid interiors and local edits
 
+**Implemented preview.** [Solid authoring](SVO_FORMAT.md) supports CPU fill, ordered sphere and cube edits, amber paint, a saved source project and SVOB v1 snapshots. The v2 streaming layout, copy-on-write commits, standalone edit log, additional shapes and host integration below remain proposed.
+
 Build this on validated subtree chunks. The CPU path must work independently of P0-1. Specify `SVO_FORMAT.md` for SVOB v2 with a solid flag, per-mesh interior materials, chunk versions and explicitly empty entries. Fill closed meshes by parity on one axis and use a darkened base colour as the initial interior material. Detect open meshes and retain surface-only mode. Explain how to rebake an unsupported v1, open or shared-subtree asset before editing.
 
 Add or subtract spheres, boxes, capsules and small signed distance bricks. Support attribute painting. Restrict conservative tests to affected Morton ranges, derive exposed attributes from the interior material and shape normals, then rebuild touched subtrees and ancestor aggregates. Publish copy-on-write chunk versions at a host-selected boundary. Report removed voxels so the host can handle debris.

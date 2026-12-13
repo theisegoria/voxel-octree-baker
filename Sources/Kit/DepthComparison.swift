@@ -5,7 +5,8 @@ struct DepthComparison {
     static func run(_ project: Project, width: Int) throws -> [String:Any] {
         guard !project.isOctree else { throw StudioError("Compare requires the original triangle scene or project.") }
         let source = try Triangle.scene(project)
-        let grid = try Grid(source,size:Float(project["cell"]) / 100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5)
+        let grid = try Grid(source,size:Float(project["cell"]) / 100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5,
+                            solid:project.solid == true, edits:project.edits ?? [])
         let tree = try Octree(data:Octree.encode(grid))
         let side = Float(1 << tree.depth)
         let step = side / Float(width)
@@ -51,6 +52,15 @@ struct DepthComparison {
         errors.sort()
         var result: [String:Any] = ["rays":width*width,"matched_hits":common,"missed_triangle_hits":misses,
                                    "extra_voxel_hits":extra,"cell_m":tree.cell,"axis":"+Z"]
+        if let stats = grid.solidStats {
+            result["reference"] = "original_triangles"
+            result["surface_cells"] = stats.shell
+            result["interior_cells"] = stats.filled
+            result["removed_cells"] = stats.removed
+            result["added_cells"] = stats.added
+            result["painted_cells"] = stats.painted
+            result["occupied_cells"] = grid.cells.count
+        }
         if !errors.isEmpty {
             result["mean_absolute_depth_m"] = errors.reduce(0,+) / Float(errors.count)
             result["p95_absolute_depth_m"] = errors[Int(Double(errors.count-1)*0.95)]

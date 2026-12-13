@@ -18,6 +18,74 @@
         }
       }
     },
+    "Add box": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add box"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "立方体を追加"
+          }
+        }
+      }
+    },
+    "Add sphere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add sphere"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "球を追加"
+          }
+        }
+      }
+    },
+    "Added cells": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Added cells"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "追加したセル数"
+          }
+        }
+      }
+    },
+    "Apply edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply edit"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "編集を適用"
+          }
+        }
+      }
+    },
     "Aqueduct": {
       "extractionState": "manual",
       "localizations": {
@@ -167,6 +235,57 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "チャンク"
+          }
+        }
+      }
+    },
+    "Closed meshes only. Edits use scaled world metres.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Closed meshes only. Edits use scaled world metres."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "閉じたメッシュのみ使用できます。編集座標は拡縮後のワールド空間のメートル単位です。"
+          }
+        }
+      }
+    },
+    "Cut box": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cut box"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "立方体でくり抜く"
+          }
+        }
+      }
+    },
+    "Cut sphere": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cut sphere"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "球でくり抜く"
           }
         }
       }
@@ -375,6 +494,23 @@
         }
       }
     },
+    "Half-extent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Half-extent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "辺の長さの半分"
+          }
+        }
+      }
+    },
     "Import": {
       "extractionState": "manual",
       "localizations": {
@@ -422,6 +558,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "インスペクタ"
+          }
+        }
+      }
+    },
+    "Interior cells": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interior cells"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "内部のセル数"
           }
         }
       }
@@ -630,6 +783,40 @@
         }
       }
     },
+    "Paint amber": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paint amber"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "琥珀色で塗る"
+          }
+        }
+      }
+    },
+    "Painted cells": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Painted cells"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "着色したセル数"
+          }
+        }
+      }
+    },
     "Preview cells": {
       "extractionState": "manual",
       "localizations": {
@@ -677,6 +864,57 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "プレビューを表示できません"
+          }
+        }
+      }
+    },
+    "Radius": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Radius"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "半径"
+          }
+        }
+      }
+    },
+    "Remove last": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove last"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "最後の編集を削除"
+          }
+        }
+      }
+    },
+    "Removed cells": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removed cells"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "削除したセル数"
           }
         }
       }
@@ -749,6 +987,23 @@
         }
       }
     },
+    "Saved edits": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved edits"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "保存した編集数"
+          }
+        }
+      }
+    },
     "Scene contains only degenerate triangles.": {
       "extractionState": "manual",
       "localizations": {
@@ -779,6 +1034,23 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "陰影"
+          }
+        }
+      }
+    },
+    "Shape": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shape"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "形状"
           }
         }
       }
@@ -830,6 +1102,40 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "ビューポートの数値を表示"
+          }
+        }
+      }
+    },
+    "Size": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Size"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "サイズ"
+          }
+        }
+      }
+    },
+    "Solid interiors": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solid interiors"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "内部を充填"
           }
         }
       }
@@ -1034,6 +1340,57 @@
           "stringUnit": {
             "state": "needs_review",
             "value": "WASDで移動・Q/Eで昇降・矢印で回転"
+          }
+        }
+      }
+    },
+    "X": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "X"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "X"
+          }
+        }
+      }
+    },
+    "Y": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Y"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Y"
+          }
+        }
+      }
+    },
+    "Z": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Z"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "needs_review",
+            "value": "Z"
           }
         }
       }

@@ -14,6 +14,12 @@ Orbit the aqueduct and switch diagnostic views. Export the tree and inspect its 
 
 Drag to orbit, use the zoom slider to inspect details, and double-click to reset the camera. Save the project to preserve the inputs. Export creates a separate runtime artifact.
 
+## Solid interiors and edits
+
+Try **Inspector → Solid interiors** on the aqueduct, then **Cut sphere → Apply edit**. The default centre passes through the front of the left pier. **Mesh** and **Cutaway depth** show a coarse cross-section. Return to the ray view for the actual export resolution and edit counts. Save a project to keep the source and edits. Export creates a read-only SVOB v1 snapshot.
+
+The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, controls, measurements and limits. To reproduce a cavity and check its depth with 100,000 rays, run `./script/test_solids.sh`.
+
 ## Xcode
 
 Open [VoxelOctreeBaker.xcodeproj](VoxelOctreeBaker.xcodeproj) directly. Select **My Mac** on Apple silicon. XcodeGen and a development team are unnecessary for local builds.

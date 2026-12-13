@@ -28,6 +28,8 @@ public struct Project: Codable, Sendable, Equatable {
     public let version: Int
     public var name: String
     public var values: [String: Double]
+    public var solid: Bool?
+    public var edits: [VolumeEdit]?
     public var input: Data?
     public var inputName: String?
     public init() {
@@ -49,6 +51,10 @@ public struct Project: Codable, Sendable, Equatable {
         }
         for control in Engine.controls where !control.range.contains(project[control.key]) {
             throw StudioError("Out of range: \(control.title)")
+        }
+        try VolumeEdit.validate(project.edits ?? [])
+        if project.isOctree && (project.solid == true || !(project.edits ?? []).isEmpty) {
+            throw StudioError("A baked octree is read-only. Import the original mesh to edit it.")
         }
         return project
     }

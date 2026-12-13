@@ -21,6 +21,7 @@ struct Controls: View {
                             .font(.callout).foregroundStyle(.secondary)
                     } else {
                     Text(LocalizedStringKey(Workspace.section)).font(.headline)
+                    SolidControls(document:document)
                     ForEach(Engine.controls.filter { mesh || ($0.key != "gap" && $0.key != "clip") }) { control in
                         ParameterRow(control: control, document: document)
                     }
@@ -37,6 +38,8 @@ struct Controls: View {
                 Button("Reset Controls") {
                     var updated = document.project
                     updated.values = Project().values
+                    updated.solid = nil
+                    updated.edits = nil
                     document.change(updated, undo: undo, name: "Reset Controls")
                 }
                 Spacer()
@@ -81,6 +84,69 @@ private struct ParameterRow: View {
                     if editing { draft = value }
                     else if let current = draft { draft = nil; update(current) }
                 }.labelsHidden().controlSize(.small)
+            }
+        }
+    }
+}
+
+private struct SolidControls: View {
+    let document: StudioDocument
+    @Environment(\.undoManager) private var undo
+    @State private var operation = VolumeEdit.Operation.cut
+    @State private var x = -0.38
+    @State private var y = 0.28
+    @State private var z = -0.15
+    @State private var radius = 0.09
+    private var edits: [VolumeEdit] { document.project.edits ?? [] }
+
+    private func update(_ title: String, _ action: (inout Project) -> Void) {
+        var next = document.project
+        action(&next)
+        document.change(next, undo:undo, name:NSLocalizedString(title, comment:"Solid edit undo"))
+    }
+
+    private func label(_ op: VolumeEdit.Operation) -> LocalizedStringKey {
+        switch op {
+        case .cut: "Cut sphere"
+        case .add: "Add sphere"
+        case .paint: "Paint amber"
+        case .cutBox: "Cut box"
+        case .addBox: "Add box"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment:.leading, spacing:9) {
+            Toggle("Solid interiors",isOn:Binding(get: { document.project.solid == true }, set:{ enabled in
+                update("Solid interiors") { $0.solid = enabled ? true : nil }
+            }))
+            if document.project.solid == true {
+                Text("Closed meshes only. Edits use scaled world metres.").font(.caption).foregroundStyle(.secondary)
+                Picker("Shape",selection:$operation) {
+                    ForEach(VolumeEdit.Operation.allCases,id:\.self) { op in Text(label(op)).tag(op) }
+                }
+                HStack {
+                    TextField("X",value:$x,format:.number)
+                    TextField("Y",value:$y,format:.number)
+                    TextField("Z",value:$z,format:.number)
+                }.textFieldStyle(.roundedBorder)
+                LabeledContent {
+                    TextField("Size",value:$radius,format:.number).labelsHidden()
+                        .frame(width:88).textFieldStyle(.roundedBorder)
+                } label: {
+                    if operation == .addBox || operation == .cutBox { Text("Half-extent") }
+                    else { Text("Radius") }
+                }
+                HStack {
+                    Button("Apply edit") {
+                        let edit = VolumeEdit(operation:operation,center:SIMD3(x,y,z),radius:radius)
+                        update("Apply edit") { $0.edits = edits + [edit] }
+                    }.disabled(radius <= 0 || edits.count >= 128 || ![x,y,z,radius].allSatisfy { abs($0) <= 4e12 })
+                    Button("Remove last") {
+                        update("Remove last") { $0.edits = edits.count > 1 ? Array(edits.dropLast()) : nil }
+                    }.disabled(edits.isEmpty)
+                }
+                LabeledContent("Saved edits", value: String(edits.count))
             }
         }
     }
