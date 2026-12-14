@@ -30,6 +30,10 @@ builds the same companion sources as SwiftPM with a workspace-specific module na
 `.svo` identifier used by Voxel View. The copy of `CaptureBundle.swift` shared with Terrain Studio is pinned in
 `script/capture-bundle-1.0.sha256`. The synthetic room passed. Physical capture, screen review and notarization remain open.
 
+The inspector can [compare six axes and the current camera](Engine.md#other-views), save a JSON report and export a
+portable mesh recipe. File → Import Portable Recipe opens a new editable project with a verified source. Partitioned
+recipes preserve their bake path across import, export and relinking.
+
 ## Next, in order
 
 1. Voxel View P0-2. The iPhone reader is checked against both C++ layouts. Sharing the Mac decoder also requires

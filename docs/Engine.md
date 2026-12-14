@@ -117,6 +117,12 @@ Empty-space skipping on the shell cut 14,777,367 ray lookups to 389,392. Camera 
 
 ### Other views
 
+Choose **Inspector → Compare Views…** while editing a source mesh. **Rays per side** sets a square grid for each axis and, optionally, the current camera. The orbit sample uses the current direction and fits the full grid. The flight sample uses the camera's eye, forward direction and zoom, with the shorter screen dimension defining its square field of view. Move the camera before opening the comparison to inspect a different angle.
+
+The table counts rays that hit both representations, missed triangle samples and extra octree hits. Errors are absolute distances in millimetres on matched rays. A dash indicates no matches. **Precise hits** displays the triangle-index results for a CPU surface and keeps the original voxel results in the saved report. Turn off solid interiors and Metal to enable it. Closing the sheet cancels pending work.
+
+**Save JSON…** uses the same fields and metre units as the command line. To replay the camera, copy the final `view` string in `views` and pass it as a second `--view` argument after `--view axes`. Use the same source, settings and width. Add `--refine` if the sheet displayed precise hits.
+
 Add `--view` to compare from other directions. It accepts `+x`, `-x`, `+y`, `-y`, `+z` and `-z`, `axes` for all six, `ortho:dx,dy,dz` for an orthographic view along any direction, and `persp:eyeX,eyeY,eyeZ,targetX,targetY,targetZ,fov` for a pinhole camera with a vertical field of view of 1–170 degrees. Positions are in scaled world metres. Repeat the option for several views. Without `--view` the original +Z comparison runs and its output is unchanged.
 
 ```sh

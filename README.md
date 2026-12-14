@@ -16,6 +16,10 @@ Drag to orbit, use the zoom slider to inspect details, and double-click to reset
 
 For accurate mesh picking, choose **Inspector → Export Precise Ray Pair…**. This writes the same conservative octree and a separate triangle index. Try the [grazing-ray example](docs/Engine.md#precise-ray-hits) with the CLI or the portable C++23 reader.
 
+Choose **Inspector → Compare Views…** to [compare triangle and voxel hits](docs/Engine.md#other-views) from all six axes and the current camera. Switch to **Precise hits** on a CPU surface bake and use **Save JSON…** to retain the results. The camera entry can be replayed with `svo-bake compare --view`.
+
+For a portable mesh recipe, choose **File → Import Portable Recipe…** and try [Cube.svobake](Examples/Cube.svobake). Save the new editable project, enable **Partitioned bake**, then use **Inspector → Export Portable Recipe…** with the original [Cube.obj](Examples/Cube.obj). Keep the recipe and mesh together when moving them. [Recipe guide](docs/SVO_FORMAT.md#portable-scene-recipes)
+
 ## Solid interiors and edits
 
 Try **Inspector → Solid interiors** on the aqueduct, then **Cut sphere → Apply edit**. The default centre passes through the front of the left pier. **Mesh** and **Cutaway depth** show a coarse cross-section. Return to the ray view for the actual export resolution and edit counts. Save a project to keep the source and edits. Export creates a read-only SVOB v1 snapshot.

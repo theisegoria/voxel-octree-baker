@@ -120,7 +120,8 @@ private func inspectPortable(_ url: URL) throws -> [String:Any] {
                              ("scene","path",".hidden/secret.obj"),("scene","role","unexpected"),
                              ("scene","kind","gltf"),("scene","sha256","1234"),
                              ("options","surface","unknown"),("options","sourceScale",0),
-                             ("options","cellCM",900),("options","unknown",true)] {
+                             ("options","cellCM",900),("options","unknown",true),
+                             ("options","partitioned",NSNull()),("options","partitioned","yes")] {
         var mutated = input, meta = suite, refs = references, settings = options
         switch area {
         case "root": mutated[key] = value
@@ -131,6 +132,73 @@ private func inspectPortable(_ url: URL) throws -> [String:Any] {
         try JSONSerialization.data(withJSONObject:mutated).write(to:testFile)
         #expect(throws:(any Error).self) { try PortableRecipe.load(testFile) }
     }
+}
+
+@Suite struct PortableEditorTests {
+    @Test func editorAndCLIKeepTheSameSettingsAndRejectChangedOriginals() throws {
+        let (root,scene,recipe) = try portableFixture()
+        defer { try? FileManager.default.removeItem(at:root) }
+        let source = try Data(contentsOf:scene)
+        var project = try Engine.importing(source,named:"Cube.obj",into:Project())
+        #expect(Engine.recipeMeshExtension(Project()) == nil)
+        #expect(Engine.recipeMeshExtension(project) == "obj")
+        project.partitioned = true
+        project["cell"] = 5
+        try Engine.exportRecipe(project,matching:scene,to:recipe)
+        let editorFile = root.appendingPathComponent("Editor.svoproject")
+        try Engine.importRecipe(recipe,to:editorFile)
+        let cliFile = root.appendingPathComponent("CLI.svoproject")
+        _ = try Engine.run(["resolve",recipe.path,"--out",cliFile.path])
+        let editorBytes = try Data(contentsOf:editorFile)
+        #expect(try Data(contentsOf:cliFile) == editorBytes)
+        #expect(try Project.read(editorBytes) == project)
+        #expect(throws:StudioError.self) { try Engine.importRecipe(recipe,to:editorFile) }
+        try (source + Data("\n# different mesh file".utf8)).write(to:scene)
+        let mismatch = root.appendingPathComponent("Mismatch.svobake")
+        let stale = root.appendingPathComponent("Stale.svoproject")
+        #expect(throws:StudioError.self) { try Engine.exportRecipe(project,matching:scene,to:mismatch) }
+        #expect(throws:StudioError.self) { try Engine.importRecipe(recipe,to:stale) }
+        #expect(!FileManager.default.fileExists(atPath:mismatch.path) && !FileManager.default.fileExists(atPath:stale.path))
+        #expect(try Data(contentsOf:editorFile) == editorBytes)
+    }
+
+    @Test func cliRecipePreservesPartitionedMeshAtPackAndResolve() throws {
+        let (root,scene,recipe) = try portableFixture()
+        defer { try? FileManager.default.removeItem(at:root) }
+        _ = try Engine.run(["recipe",scene.path,"--partitioned","--out",recipe.path])
+        let stored = try PortableRecipe.load(recipe)
+        #expect(stored.options.partitioned == true)
+        let resolved = try stored.resolve(at:recipe)
+        #expect(resolved.inputName == "Cube.obj" && resolved.partitioned == true)
+    }
+}
+
+@Test func portablePartitionedRecipesRetainTheirSurfacePathAcrossConversions() throws {
+    let (root,scene,recipe) = try portableFixture()
+    defer { try? FileManager.default.removeItem(at:root) }
+    let embedded = root.appendingPathComponent("Embedded.svoproject")
+    let relinked = root.appendingPathComponent("Relinked.svobake")
+    let roundTrip = root.appendingPathComponent("Converted.svobake")
+    _ = try Engine.run(["pack",scene.path,"--partitioned","--solid","--cell-cm","5","--out",recipe.path])
+    let original = try PortableRecipe.load(recipe)
+    #expect(original.options.partitioned == true)
+    #expect(try inspectPortable(recipe)["partitioned"] as? Bool == true)
+    _ = try Engine.run(["resolve",recipe.path,"--out",embedded.path])
+    let project = try Project.read(Data(contentsOf:embedded))
+    #expect(project.partitioned == true && project.solid == true)
+    _ = try Engine.run(["pack",embedded.path,"--scene",scene.path,"--out",roundTrip.path])
+    _ = try Engine.run(["relink",roundTrip.path,"--scene",scene.path,"--out",relinked.path])
+    let result = try PortableRecipe.load(relinked)
+    #expect(result.options == original.options)
+    #expect(try Engine.baked(result.resolve(at:relinked)).bytes == Engine.baked(project).bytes)
+    // Exercise a persisted Metal request without requiring a GPU to inspect it.
+    var gpu = project
+    gpu.metal = true
+    let restored = try PortableRecipe.Options(gpu).project()
+    #expect(restored.partitioned == true && restored.metal == true)
+    let fixture = try PortableRecipe.load(portableExamples.appendingPathComponent("Cube.svobake"))
+    #expect(fixture.options.partitioned == nil)
+    #expect(try fixture.encoded() == Data(contentsOf:portableExamples.appendingPathComponent("Cube.svobake")))
 }
 
 @Test func portableRecipeWorksWithEditLogAndCheckedInCube() throws {

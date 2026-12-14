@@ -24,14 +24,14 @@ public enum Engine {
       With --sdf, bake, recipe, compare and stream read the Terrain 1.3 distance bricks directly
       as a solid volume. The cell size is the volume cell divided by 1, 2, 4 or 8, up to 100 cm.
       Surface path for bake, demo, compare, pack and recipe: --gpu or --cpu (default CPU).
-      Large bakes: add --partitioned to bake, demo, recipe, refine, compare or stream. It bakes one
+      Large bakes: add --partitioned to bake, demo, pack, recipe, refine, compare or stream. It bakes one
       depth-five block at a time, streams the file and matches the single-pass bytes.
       It works with --solid, --edit and --brick, with edit-log, append and replay, and with
       terrain columns, --dig and --sdf distance bricks. On a mesh, --gpu lets Metal test the
       surface coverage of each block. Refinement requires CPU surface coverage.
       svo-bake profile-surface [--source] [--samples 9] [--json]
       Mesh scale: --scale 0.001...4 (default 1).
-      svo-bake pack <scene.obj|scene.gltf> [--cell-cm 5] [--solid] [--edit op,x,y,z,r] --out <new.svobake>
+      svo-bake pack <scene.obj|scene.gltf> [--cell-cm 5] [--partitioned] [--solid] [--edit op,x,y,z,r] --out <new.svobake>
       svo-bake pack <source.svoproject> --scene <matching.obj|matching.gltf> --out <new.svobake>
       svo-bake inspect <recipe.svobake> [--json]
       svo-bake resolve <recipe.svobake> --out <new.svoproject>
@@ -417,12 +417,16 @@ public enum Engine {
             let embedded = input.pathExtension.lowercased() == Studio.projectExtension
             var values: Set<String> = ["--out","--cell-cm","--scale","--edit","--brick"]
             if embedded { values.insert("--scene") }
-            try validateFlags(after:2,values:values,switches:["--solid","--fit","--cpu","--gpu"])
+            try validateFlags(after:2,values:values,switches:["--solid","--fit","--cpu","--gpu","--partitioned"])
             let scene = try embedded ? PortableRecipe.location(value("--scene")) : input
             var settings = try embedded ? load(input) : Project()
             try applyGridOptions(&settings)
             let out = try value("--out")
-            try PortableRecipe.pack(scene:scene,settings:settings,matchingEmbedded:embedded,to:PortableRecipe.location(out))
+            if embedded {
+                try exportRecipe(settings,matching:scene,to:PortableRecipe.location(out))
+            } else {
+                try PortableRecipe.pack(scene:scene,settings:settings,matchingEmbedded:false,to:PortableRecipe.location(out))
+            }
             return out
         }
         switch command {
@@ -439,16 +443,11 @@ public enum Engine {
         case "relink","resolve":
             try validateFlags(after:2,values:command == "relink" ? ["--out","--scene"] : ["--out"],switches:[])
             let input = PortableRecipe.location(arguments[1]), out = try value("--out")
-            let recipe = try PortableRecipe.load(input), output = PortableRecipe.location(out)
+            let output = PortableRecipe.location(out)
             if command == "relink" {
-                try recipe.relink(scene:PortableRecipe.location(value("--scene")),to:output)
+                try PortableRecipe.load(input).relink(scene:PortableRecipe.location(value("--scene")),to:output)
             } else {
-                guard output.pathExtension.lowercased() == Studio.projectExtension else {
-                    throw StudioError("Resolve to a new .svoproject file.")
-                }
-                let source = try recipe.resolve(at:input)
-                try checkBake(source)
-                try EditLog.publish(source.encoded(),to:output)
+                try importRecipe(input,to:output)
             }
             return out
         case "edit-log", "append", "replay":
@@ -556,9 +555,6 @@ public enum Engine {
             try applyGridOptions(&project)
             let refine = arguments.contains("--refine")
             if refine && project.isTerrain { throw StudioError("Use a triangle mesh for refinement, not terrain columns.") }
-            if refine && (project.metal == true || project.solid == true) {
-                throw StudioError("Triangle refinement requires a CPU surface bake. Use --cpu and turn off solid interiors.")
-            }
             let views = try arguments.indices.filter { arguments[$0] == "--view" }.flatMap { try ComparisonView.parse(arguments[$0+1]) }
             if !views.isEmpty && project.isTerrain { throw StudioError("Views apply to triangle meshes. Terrain comparison walks the whole tree.") }
             let split = project.partitioned == true

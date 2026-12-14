@@ -3,8 +3,14 @@ import Foundation
 /// Independent projected triangle reference for the same orthographic +Z rays.
 struct DepthComparison {
     /// With no `views`, the original positive-Z comparison and its output.
-    static func run(_ project: Project, width: Int, refine: Bool = false, views: [ComparisonView] = []) throws -> [String:Any] {
+    static func run(_ project: Project, width: Int, refine: Bool = false, views: [ComparisonView] = [],
+                    camera: ViewerComparisonCamera? = nil) throws -> [String:Any] {
+        guard (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
         guard !project.isOctree else { throw StudioError("Compare requires the original triangle scene or project.") }
+        guard !project.isTerrain else { throw StudioError("Views apply to triangle meshes. Terrain comparison walks the whole tree.") }
+        if refine && (project.metal == true || project.solid == true) {
+            throw StudioError("Triangle refinement requires a CPU surface bake. Use --cpu and turn off solid interiors.")
+        }
         let source = try Triangle.scene(project)
         // A partitioned tree is read from a temporary file, so it has no in-memory leaf limit.
         let builder = project.partitioned == true && refine ? RefinedScene.Builder() : nil
@@ -17,9 +23,11 @@ struct DepthComparison {
         let companion = try builder?.encode(snapshot:tree.bytes)
             ?? grid.flatMap { refine ? try RefinedScene.encode(tree:tree,grid:$0,faces:source,scale:scale) : nil }
         let precise = try companion.map { try RefinedScene(snapshot:tree.bytes,refinement:$0) }
-        var result = views.isEmpty
+        var selected = views
+        if let camera { selected.append(try camera.view(in:tree)) }
+        var result = selected.isEmpty
             ? try positiveZ(tree:tree,source:source,scale:scale,width:width,precise:precise)
-            : try ViewComparison.run(tree:tree,source:source,scale:scale,width:width,views:views,precise:precise)
+            : try ViewComparison.run(tree:tree,source:source,scale:scale,width:width,views:selected,precise:precise)
         result["cell_m"] = tree.cell
         let rechecks = partitioned?.1.gpuRechecks ?? grid?.gpuRechecks
         result["surface_path"] = (rechecks == nil ? "cpu" : "metal") + (partitioned == nil ? "" : "-partitioned")

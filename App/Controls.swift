@@ -6,9 +6,11 @@ struct Controls: View {
     let document: StudioDocument
     let metrics: [(String,String)]
     let mesh: Bool
+    let compare: () -> Void
     let canExport: Bool
     let exportPair: () -> Void
     let exportStream: () -> Void
+    let exportRecipe: () -> Void
     @Environment(\.undoManager) private var undo
     var body: some View {
         VStack(spacing: 0) {
@@ -48,7 +50,17 @@ struct Controls: View {
                         ParameterRow(control: control, document: document)
                     }
                     Divider()
+                    Button("Compare Views…",systemImage:"viewfinder.circle",action:compare)
+                        .disabled(!canExport)
+                    Text("Check the six axes and camera angle against the original triangles.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    Divider()
                     Text("Export").font(.headline)
+                    if Engine.recipeMeshExtension(document.project) != nil {
+                        Button("Export Portable Recipe…",action:exportRecipe).disabled(!canExport)
+                        Text("Keeps the bake settings and a relative reference to the original mesh.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    }
                     Text(LocalizedStringKey(Workspace.details)).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Export Precise Ray Pair…",action:exportPair)

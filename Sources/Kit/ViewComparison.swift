@@ -13,7 +13,13 @@ enum ComparisonView: Equatable, Sendable {
     static let axes: [ComparisonView] = (0..<3).flatMap { [ComparisonView.axis($0,positive:true),.axis($0,positive:false)] }
 
     var name: String {
-        func list(_ values: [Double]) -> String { values.map { String(format:"%g",$0) }.joined(separator:",") }
+        // The viewer's exported camera can be passed back to --view exactly.
+        func list(_ values: [Double]) -> String {
+            values.map { value in
+                let token = String(value)
+                return token.hasSuffix(".0") ? String(token.dropLast(2)) : token
+            }.joined(separator:",")
+        }
         switch self {
         case .axis(let k, let positive): return (positive ? "+" : "-") + ["X","Y","Z"][k]
         case .orthographic(let d): return "ortho:" + list([d.x,d.y,d.z])

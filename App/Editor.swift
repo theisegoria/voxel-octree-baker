@@ -27,6 +27,7 @@ struct Editor: View {
     @State private var dragStart: Camera?
     @SceneStorage("showInspector") private var inspector = false
     @State private var importing = false
+    @State private var comparing = false
     @State private var failure: String?
     @State private var rendererFailure: String?
     @State private var output: URL?
@@ -72,9 +73,14 @@ struct Editor: View {
             statusBar
         }
         .inspector(isPresented: $inspector) {
-            Controls(document:document,metrics:preview?.metrics ?? [],mesh:meshMode,
-                     canExport:!exporting && failure == nil && preview != nil,exportPair:{ save(pair:true) },exportStream:{ save(stream:true) })
+            Controls(document:document,metrics:preview?.metrics ?? [],mesh:meshMode,compare:{ comparing = true },
+                     canExport:!exporting && failure == nil && preview != nil,exportPair:{ save(.pair) },
+                     exportStream:{ save(.stream) },exportRecipe:{ save(.recipe) })
                 .inspectorColumnWidth(min: 245, ideal: 285, max: 380)
+        }
+        .sheet(isPresented:$comparing) {
+            CompareViewsSheet(project:document.project,
+                              camera:flight ? .flight(eye:eye,forward:forward,zoom:camera.zoom) : .orbit(forward:forward))
         }
         .navigationTitle(Studio.name)
         .navigationSubtitle(document.project.inputName ?? (document.project.name == Studio.sample ? NSLocalizedString(Studio.sample,comment:"Demo name") : document.project.name))
@@ -260,26 +266,51 @@ struct Editor: View {
         } catch { NSAlert(error: error).runModal() }
     }
 
-    private func save(pair: Bool = false, stream: Bool = false) {
+    private enum ExportKind: Sendable { case snapshot, pair, stream, recipe }
+
+    private func save(_ kind:ExportKind = .snapshot) {
+        let source = document.project
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = document.project.name + (pair ? " - Rays" : "." + Engine.outputExtension)
-        if pair {
+        let scene: URL?
+        if kind == .recipe {
+            guard let ext = Engine.recipeMeshExtension(source) else { return }
+            let picker = NSOpenPanel()
+            picker.message = String(localized:"Choose the original mesh. Its bytes must match the embedded source.")
+            picker.allowedContentTypes = [UTType(filenameExtension:ext) ?? .data]
+            picker.treatsFilePackagesAsDirectories = true
+            guard picker.runModal() == .OK, let mesh = picker.url else { return }
+            scene = mesh
+            panel.allowedContentTypes = [UTType(exportedAs:Engine.recipeType,conformingTo:.json)]
+            let parent = mesh.deletingLastPathComponent()
+            panel.directoryURL = ["voxelscan","terrain"].contains(parent.pathExtension.lowercased())
+                ? parent.deletingLastPathComponent() : parent
+            panel.message = String(localized:"Save beside the mesh or in a parent folder. Keep the mesh with this recipe.")
+        } else { scene = nil }
+        let suffix = kind == .recipe ? ".svobake" : "." + Engine.outputExtension
+        panel.nameFieldStringValue = source.name + (kind == .pair ? " - Rays" : suffix)
+        if kind == .pair {
             panel.message = String(localized:"Choose a new folder name. It will contain Scene.svo and Scene.svorefine.")
         }
-        if stream {
+        if kind == .stream {
             panel.message = String(localized:"Saving over a stream of the same grid publishes the next generation. Unchanged chunks keep their version.")
         }
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let source = document.project
         exporting = true
         Task {
             defer { exporting = false }
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    if pair { _ = try RefinedScene.export(source,to:url) }
-                    else if stream { try Engine.exportStream(source,to:url) }
-                    else { try Engine.export(source,to:url) }
+                    switch kind {
+                    case .pair: _ = try RefinedScene.export(source,to:url)
+                    case .stream: try Engine.exportStream(source,to:url)
+                    case .snapshot: try Engine.export(source,to:url)
+                    case .recipe:
+                        guard let scene else { throw StudioError("Choose the original OBJ or glTF mesh for this project.") }
+                        let scoped = scene.startAccessingSecurityScopedResource()
+                        defer { if scoped { scene.stopAccessingSecurityScopedResource() } }
+                        try Engine.exportRecipe(source,matching:scene,to:url)
+                    }
                 }.value
                 if source == document.project { output = url }
             } catch let issue as StudioError {

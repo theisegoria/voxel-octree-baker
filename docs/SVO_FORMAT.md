@@ -75,6 +75,8 @@ A `.svobake` is a small, external-scene recipe for the CLI. Keep it alongside it
 
 Use `resolve` to make a self-contained `.svoproject` for the native editor. The recipe keeps a stable UUID and the SHA-256 of exactly one scene. Its own format version is independent of SVOB and SVOE. The recipe has no undo journal. Resolution creates a new editor document, without the recipe envelope. Existing `.svoproject` files can still be baked directly.
 
+In the Mac app choose **File → Import Portable Recipe…**. Select a recipe and a new project name. The importer checks the original file and validates the bake before opening the editable project. **Inspector → Export Portable Recipe…** is available for embedded OBJ and glTF sources. Select the original mesh and a new recipe beside it or in an enclosing folder. For an imported Voxel Scan, select the original `scene.gltf` inside the capture and save the recipe outside the capture. Changed meshes and occupied destinations are rejected.
+
 ### Reproduce the sample
 
 Run these commands from the checkout root.
@@ -113,7 +115,9 @@ cp "$work/Cube.obj" "$work/Replacement.obj"
 "$cli" inspect "$work/Relinked.svobake" --json
 ```
 
-`pack` creates a new identity. For an existing editor project the named source must match its embedded mesh byte for byte. Packing an OBJ or glTF directly also accepts `--fit`, `--cpu` or `--gpu`, and repeated `--edit` arguments. The `recipe` command also selects this format when its output ends in `.svobake`. A recipe can be used as input to `compare`, `edit-log`, `append` and `replay`.
+`pack` creates a new identity. For an existing editor project the named source must match its embedded mesh byte for byte. Packing an OBJ or glTF directly also accepts `--fit`, `--partitioned`, `--cpu` or `--gpu`, and repeated `--edit` arguments. The `recipe` command also selects this format when its output ends in `.svobake`. A recipe can be used as input to `compare`, `edit-log`, `append` and `replay`.
+
+The optional `partitioned` flag preserves a large mesh's bake path through packing, inspection, resolution and relinking. Ordinary single-pass recipes keep the original bytes and omit this key. Older readers with a fixed option list reject recipes that use it. The SVOB output format stays unchanged.
 
 `inspect` reports `current`, `changed`, `missing` or `unsafe`. Even a comment changes the source hash. A stale, missing or unsafe scene blocks resolution and baking. After reviewing a new scene, run `relink` with the file to accept, even if its name stayed the same. Relinking validates the replacement using the saved options, preserves the UUID, requires the same scene kind and writes a new recipe. Keep the previous recipe until its replacement is checked. Portable outputs require fresh paths.
 
@@ -124,7 +128,7 @@ cp "$work/Cube.obj" "$work/Replacement.obj"
 | `format`, `version` | `io.github.theisegoria.voxeloctreebaker.recipe`, integer 1 |
 | `suite` | `studio.project` schema 1, UUID `projectId`, tool `svo-bake`, `toolFormatVersion` 1, `createdWith` version and one reference |
 | `suite.references[0]` | Role `scene`, kind `obj` or `gltf`, relative path and lowercase SHA-256 of the source bytes |
-| `options` | `cellCM` in 0.5–100, `sourceScale` in 0.001–4, Boolean `fit` and `solid`, `surface` set to `cpu` or `metal` and up to 128 ordered `edits` with the editor's operation and material semantics |
+| `options` | `cellCM` in 0.5–100, `sourceScale` in 0.001–4, Boolean `fit` and `solid`, optional Boolean `partitioned`, `surface` set to `cpu` or `metal` and up to 128 ordered `edits` with the editor's operation and material semantics |
 
 Recipes are limited to 512 KiB and scenes to 256 MiB. Use local regular files. Absolute stored paths, parent traversal, links, hidden files and credential paths are rejected. Only the selected mesh is referenced. Embedded glTF buffers are required. OBJ sidecars, terrain folders, procedural demos and baked SVOB files cannot act as portable scene sources. Viewer settings are omitted. Choosing a Metal surface still leaves solid filling and edits on the CPU.
 

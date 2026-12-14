@@ -2,6 +2,38 @@ import CryptoKit
 import Darwin
 import Foundation
 
+extension Engine {
+    public static let recipeType = PortableRecipe.fileType
+
+    /// Return an extension only when the editor holds an original mesh that
+    /// can be checked against a user-selected external file.
+    public static func recipeMeshExtension(_ project: Project) -> String? {
+        guard !project.isTerrain, !project.isOctree, project.input != nil,
+              let name = project.inputName else { return nil }
+        let kind = (name as NSString).pathExtension.lowercased()
+        return ["obj","gltf"].contains(kind) ? kind : nil
+    }
+
+    public static func exportRecipe(_ project: Project, matching scene: URL, to output: URL) throws {
+        guard scene.isFileURL, output.isFileURL, recipeMeshExtension(project) != nil else {
+            throw StudioError("Choose the original OBJ or glTF mesh for this project.")
+        }
+        try PortableRecipe.pack(scene:PortableRecipe.location(scene.path),settings:project,
+                                matchingEmbedded:true,to:PortableRecipe.location(output.path))
+    }
+
+    public static func importRecipe(_ input: URL, to output: URL) throws {
+        guard input.isFileURL, output.isFileURL, input.pathExtension.lowercased() == "svobake",
+              output.pathExtension.lowercased() == Studio.projectExtension else {
+            throw StudioError("Resolve a .svobake recipe to a new .svoproject file.")
+        }
+        let file = PortableRecipe.location(input.path)
+        let project = try PortableRecipe.load(file).resolve(at:file)
+        try checkBake(project)
+        try EditLog.publish(project.encoded(),to:PortableRecipe.location(output.path))
+    }
+}
+
 /// An external mesh recipe with a studio.project envelope and no undo journal.
 /// All actual baking goes through the same Project and Grid as the editor.
 struct PortableRecipe: Codable, Equatable, Sendable {
@@ -20,6 +52,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
         let cellCM, sourceScale: Double
         let fit, solid: Bool
         let surface: Surface
+        let partitioned: Bool?
         let edits: [VolumeEdit]
 
         init(_ project: Project) {
@@ -28,6 +61,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
             fit = project["fit"] > 0.5
             solid = project.solid == true
             surface = project.metal == true ? .metal : .cpu
+            partitioned = project.partitioned == true ? true : nil
             edits = project.edits ?? []
         }
 
@@ -42,6 +76,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
             p["fit"] = fit ? 1 : 0
             p.solid = solid ? true : nil
             p.metal = surface == .metal ? true : nil
+            p.partitioned = partitioned
             p.edits = edits.isEmpty ? nil : edits
             return p
         }
@@ -108,7 +143,8 @@ struct PortableRecipe: Codable, Equatable, Sendable {
               let refs = envelope["references"] as? [[String:Any]], refs.count == 1,
               Set(refs[0].keys) == ["kind","role","path","sha256"],
               let options = object["options"] as? [String:Any],
-              Set(options.keys) == ["cellCM","sourceScale","fit","solid","surface","edits"],
+              Set(options.keys).subtracting(["partitioned"]) == ["cellCM","sourceScale","fit","solid","surface","edits"],
+              !(options["partitioned"] is NSNull),
               let edits = options["edits"] as? [[String:Any]], edits.count <= 128,
               edits.allSatisfy({ Set($0.keys).isSubset(of:["operation","center","radius","material","end","roughness","brick"]) }) else {
             throw StudioError("Unsupported portable recipe layout. Expected one scene and no journal.")
@@ -196,10 +232,12 @@ struct PortableRecipe: Codable, Equatable, Sendable {
     func inspection(at url: URL) throws -> [String:Any] {
         try validate()
         let reference = suite.references[0]
-        return ["format":format,"version":version,"project_id":suite.projectId.uuidString,
+        var summary: [String:Any] = ["format":format,"version":version,"project_id":suite.projectId.uuidString,
                 "scene":reference.path,"kind":reference.kind,"sha256":reference.sha256,
                 "status":reference.status(relativeTo:url),"cell_cm":options.cellCM,
                 "source_scale":options.sourceScale,"fit":options.fit,"solid":options.solid,
                 "surface":options.surface.rawValue,"edit_count":options.edits.count]
+        if let partitioned = options.partitioned { summary["partitioned"] = partitioned }
+        return summary
     }
 }
