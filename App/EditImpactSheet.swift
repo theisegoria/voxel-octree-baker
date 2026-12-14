@@ -19,6 +19,8 @@ struct EditImpactSheet: View {
     @State private var result: EditImpactReport?
     @State private var measured: Project?
     @State private var issue: String?
+    @State private var exportTask: Task<Void,Never>?
+    @State private var exportError: String?
 
     init(document: StudioDocument, preview: StudioKit.Preview?, undo: UndoManager?) {
         self.document = document
@@ -88,13 +90,24 @@ struct EditImpactSheet: View {
                     }
                 }.frame(width:278,alignment:.leading)
             }
+            .disabled(exportTask != nil)
             Text("Counts refer to occupied cells and stored paint values. Volume is measured on the voxel grid. Coordinates are in world metres.")
                 .font(.caption).foregroundStyle(.secondary)
             if document.project != original {
                 Label("The project changed. Close this review and reopen it.",systemImage:"exclamationmark.triangle")
             }
             HStack {
-                Button("Save JSON…",systemImage:"square.and.arrow.down",action:save).disabled(report == nil)
+                Button("Save JSON…",systemImage:"square.and.arrow.down",action:save)
+                    .disabled(report == nil || exportTask != nil)
+                if exportTask != nil {
+                    ProgressView("Exporting…").controlSize(.small)
+                } else if let i = index, let report, report.steps[i].operation.isCut {
+                    Button("Save Removed Cells…",systemImage:"cube.transparent") {
+                        exportCells(project, step:report.steps[i])
+                    }
+                    .disabled(report.steps[i].removed == 0 || document.project != original)
+                    .help("Save cell centres and materials from this cut as a PLY point cloud.")
+                }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Apply") {
@@ -102,13 +115,17 @@ struct EditImpactSheet: View {
                     document.change(project,undo:undo,name:String(localized:"Change solid edit sequence"))
                     if document.project == project { dismiss() }
                 }
-                .disabled(report == nil || original == project || document.project != original)
+                .disabled(exportTask != nil || report == nil || original == project || document.project != original)
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
         .frame(minWidth:660,idealWidth:730,minHeight:490,idealHeight:530)
         .task(id:project) { await measure(project) }
+        .onDisappear { exportTask?.cancel() }
+        .alert("Could not export removed cells", isPresented:Binding(get:{ exportError != nil },set:{ if !$0 { exportError = nil } })) {
+            Button("OK") { exportError = nil }
+        } message: { Text(verbatim:exportError ?? "") }
     }
 
     @ViewBuilder private func detail(_ step: EditImpactReport.Step) -> some View {
@@ -157,6 +174,29 @@ struct EditImpactSheet: View {
             if !Task.isCancelled { issue = error.localizedDescription }
         }
     }
+    private func exportCells(_ project: Project, step: EditImpactReport.Step) {
+        guard exportTask == nil, project == draft, document.project == original else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension:"ply") ?? .data]
+        panel.nameFieldStringValue = original.name + "-cut-\(step.sequence).ply"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        exportTask = Task {
+            defer { exportTask = nil }
+            do {
+                let worker = Task.detached(priority:.userInitiated) {
+                    let cloud = try Engine.removedCells(project,step:step.sequence)
+                    guard cloud.count == step.removed else {
+                        throw StudioError("Removed cells differ from the selected cut. Reopen the review.")
+                    }
+                    try cloud.save(to:url)
+                }
+                try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+            } catch {
+                if !Task.isCancelled { exportError = error.localizedDescription }
+            }
+        }
+    }
+
     private func save() {
         guard let report else { return }
         let panel = NSSavePanel()

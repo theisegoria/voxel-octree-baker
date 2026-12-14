@@ -23,6 +23,8 @@ Build this on validated subtree chunks. The CPU path must work independently of 
 
 Add or subtract spheres, boxes, capsules and small signed distance bricks. Support attribute painting. Restrict conservative tests to affected Morton ranges, derive exposed attributes from the interior material and shape normals, then rebuild touched subtrees and ancestor aggregates. Publish copy-on-write chunk versions at a host-selected boundary. Report removed voxels so the host can handle debris.
 
+The [removed-cell export](SVO_FORMAT.md#removed-cells-as-a-ply-point-cloud) provides an optional PLY per cut with its C++23 reader. The host owns debris generation and motion.
+
 The append-only `.svoedits` stream records sequence, operation, Float64 parameters, material and expected target CRC. Recipe replay checks base identity and sequence. Pass an expected count to detect rollback to a valid shorter prefix. Direct mutation of a baked tree remains unsupported.
 
 - Subtract a sphere from a solid cube and compare 100,000 analytic rays. Allow at most a voxel diagonal of hit-distance error and no passage through solid regions.

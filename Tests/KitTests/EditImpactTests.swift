@@ -1,6 +1,7 @@
 import Foundation
 import Metal
 import Testing
+import simd
 @testable import StudioKit
 
 private let projectFolder = URL(fileURLWithPath:#filePath).deletingLastPathComponent()
@@ -157,4 +158,111 @@ func impactReportIgnoresCoveragePathAndMatchesTheBundledExample() throws {
     p.edits = [cut]
     let remaining = try Engine.editImpact(p)
     #expect(remaining.final == swapped.final && remaining.steps[0].sequence == 1)
+}
+
+@Suite struct RemovedCellExportTests {
+    private func check(_ project: Project, step: Int) throws -> RemovedCells {
+        let result = try Engine.removedCells(project,step:step)
+        let report = try Engine.editImpact(project)
+        let removed = report.steps[step-1]
+        #expect(result.count == removed.removed)
+        #expect(result.volumeM3 == -removed.volumeDeltaM3)
+        let edits = try #require(project.edits)
+        var prefix = project
+        prefix.edits = Array(edits.prefix(step-1))
+        let prior = try Engine.grid(prefix,preview:false)
+        prefix.edits?.append(edits[step-1])
+        let next = try Engine.grid(prefix,preview:false)
+        let keys = Set(prior.cells.keys).subtracting(next.cells.keys).sorted()
+        let headerEnd = try #require(result.ply.range(of:Data("end_header\n".utf8))?.upperBound)
+        let header = String(decoding:result.ply.prefix(headerEnd),as:UTF8.self)
+        #expect(header.hasPrefix("ply\nformat binary_little_endian 1.0\n"))
+        #expect(header.contains("comment sequence \(step)\n"))
+        #expect(header.contains("element vertex \(keys.count)\nproperty double x\n"))
+        try #require(result.ply.count == headerEnd + keys.count*32 && keys.count == result.count)
+        var sum = SIMD3<Double>.zero
+        let accurate = result.ply.withUnsafeBytes { (bytes:UnsafeRawBufferPointer) in
+            for (i, key) in keys.enumerated() {
+                let base = headerEnd + i*32
+                let code = bytes.loadUnaligned(fromByteOffset:base+28,as:UInt32.self)
+                guard UInt32(littleEndian:code) == key else { return false }
+                let material = prior.cells[key]!.bytes
+                for k in 0..<4 where bytes[base+24+k] != material[k] { return false }
+                let cell = Grid.position(key)
+                for axis in 0..<3 {
+                    let bits = bytes.loadUnaligned(fromByteOffset:base+8*axis,as:UInt64.self)
+                    let centre = Double(bitPattern:UInt64(littleEndian:bits))
+                    guard centre == Double(prior.origin[axis]) + (Double(cell[axis])+0.5)*Double(prior.voxelSize) else { return false }
+                    sum[axis] += centre
+                }
+            }
+            return true
+        }
+        #expect(accurate)
+        if let centre = removed.centroidM {
+            #expect(simd_distance(sum / Double(result.count),centre) < 1e-9)
+        }
+        return result
+    }
+
+    @Test func repeatedCutAndBrickIdentifyOnlyRemovedCells() throws {
+        let p = try fixture()
+        for step in [1,2,8] {
+            let result = try check(p,step:step)
+            #expect((result.count == 0) == (step == 2))
+            var other = p
+            other.partitioned = true
+            #expect(try Engine.removedCells(other,step:step).ply == result.ply)
+        }
+    }
+
+    @Test func attributesComeFromEarlierStrokesAcrossPartitionBoundaries() throws {
+        var p = try fixture(1.5)
+        p.edits = try ["paint-box,0.5,0.5,0.5,0.29,slate", "roughness-box,0.5,0.5,0.5,0.27,37",
+                       "cut-capsule,0.26,0.48,0.5,0.71,0.53,0.5,0.07",
+                       "add-capsule,0.26,0.48,0.5,0.71,0.53,0.5,0.07,amber",
+                       "cut-box,0.5,0.5,0.5,0.1"].map { try VolumeEdit.parse($0) }
+        for step in [3,5] {
+            let points = try check(p,step:step)
+            #expect(points.count > 1_000)
+            var partitioned = p
+            partitioned.partitioned = true
+            let partitionedResult = try Engine.removedCells(partitioned,step:step)
+            #expect(partitionedResult.ply == points.ply)
+        }
+    }
+
+    @Test func cloudExportChecksSelectionAndNeverOverwrites() throws {
+        let p = try fixture()
+        for step in [Int.min,0,3,4,Int.max] {
+            #expect(throws:StudioError.self) { try Engine.removedCells(p,step:step) }
+        }
+        let collection = RemovalCollector(index:0,limit:1)
+        let material = Surface(color:V3(1,0,0),normal:V3(0,0,1))
+        try collection.include(key:0,surface:material)
+        #expect(throws:StudioError.self) { try collection.include(key:1,surface:material) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".ply")
+        defer { try? FileManager.default.removeItem(at:file) }
+        let source = projectFolder.appendingPathComponent("Examples/StrokeReview.svoproject")
+        let args = ["removed-cells",source.path,"--out",file.path,"--json"]
+        #expect(throws:StudioError.self) { try Engine.run(args+["--step","0"]) }
+        #expect(throws:StudioError.self) { try Engine.run(args+["--step","1","--step","2"]) }
+        #expect(!FileManager.default.fileExists(atPath:file.path))
+        let json = try Engine.run(args+["--step","1"])
+        let info = try #require(try JSONSerialization.jsonObject(with:Data(json.utf8)) as? [String:Any])
+        #expect(info["removed_cells"] as? Int == 624)
+        let expected = try Data(contentsOf:file)
+        #expect(throws:StudioError.self) { try Engine.run(args+["--step","2"]) }
+        #expect(try Data(contentsOf:file) == expected)
+    }
+
+    @Test(.enabled(if:MTLCreateSystemDefaultDevice() != nil, "Requires a Metal device"))
+    func removedCellsAgreeOnMetal() throws {
+        var p = try fixture(1.5)
+        let reference = try Engine.removedCells(p,step:1)
+        p.metal = true
+        #expect(try Engine.removedCells(p,step:1).ply == reference.ply)
+        p.partitioned = true
+        #expect(try Engine.removedCells(p,step:1).ply == reference.ply)
+    }
 }

@@ -233,7 +233,9 @@ enum Solid {
     }
 
     static func fill(_ source: [Triangle], scale: Float, origin: V3, cell: Float, side: Int,
-                     cells: inout [Int:Surface], edits: [VolumeEdit]) throws -> SolidStats {
+                     cells: inout [Int:Surface], edits: [VolumeEdit], collecting: RemovalCollector? = nil) throws -> SolidStats {
+        collecting?.origin = origin
+        collecting?.cell = cell
         try VolumeEdit.validate(edits)
         var stats = SolidStats(shell: cells.count)
         typealias D = SIMD3<Double>
@@ -276,7 +278,10 @@ enum Solid {
             let shape = EditShape(edit,origin:origin,cell:cell,side:side)
             try shape.visit(budget:&budget) { coordinate,key,p in
                 if edit.operation.isCut {
-                    guard cells.removeValue(forKey:key) != nil else { return }
+                    guard let removed = cells.removeValue(forKey:key) else { return }
+                    if let collecting, collecting.index == stats.impacts.count {
+                        try collecting.include(key:key,surface:removed)
+                    }
                     stats.removed += 1
                     impact.include(coordinate)
                     for axis in 0...2 { for sign in [-1,1] {

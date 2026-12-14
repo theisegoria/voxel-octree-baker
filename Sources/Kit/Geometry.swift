@@ -224,7 +224,8 @@ struct Grid {
 
     init(_ source: [Triangle], size requested: Float, limit: Int, scale: Float = 1, fit: Bool = false,
          solid: Bool = false, edits: [VolumeEdit] = [], metal: Bool = false,
-         retainFaces: Bool = false, library: MetalVoxelizer.Library = .automatic) throws {
+         retainFaces: Bool = false, library: MetalVoxelizer.Library = .automatic,
+         collecting: RemovalCollector? = nil) throws {
         guard !retainFaces || (!metal && !solid && source.count <= 1_000_000) else {
             throw StudioError("Triangle refinement requires a CPU surface bake with at most one million triangles.")
         }
@@ -270,7 +271,7 @@ struct Grid {
         gpuBatches = voxelizer?.batches ?? 0
         guard !result.isEmpty else { throw StudioError("Scene contains only degenerate triangles.") }
         solidStats = solid ? try Solid.fill(source, scale:scale, origin:base, cell:cell,
-                                             side:1 << depth, cells:&result, edits:edits) : nil
+                                             side:1 << depth, cells:&result, edits:edits, collecting:collecting) : nil
         self.depth = depth
         faceLists = retainFaces ? faces : nil
         self.origin = base

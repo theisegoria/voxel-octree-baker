@@ -1,6 +1,9 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Could not export removed cells": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not export removed cells"}},"ja":{"stringUnit":{"state":"needs_review","value":"削除したセルを書き出せませんでした"}}}},
+    "Save cell centres and materials from this cut as a PLY point cloud.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Save cell centres and materials from this cut as a PLY point cloud."}},"ja":{"stringUnit":{"state":"needs_review","value":"この操作で削除したセルの中心と材質をPLY点群として保存します。"}}}},
+    "Save Removed Cells…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Save Removed Cells…"}},"ja":{"stringUnit":{"state":"needs_review","value":"削除したセルを保存…"}}}},
     "Review Solid Edits…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Review Solid Edits…"}},"ja":{"stringUnit":{"state":"needs_review","value":"ソリッドの編集を確認…"}}}},
     "Review Solid Edits": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Review Solid Edits"}},"ja":{"stringUnit":{"state":"needs_review","value":"ソリッドの編集を確認"}}}},
     "Reorder or remove strokes to test the result. Apply saves the sequence as one undoable change.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Reorder or remove strokes to test the result. Apply saves the sequence as one undoable change."}},"ja":{"stringUnit":{"state":"needs_review","value":"操作を並べ替えたり削除したりして結果を確認できます。「適用」を押すと、編集内容が一度に記録され、まとめて取り消せます。"}}}},

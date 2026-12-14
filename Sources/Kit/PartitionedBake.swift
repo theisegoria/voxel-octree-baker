@@ -53,7 +53,7 @@ enum PartitionedBake {
 
     /// `faces` collects the triangle lists of a refinement index. It needs a CPU surface bake.
     private static func bake(_ project: Project, spools: URL?, leafLimit: Int?, dry: Bool = false,
-                             faces: RefinedScene.Builder? = nil,
+                             faces: RefinedScene.Builder? = nil, collecting: RemovalCollector? = nil,
                              emit: (Data) throws -> Void) throws -> PartitionedReport {
         try check(project)
         if faces != nil, project.isTerrain || project.solid == true {
@@ -72,7 +72,7 @@ enum PartitionedBake {
         return try run(Triangle.scene(project), size: Float(project["cell"]) / 100, scale: Float(project["scale"]),
                        fit: project["fit"] > 0.5, solid: solid, edits: solid ? project.edits ?? [] : [],
                        spools: spools, leafLimit: leafLimit, dry: dry, faces: faces,
-                       metal: project.metal == true ? .automatic : nil, emit: emit)
+                       metal: project.metal == true ? .automatic : nil, collecting: collecting, emit: emit)
     }
 
     /// Assemble the snapshot in memory. Intended for previews, comparisons and tests.
@@ -95,8 +95,8 @@ enum PartitionedBake {
 
     /// Run the whole bake and keep nothing. Checks that a recipe yields an occupied tree of any size.
     @discardableResult
-    static func validate(_ project: Project) throws -> PartitionedReport {
-        try bake(project, spools: nil, leafLimit: nil, dry: true) { _ in }
+    static func validate(_ project: Project, collecting: RemovalCollector? = nil) throws -> PartitionedReport {
+        try bake(project, spools: nil, leafLimit: nil, dry: true, collecting:collecting) { _ in }
     }
 
     /// Stream the snapshot to `url`. The finished file is validated through a
@@ -352,7 +352,7 @@ enum PartitionedBake {
     private static func run(_ source: [Triangle], size: Float, scale: Float, fit: Bool, solid: Bool, edits: [VolumeEdit],
                             spools: URL?, leafLimit: Int?, dry: Bool, batch: Int = crossingBatch,
                             faces: RefinedScene.Builder? = nil, metal: MetalVoxelizer.Library? = nil,
-                            emit: (Data) throws -> Void) throws -> PartitionedReport {
+                            collecting: RemovalCollector? = nil, emit: (Data) throws -> Void) throws -> PartitionedReport {
         if faces != nil {
             guard !solid, metal == nil, source.count <= RefinedScene.Builder.triangleLimit else {
                 throw StudioError("Triangle refinement requires a CPU surface bake with at most one million triangles.")
@@ -360,11 +360,13 @@ enum PartitionedBake {
         }
         let frame = try GridFrame(source, size: size, limit: 1024, scale: scale, fit: fit)
         let depth = frame.depth
+        collecting?.origin = frame.base
+        collecting?.cell = frame.cell
         faces?.place(source, scale: scale, origin: frame.base, cell: frame.cell)
         guard depth > 6 else {
             // A tree this shallow is one resident chunk of at most 262,144 cells.
             let grid = try Grid(source, size: size, limit: 1024, scale: scale, fit: fit, solid: solid, edits: edits,
-                                metal: metal != nil, retainFaces: faces != nil, library: metal ?? .automatic)
+                                metal: metal != nil, retainFaces: faces != nil, library: metal ?? .automatic, collecting: collecting)
             let bytes = Octree.encode(grid)
             let tree = try Octree(data: bytes)
             if let faces, let lists = grid.faceLists {
@@ -664,6 +666,9 @@ enum PartitionedBake {
                             guard occupied[at] else { continue }
                             occupied[at] = false
                             if owned(x, y, z) {
+                                if let collecting, collecting.index == step {
+                                    try collecting.include(key:Grid.morton(x,y,z),surface:samples[at])
+                                }
                                 stats.removed += 1
                                 stats.impacts[step].include(SIMD3(x,y,z))
                             }

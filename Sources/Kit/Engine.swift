@@ -46,6 +46,7 @@ public enum Engine {
       Brick brushes: --edit add-brick,x,y,z,halfExtent[,material] or cut-brick,x,y,z,halfExtent with
       --brick <brush.i16>, 512 signed 16-bit distance samples. One brush file serves every brick edit of a command.
       svo-bake brick <caves.terrain> [--at bx,by,bz --out <new.i16>] [--json]   List or extract Terrain 1.3 dense bricks.
+      svo-bake removed-cells <mesh|recipe> --step N --out <new.ply> [--solid] [--edit ...] [--partitioned] [--cpu|--gpu] [--json]
       svo-bake edit-impact <mesh|recipe> [--solid] [--edit ...] [--partitioned] [--cpu|--gpu] [--json]
       svo-bake repaint <solid.svoproject|solid.svobake> --edit paint,x,y,z,r,slate [--json] --out <new.svo>
       svo-bake edit-log <solid.svoproject> [--edit op,x,y,z,r] --out <new.svoedits>
@@ -68,10 +69,11 @@ public enum Engine {
       unchanged chunks keep their bytes and version. Every other command still writes version 1.
     """
 
-    static func grid(_ project: Project, preview: Bool, library: MetalVoxelizer.Library = .automatic) throws -> Grid {
+    static func grid(_ project: Project, preview: Bool, library: MetalVoxelizer.Library = .automatic,
+                     collecting: RemovalCollector? = nil) throws -> Grid {
         try Grid(Triangle.scene(project), size: Float(project["cell"]) / 100,
                  limit: preview ? 40 : 1024, scale: Float(project["scale"]), fit: preview || project["fit"] > 0.5,
-                 solid: project.solid == true, edits: project.edits ?? [], metal: project.metal == true,library:library)
+                 solid: project.solid == true, edits: project.edits ?? [], metal: project.metal == true,library:library, collecting:collecting)
     }
 
     /// Fail unless the recipe bakes to an occupied tree. A partitioned recipe
@@ -432,6 +434,17 @@ public enum Engine {
             return out
         }
         switch command {
+        case "removed-cells":
+            try validateFlags(after:2,values:["--cell-cm","--scale","--edit","--brick","--step","--out"],
+                              switches:["--solid","--fit","--gpu","--cpu","--partitioned","--json"])
+            guard let step = Int(try value("--step")), step > 0 else { throw StudioError("Use --step with a positive cut number.") }
+            let destination = URL(fileURLWithPath:try value("--out"))
+            var project = try load(URL(fileURLWithPath:arguments[1]))
+            try applyGridOptions(&project)
+            let points = try removedCells(project,step:step)
+            try points.save(to:destination)
+            return try format(["sequence":points.sequence,"removed_cells":points.count,"cell_m":points.cellM,
+                               "volume_m3":points.volumeM3,"bytes":points.ply.count])
         case "edit-impact":
             try validateFlags(after:2,values:["--cell-cm","--scale","--edit","--brick"],
                               switches:["--solid","--fit","--gpu","--cpu","--partitioned","--json"])

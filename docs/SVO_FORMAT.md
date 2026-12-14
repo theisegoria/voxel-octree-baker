@@ -41,6 +41,42 @@ The report is independent of SVOB and SVOE. It contains no source mesh or signed
 - `minimumM` and `maximumM` bound the changed cell boxes. `centroidM` is the mean of their centres. Each is a world-space XYZ array in metres. All three fields are absent when `changed` is zero.
 - The partitioned solver counts each cell in its owning block and ignores halo repetitions. Integer sums keep centres independent of processing order. The report describes the effect of a brush, without storing a per-cell list or creating debris.
 
+## Removed cells as a PLY point cloud
+
+Select a cut in **Review Solid Edits…** and choose **Save Removed Cells…**. The export uses the draft order shown in the sheet. Applying that order to the project remains a separate step. Save to a new file. The command accepts the same mesh, cell, scale, fit, CPU or GPU and partition settings as the edit report.
+
+```sh
+svo-bake removed-cells Examples/StrokeReview.svoproject --step 1 --out cut.ply --json
+svo-bake removed-cells Examples/StrokeReview.svoproject --step 2 --out repeated.ply --json
+```
+
+**What the points mean.** The step number starts at 1 and counts every stroke, including paints and additions. Only cuts can be exported. Each vertex represents one occupied cell removed by that step, with its stored colour and roughness immediately before removal. Later edits do not change that event. Cells whose normals change on a surviving wall are excluded. A repeated cut with no effect produces a valid empty PLY on the command line. The app disables export for that row.
+
+For the example, step 1 produces 624 vertices centred around (0.5, 0.5, 0.5) m. That is 39.936 L at 4 cm per cell. Step 2 produces zero vertices. The point cloud carries no normals, velocity, mass, shape samples or original mesh. The host chooses a physics model and can group cells into fragments. A grid key identifies a location within the current bake. Keep the source revision or recipe hash with a cached point cloud, since the file does not authenticate the scene.
+
+### Binary layout
+
+The ASCII header declares `binary_little_endian 1.0`, a vertex count, the properties below and no faces. Its comments store the one-based sequence, cell edge and grid origin in metres. The payload begins immediately after the newline following `end_header`. Records are 32 bytes in strictly increasing Morton order. Positions are cell centres in the scaled world coordinates used by `edit-impact`.
+
+| Byte | Property | Encoding |
+| ---: | --- | --- |
+| 0, 8, 16 | x, y, z | Three little-endian Float64 values in metres |
+| 24, 25, 26 | red, green, blue | The stored RGB bytes |
+| 27 | roughness | The fourth material byte |
+| 28 | morton | UInt32 grid key with X, Y and Z bits interleaved from least significant, ten bits per axis |
+
+The ordinary bake allocates no point list. Exporting one cut stores one 64-bit key and material pair per removal before sorting. Each partition records only its own cells. The export rejects more than two million points, even in partitioned mode. At that limit the records use 64 MB and the unsorted keys use 16 MB, plus ordinary bake and sorting storage. The file is published only after successful validation and never overwrites an existing destination.
+
+### Host check
+
+The [C++23 reader](../Runtime/svo_removed.hpp) expects the exact property order and header written here. Keep the input bytes alive and immutable. Opening checks size, grid values, coordinate consistency and order. `at(i)` returns the world centre, RGB bytes, roughness, Morton key and a `position()` helper for octree lookup. The [standalone check](../Tests/Runtime/removed.cpp) verifies membership and material against the before and after snapshots and rejects truncated, reordered or inconsistent records.
+
+From the disk image root, run `./Tests/Runtime/check_removed.sh`. From a checkout, pass a built tool as the first argument. The script compiles with Clang in temporary storage and leaves the inputs unchanged.
+
+```sh
+./Tests/Runtime/check_removed.sh /path/to/svo-bake
+```
+
 ## Reproduce a bake
 
 ```sh
