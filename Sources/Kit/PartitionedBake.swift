@@ -17,11 +17,15 @@ public struct PartitionedReport: Sendable, Equatable {
     public let bytes: Int
     /// Solid counts over the whole grid. Nil for a surface shell.
     let solid: SolidStats?
+    /// Metal surface path only: boundary cells the CPU decided, and GPU batches.
+    var gpuRechecks: Int? = nil
+    var gpuBatches = 0
 }
 
-/// CPU surface bake that holds one depth-five Morton block of cells at a time.
+/// Surface bake that holds one depth-five Morton block of cells at a time.
 ///
-/// Every cell is tested with the single-pass arithmetic from `GridFrame`, and
+/// Every cell is tested with the single-pass arithmetic from `GridFrame`, on the
+/// CPU or by the Metal kernel with CPU arbitration at interval limits, and
 /// triangles are visited in source order inside a block, so the last overlapping
 /// triangle still wins. The encoder reproduces `Octree.encode`: the six resident
 /// levels first, then one subtree per occupied block in Morton order. Subtree
@@ -38,19 +42,26 @@ enum PartitionedBake {
     static let crossingLimit = 256_000_000
     /// Crossings sorted together. A window of columns holding more is split.
     static let crossingBatch = 2_000_000
+    /// Metal surface path: candidates queued from consecutive blocks before one GPU batch.
+    static let groupCandidates = 1 << 20
 
     private static func check(_ project: Project) throws {
         guard !project.isOctree else {
             throw StudioError("Partitioned bakes need a mesh or terrain source, not a baked file.")
         }
-        guard project.metal != true else {
-            throw StudioError("Partitioned bakes use the CPU. Turn off Metal surface bake.")
-        }
     }
 
+    /// `faces` collects the triangle lists of a refinement index. It needs a CPU surface bake.
     private static func bake(_ project: Project, spools: URL?, leafLimit: Int?, dry: Bool = false,
+                             faces: RefinedScene.Builder? = nil,
                              emit: (Data) throws -> Void) throws -> PartitionedReport {
         try check(project)
+        if faces != nil, project.isTerrain || project.solid == true {
+            throw StudioError("Refinement needs an original mesh surface or a combined terrain mesh.")
+        }
+        if project.metal == true, project.isTerrain {
+            throw StudioError("Terrain columns use the CPU. Turn off Metal surface bake.")
+        }
         if project.isVolume {
             return try VolumeField(project, partitioned: true).partitioned(spools: spools, leafLimit: leafLimit, dry: dry, emit: emit)
         }
@@ -60,7 +71,8 @@ enum PartitionedBake {
         let solid = project.solid == true
         return try run(Triangle.scene(project), size: Float(project["cell"]) / 100, scale: Float(project["scale"]),
                        fit: project["fit"] > 0.5, solid: solid, edits: solid ? project.edits ?? [] : [],
-                       spools: spools, leafLimit: leafLimit, dry: dry, emit: emit)
+                       spools: spools, leafLimit: leafLimit, dry: dry, faces: faces,
+                       metal: project.metal == true ? .automatic : nil, emit: emit)
     }
 
     /// Assemble the snapshot in memory. Intended for previews, comparisons and tests.
@@ -72,10 +84,12 @@ enum PartitionedBake {
 
     static func data(_ source: [Triangle], size: Float, scale: Float = 1, fit: Bool = false,
                      solid: Bool = false, edits: [VolumeEdit] = [],
-                     batch: Int = crossingBatch) throws -> (Data, PartitionedReport) {
+                     batch: Int = crossingBatch, faces: RefinedScene.Builder? = nil,
+                     metal: MetalVoxelizer.Library? = nil) throws -> (Data, PartitionedReport) {
         var bytes = Data()
         let report = try run(source, size: size, scale: scale, fit: fit, solid: solid, edits: edits, spools: nil,
-                             leafLimit: residentLeafLimit, dry: false, batch: batch) { bytes.append($0) }
+                             leafLimit: residentLeafLimit, dry: false, batch: batch, faces: faces,
+                             metal: metal) { bytes.append($0) }
         return (bytes, report)
     }
 
@@ -88,7 +102,8 @@ enum PartitionedBake {
     /// Stream the snapshot to `url`. The finished file is validated through a
     /// read-only mapping before it replaces the destination.
     @discardableResult
-    static func write(_ project: Project, to url: URL, exclusive: Bool = false) throws -> PartitionedReport {
+    static func write(_ project: Project, to url: URL, exclusive: Bool = false,
+                      faces: RefinedScene.Builder? = nil) throws -> PartitionedReport {
         try check(project)
         let folder = url.deletingLastPathComponent()
         let stem = ".svob-" + UUID().uuidString
@@ -106,7 +121,7 @@ enum PartitionedBake {
         let report: PartitionedReport
         do {
             defer { try? handle.close() }
-            report = try bake(project, spools: folder.appendingPathComponent(stem), leafLimit: nil) { block in
+            report = try bake(project, spools: folder.appendingPathComponent(stem), leafLimit: nil, faces: faces) { block in
                 pending.append(block)
                 if pending.count >= 1 << 20 {
                     try autoreleasepool { try handle.write(contentsOf: pending) }
@@ -336,18 +351,30 @@ enum PartitionedBake {
 
     private static func run(_ source: [Triangle], size: Float, scale: Float, fit: Bool, solid: Bool, edits: [VolumeEdit],
                             spools: URL?, leafLimit: Int?, dry: Bool, batch: Int = crossingBatch,
+                            faces: RefinedScene.Builder? = nil, metal: MetalVoxelizer.Library? = nil,
                             emit: (Data) throws -> Void) throws -> PartitionedReport {
+        if faces != nil {
+            guard !solid, metal == nil, source.count <= RefinedScene.Builder.triangleLimit else {
+                throw StudioError("Triangle refinement requires a CPU surface bake with at most one million triangles.")
+            }
+        }
         let frame = try GridFrame(source, size: size, limit: 1024, scale: scale, fit: fit)
         let depth = frame.depth
+        faces?.place(source, scale: scale, origin: frame.base, cell: frame.cell)
         guard depth > 6 else {
             // A tree this shallow is one resident chunk of at most 262,144 cells.
-            let grid = try Grid(source, size: size, limit: 1024, scale: scale, fit: fit, solid: solid, edits: edits)
+            let grid = try Grid(source, size: size, limit: 1024, scale: scale, fit: fit, solid: solid, edits: edits,
+                                metal: metal != nil, retainFaces: faces != nil, library: metal ?? .automatic)
             let bytes = Octree.encode(grid)
             let tree = try Octree(data: bytes)
+            if let faces, let lists = grid.faceLists {
+                for key in lists.keys.sorted() { try faces.append(lists[key] ?? []) }
+            }
             try emit(bytes)
             return PartitionedReport(depth: depth, leaves: tree.leaves, nodes: tree.nodes, chunks: tree.chunks,
                                      partitions: 1, candidates: grid.candidates, references: source.count,
-                                     largestPartition: tree.leaves, bytes: bytes.count, solid: grid.solidStats)
+                                     largestPartition: tree.leaves, bytes: bytes.count, solid: grid.solidStats,
+                                     gpuRechecks: grid.gpuRechecks, gpuBatches: grid.gpuBatches)
         }
         typealias D = SIMD3<Double>
         let levels = depth - 5, side = 1 << levels, local = (1 << (3 * levels)) - 1, last = frame.maxCoord
@@ -500,6 +527,7 @@ enum PartitionedBake {
         }
 
         let assembler = try Assembler(depth: depth, spools: spools, leafLimit: leafLimit, dry: dry)
+        let voxelizer = try metal.map { try MetalVoxelizer($0) }
         let width = side + 2 * pad, volume = width * width * width
         var occupied = [Bool](repeating: false, count: volume)
         var samples = [Surface](repeating: Surface(color: .zero, normal: .zero), count: volume)
@@ -509,6 +537,26 @@ enum PartitionedBake {
             return Int32(p.x + pad + width * (p.y + pad + width * (p.z + pad)))
         }
         var keys = [Int](), visited = 0
+        // Refinement only: each accepted test as a cell slot and a triangle, in test order.
+        var hitSlots = [Int32](), hitFaces = [UInt32](), ordered = [UInt32]()
+        var firsts = [Int](repeating: 0, count: faces == nil ? 0 : volume + 1)
+        // Metal only: the covered cells of a group of blocks, in queue order, tagged
+        // with the block's place in the group. Each cell is tested as the CPU tests it.
+        var groupTags = [Int32](), groupKeys = [Int32](), groupSamples = [Surface]()
+        var groupEnd = 0, groupCursor = 0, groupSerial = 0
+        /// Candidate ranges of a block's triangles inside its padded window, in source order.
+        func coverage(_ block: Int) -> [(xs: ClosedRange<Int>, ys: ClosedRange<Int>, zs: ClosedRange<Int>,
+                                         test: BoxTest, sample: Surface)] {
+            let corner = Grid.position(block) &* side, low = corner &- SIMD3(repeating: pad)
+            let wx = max(0, low.x)...min(last, corner.x + side - 1 + pad)
+            let wy = max(0, low.y)...min(last, corner.y + side - 1 + pad)
+            let wz = max(0, low.z)...min(last, corner.z + side - 1 + pad)
+            return (starts[block]..<starts[block + 1]).compactMap { entry in
+                guard let item = frame.candidate(source[Int(bins[entry])]),
+                      let xs = clamp(item.xs, wx), let ys = clamp(item.ys, wy), let zs = clamp(item.zs, wz) else { return nil }
+                return (xs, ys, zs, item.test, item.sample)
+            }
+        }
         for block in 0..<32768 where wanted[block] {
             try Task.checkCancellation()
             visited += 1
@@ -523,18 +571,71 @@ enum PartitionedBake {
                              && z >= corner.z && z < corner.z + side)
             }
             occupied.withUnsafeMutableBufferPointer { $0.update(repeating: false) }
-            for entry in starts[block]..<starts[block + 1] {
-                guard let item = frame.candidate(source[Int(bins[entry])]),
-                      let xs = clamp(item.xs, wx), let ys = clamp(item.ys, wy), let zs = clamp(item.zs, wz) else { continue }
-                for z in zs { for y in ys { for x in xs
-                    where item.test.intersects(V3(Float(x) + 0.5, Float(y) + 0.5, Float(z) + 0.5)) {
-                    let at = slot(x, y, z)
-                    if !occupied[at] {
-                        occupied[at] = true
-                        if owned(x, y, z) { stats.shell += 1 }
+            func mark(_ x: Int, _ y: Int, _ z: Int, _ sample: Surface) {
+                let at = slot(x, y, z)
+                if !occupied[at] {
+                    occupied[at] = true
+                    if owned(x, y, z) { stats.shell += 1 }
+                }
+                samples[at] = sample
+            }
+            if let voxelizer {
+                if block >= groupEnd {
+                    // Queue whole blocks, from this one on, until a GPU batch is full.
+                    // A block that fills a batch alone is applied as its cells arrive.
+                    groupTags.removeAll(keepingCapacity: true)
+                    groupKeys.removeAll(keepingCapacity: true)
+                    groupSamples.removeAll(keepingCapacity: true)
+                    groupCursor = 0
+                    groupSerial = 0
+                    var next = block, queued = 0, tag = 0, alone = false
+                    func store(_ tag: Int, _ key: Int, _ sample: Surface) {
+                        if alone {
+                            let p = Grid.position(key)
+                            mark(p.x, p.y, p.z, sample)
+                        } else {
+                            groupTags.append(Int32(tag))
+                            groupKeys.append(Int32(key))
+                            groupSamples.append(sample)
+                        }
                     }
-                    samples[at] = item.sample
-                } } }
+                    while next < 32768 && queued < groupCandidates {
+                        guard wanted[next] else { next += 1; continue }
+                        let jobs = coverage(next)
+                        let count = jobs.reduce(0) { $0 + $1.xs.count * $1.ys.count * $1.zs.count }
+                        if tag > 0 && queued + count > groupCandidates { break }
+                        alone = tag == 0 && count >= groupCandidates
+                        for job in jobs {
+                            try voxelizer.append(job.xs, job.ys, job.zs, test: job.test, sample: job.sample,
+                                                 tag: tag, accept: store)
+                        }
+                        queued += count
+                        tag += 1
+                        next += 1
+                    }
+                    try voxelizer.flush(store)
+                    groupEnd = next
+                }
+                let tag = Int32(groupSerial)
+                groupSerial += 1
+                while groupCursor < groupTags.count && groupTags[groupCursor] == tag {
+                    let p = Grid.position(Int(groupKeys[groupCursor]))
+                    mark(p.x, p.y, p.z, groupSamples[groupCursor])
+                    groupCursor += 1
+                }
+            } else {
+                for entry in starts[block]..<starts[block + 1] {
+                    guard let item = frame.candidate(source[Int(bins[entry])]),
+                          let xs = clamp(item.xs, wx), let ys = clamp(item.ys, wy), let zs = clamp(item.zs, wz) else { continue }
+                    for z in zs { for y in ys { for x in xs
+                        where item.test.intersects(V3(Float(x) + 0.5, Float(y) + 0.5, Float(z) + 0.5)) {
+                        mark(x, y, z, item.sample)
+                        if faces != nil {
+                            hitSlots.append(Int32(slot(x, y, z)))
+                            hitFaces.append(bins[entry])
+                        }
+                    } } }
+                }
             }
             if solid {
                 let tile = place.y * 32 + place.x
@@ -584,6 +685,25 @@ enum PartitionedBake {
             }
             keys.removeAll(keepingCapacity: true)
             for key in 0...local where occupied[Int(slots[key])] { keys.append(key) }
+            if let faces {
+                // A counting sort by cell keeps the source order of each cell's triangles.
+                firsts.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
+                for at in hitSlots { firsts[Int(at) + 1] += 1 }
+                for at in 0..<volume { firsts[at + 1] += firsts[at] }
+                var next = firsts
+                ordered.removeAll(keepingCapacity: true)
+                ordered.append(contentsOf: repeatElement(0, count: hitFaces.count))
+                for (at, id) in zip(hitSlots, hitFaces) {
+                    ordered[next[Int(at)]] = id
+                    next[Int(at)] += 1
+                }
+                for key in keys {
+                    let at = Int(slots[key])
+                    try faces.append(ordered[firsts[at]..<firsts[at + 1]])
+                }
+                hitSlots.removeAll(keepingCapacity: true)
+                hitFaces.removeAll(keepingCapacity: true)
+            }
             try assembler.add(block, keys) { key in
                 samples[Int(slots[key])].bytes.enumerated().reduce(UInt64(0)) { $0 | UInt64($1.element) << (8 * UInt64($1.offset)) }
             }
@@ -602,6 +722,7 @@ enum PartitionedBake {
         }, emit: emit)
         return PartitionedReport(depth: depth, leaves: assembler.leaves, nodes: file.nodes, chunks: file.chunks,
                                  partitions: visited, candidates: candidates, references: references,
-                                 largestPartition: assembler.largest, bytes: file.bytes, solid: solid ? stats : nil)
+                                 largestPartition: assembler.largest, bytes: file.bytes, solid: solid ? stats : nil,
+                                 gpuRechecks: voxelizer?.rechecks, gpuBatches: voxelizer?.batches ?? 0)
     }
 }

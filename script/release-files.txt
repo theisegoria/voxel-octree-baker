@@ -43,6 +43,8 @@ Runtime/svo_stream.hpp
 THIRD_PARTY_NOTICES.md
 Tests/Runtime/check.cpp
 Tests/Runtime/chunks.cpp
+Tests/Runtime/crc.cpp
+Tests/Runtime/leaves.cpp
 Tests/Runtime/paged.cpp
 Tests/Runtime/refine.cpp
 Tests/Runtime/solid.cpp

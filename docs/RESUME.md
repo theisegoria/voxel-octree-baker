@@ -1,7 +1,4 @@
-# Resume notes (paused 14 December 2026)
-
-Work paused so another project could use the machine. `main` is clean and pushed at the commit that adds this file.
-One branch holds unfinished work: `wip/paused-2026-12-14`.
+# Voxel project status · 14 December 2026
 
 ## What landed on main on 14 December
 
@@ -16,25 +13,15 @@ Gates at those commits: Kit tests including Metal, `script/test.sh` with the app
 history, link and release-input scripts, and the three companion suites on macOS. The iPhone simulator tests (17) were
 run by the agent that wrote them, not re-run by the main session.
 
-## The WIP branch
+## Partitioned baking and runtime follow-up
 
-`wip/paused-2026-12-14` (one commit, `83a7b24`) is the work of three agents stopped mid-task. **It has not been built or
-tested.** Rebase it on `main`, build, run the gates, and keep or drop each part:
+The three drafts from `83a7b24` have been integrated and tested on main. The [engine guide](Engine.md) covers
+multi-view comparisons, mapped bakes, partitioned refinement and the CPU/Metal comparison on 96,132,060 cells.
+The [runtime experiments](Benchmarks.md#leaf-attributes-and-checksums) preserve both file formats.
 
-1. **Comparison at scale** (`ViewComparison.swift`, `FileComparison.swift`, `DepthComparison.swift`, compare wiring in
-   `Engine.swift`, `ViewComparisonTests.swift`): the triangle comparison from all six axes and arbitrary cameras
-   (Roadmap item 1), and compare, ray preview and edit-log checksums working from the file above 24 million leaves.
-   Stopped while hashing a baseline of default outputs.
-2. **Partitioned refinement and Metal** (`PartitionedBake.swift`, `RefinedScene.swift`, `MetalVoxelizer.swift`,
-   `TerrainColumns.swift`, `VolumeField.swift`, `PartitionedTests.swift`, `PartitionedRefinementTests.swift`,
-   `PartitionedMetalTests.swift`): refinement pairs and the Metal surface path in partitioned mode. The Metal parity
-   tests were written but never run on the GPU.
-3. **Runtime CRC and compressed leaves** (`Runtime/svo_chunks.hpp`, `Tests/Runtime/crc.cpp`, `Tests/Runtime/leaves.cpp`):
-   a table-driven CRC-32 with identical checksums, to remove the 2–8x version 2 slowdown on miss-heavy reads, and an
-   evaluation (no format change) of compressed leaves for Roadmap item 3. `svo_chunks.hpp` is also compiled into the
-   Swift package as C++20; keep it valid C++20.
-
-Delete the branch once its parts are merged or dropped (main-only rule).
+The extended Release run passed all 114 Kit tests and 56 companion tests on macOS. Native Release ran 112 Kit tests and
+skipped the two opt-in refinement cases covered by the extended run. The portable stream, solid, terrain, history,
+offline link and release-input scripts passed. No iPhone or controller hardware was exercised.
 
 ## Open decisions
 
@@ -51,19 +38,18 @@ Delete the branch once its parts are merged or dropped (main-only rule).
 
 ## Next, in order
 
-1. Merge or drop the WIP branch (above).
-2. Settle `project.yml`, then do the `SVOReader` move in one step and `svo-bake import-scan` with **File > Import
+1. Settle `project.yml`, then do the `SVOReader` move in one step and `svo-bake import-scan` with **File > Import
    Capture…** (the importer's checklist is in the 14 December iPhone agent report, summarised: `VoxelScan.read`, embed
    `scene.gltf` unchanged, cell size from `suggestedCellCm`, `--solid` only when `closed`, a `suite.references` entry of
    kind `capture`, role `scan`).
-3. Voxel View P0-3: the Metal caster (`iOS/Shared/ViewCast.metal` including `Runtime/svo_cast.metal` unchanged), checked
+2. Voxel View P0-3: the Metal caster (`iOS/Shared/ViewCast.metal` including `Runtime/svo_cast.metal` unchanged), checked
    against `OctreeRayCaster`. The viewer draws on the CPU today (68–275 ms a frame at 144 by 192 in the simulator).
-4. Voxel View P0-4: AR placement and LiDAR occlusion.
-5. Investigate two light specks in the aqueduct render (ray slipping between cells in the skipping traversal, or light
+3. Voxel View P0-4: AR placement and LiDAR occlusion.
+4. Investigate two light specks in the aqueduct render (ray slipping between cells in the skipping traversal, or light
    cells in the model).
-6. App polish checked on screen: the distance-brick import alert, volume controls, Load Brick…, partitioned solid
+5. App polish checked on screen: the distance-brick import alert, volume controls, Load Brick…, partitioned solid
    controls. Japanese strings added since 13 December are marked `needs_review`.
-7. `CompanionLink` (View P1-5, Scan P1-3) waits for the first copy, written in the Face Animation Studio repository.
+6. `CompanionLink` (View P1-5, Scan P1-3) waits for the first copy, written in the Face Animation Studio repository.
 
 Briefs: `voxel-ar-viewer.md` and `voxel-scan.md` (owner's, not in this repository) and the shared companion spec.
 Device checks: `iOS/docs/DEVICE_CHECKS.md`, all Unverified.

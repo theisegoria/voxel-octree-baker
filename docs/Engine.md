@@ -16,7 +16,7 @@ Use a self-contained glTF 2.0 file or a UTF-8 Wavefront OBJ. The glTF reader app
 
 Coordinates are in metres with Y up. The **Shaded** view shows surface colors. **Level** shows discrete near-to-far distance bands calibrated to the tree depth. All leaves in this file version have the same depth. **Normal** decodes the octahedral surface normals. **Chunks** assigns colors to the depth-five Morton prefixes, with a single cyan color for a root-only file. The GPU renderer keeps all chunks resident.
 
-Enable **Fly** to switch to a perspective camera. Drag or use the arrow keys to turn. W and S move along the view direction, A and D strafe, Q and E move vertically, and Shift increases the step size. Double-click to return to the initial view. Select **Mesh** to edit cutaway depth and cell separation, with a preview limited to 40 cells per axis. Cutaway and cell separation affect the preview only. Export uses the requested resolution. Fit allows a larger effective step for scenes exceeding 1024 cells per axis. A single-pass bake is bounded to two million occupied cells and 75 million candidate box tests. A [partitioned CPU bake](#partitioned-cpu-bakes) lifts both limits for surface shells. For terrain from Terrain Studio, try 100 cm cells on a 65 × 65 or 257 × 257 map.
+Enable **Fly** to switch to a perspective camera. Drag or use the arrow keys to turn. W and S move along the view direction, A and D strafe, Q and E move vertically, and Shift increases the step size. Double-click to return to the initial view. Select **Mesh** to edit cutaway depth and cell separation, with a preview limited to 40 cells per axis. Cutaway and cell separation affect the preview only. Export uses the requested resolution. Fit allows a larger effective step for scenes exceeding 1024 cells per axis. A single-pass bake is bounded to two million occupied cells and 75 million candidate box tests. A [partitioned bake](#partitioned-bakes) lifts both limits for surface shells. For terrain from Terrain Studio, try 100 cm cells on a 65 × 65 or 257 × 257 map.
 
 ## Optional solid authoring
 
@@ -115,6 +115,29 @@ Empty-space skipping on the shell cut 14,777,367 ray lookups to 389,392. Camera 
 
 `svo-bake compare` traces a square grid of positive-Z rays through the baked tree and separately projects the source triangles onto the same sample positions. Include a source OBJ, embedded glTF or project path to replace the default scene. Use the same `--cell-cm` and `--fit` options as the bake, or pass a saved project to reproduce its grid settings. The 64 × 64 aqueduct run matched 1,152 occupied samples, missed zero triangle samples and included 165 additional voxel hits. Those additional hits include the conservative shell. Mean absolute depth error on shared hits was 1.53 cm and the 95th percentile was 2.00 cm.
 
+### Other views
+
+Add `--view` to compare from other directions. It accepts `+x`, `-x`, `+y`, `-y`, `+z` and `-z`, `axes` for all six, `ortho:dx,dy,dz` for an orthographic view along any direction, and `persp:eyeX,eyeY,eyeZ,targetX,targetY,targetZ,fov` for a pinhole camera with a vertical field of view of 1–170 degrees. Positions are in scaled world metres. Repeat the option for several views. Without `--view` the original +Z comparison runs and its output is unchanged.
+
+```sh
+"$cli" compare --width 128 --view axes --view ortho:1,1,1 --view persp:0,0.5,0,3,0.5,0,90 --json
+```
+
+An orthographic view covers the projection of the whole grid with `--width` × `--width` rays that start one cell in front of it. Along an axis this is the original sample grid. A perspective view casts one ray through each pixel centre from the eye, which may lie inside the grid. The reference is the nearest crossing of each ray with any source triangle, from either side, found by an exact double-precision ray–triangle test with edges included. Each view reports its rays, matched, missed and extra hits, and mean, 95th-percentile and maximum absolute depth error under `views`. The top level holds the totals. With `--refine` each view also reports the refined traversal. Terrain columns and distance bricks keep their whole-tree comparison and reject `--view`.
+
+The same rule holds in every view: the conservative shell may add hits but must never miss a triangle sample. On the aqueduct at 128 × 128, a +Z view reproduced the original counts. Across the six axes, `ortho:1,1,1` and the perspective camera above, the 131,072 rays matched 44,162 triangle samples, missed none and added 3,692 voxel hits.
+
+| View | Matched | Extra | Mean (cm) | p95 (cm) | Max (cm) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ±X | 3,176 | 296 | 2.79 | 16.25 | 38.67 |
+| +Y | 5,088 | 432 | 3.28 | 5.89 | 61.75 |
+| −Y | 5,088 | 432 | 4.04 | 10.75 | 63.00 |
+| ±Z | 4,490 | 778 | 1.58 | 2.00 | 8.00 |
+| `ortho:1,1,1` | 2,972 | 280 | 2.84 | 4.37 | 77.72 |
+| Perspective | 15,682 | 400 | 3.34 | 7.74 | 10.34 |
+
+A ray that grazes a wall can enter its cells well before it reaches the triangle, which explains the larger maxima off the Z axis. With `--refine`, the Grazing fixture at 25 cm and 128 × 128 had no refined extras or misses in any axis view and at most 0.000000000000002 m of refined depth error. Its screens are parallel to X, so the X views see none of them. [The tests](../Tests/KitTests/ViewComparisonTests.swift) compare 36 seeded scenes of random faces, slivers, flat sheets and turned closed boxes, a third of them solid, at 1.5–5 cm and two source scales. Each scene uses the six axes, three random orthographic directions and three random perspective cameras, one of them inside the scene. The 460,800 rays matched 63,773 triangle samples, missed none and added 10,761 voxel hits. The tests also check that a +Z view reproduces the original counts on seven scenes and that partitioned bakes give the single-pass counts in every view.
+
 ## Metal surface voxelisation
 
 In the inspector, enable **Metal surface bake** for an editable mesh. The optional `metal` Boolean is saved in the source project. With no override, the CPU remains the default. The CLI offers `--gpu` and `--cpu` for demo, bake, recipe and compare. A missing GPU or kernel failure produces an error if Metal was requested. A baked octree contains no source triangles, so opening one bypasses surface generation.
@@ -141,11 +164,11 @@ The extended Release test on an Apple M5 checked 1,000 seeded scenes with coinci
 | Aqueduct at 2 cm | 16,198 | 0.976 ms | 1.172 ms |
 | Cube shell at 5 mm | 240,002 | 8.159 ms | 7.650 ms |
 
-The nine warm measurements alternate backend order and include surface construction, transfers and merging. They exclude file encoding, pipeline compilation and display. The CPU won on the smaller scene and Metal had a small advantage on the larger one. Device load affects these numbers. The two-million-cell and 75-million-candidate limits still apply to the Metal path. The [partitioned CPU baker](#partitioned-cpu-bakes) has baked a 96-million-cell scene. The Metal half of that comparison has not been run, because the Metal path is not partitioned.
+The nine warm measurements alternate backend order and include surface construction, transfers and merging. They exclude file encoding, pipeline compilation and display. The CPU won on the smaller scene and Metal had a small advantage on the larger one. Device load affects these numbers. The two-million-cell and 75-million-candidate limits apply to single-pass CPU and Metal bakes. The [partitioned baker](#partitioned-bakes) has baked a 96-million-cell scene. For either backend, use the partitioned path to stream larger meshes.
 
-## Partitioned CPU bakes
+## Partitioned bakes
 
-A surface shell or a solid above two million cells needs the partitioned baker, and so does a terrain above eight million. In the inspector, enable **Partitioned CPU bake** for an editable mesh. The optional `partitioned` Boolean is saved in the source project. Leaving it out reproduces the original project bytes. The CLI offers `--partitioned` for demo, bake, recipe, compare and stream. It combines with `--solid`, `--edit` and `--brick`, and a partitioned solid recipe works with `edit-log`, `append` and `replay`. It also applies to [terrain columns and distance bricks](#partitioned-terrain-columns-and-distance-bricks).
+A surface shell or a solid above two million cells needs the partitioned baker, and so does a terrain above eight million. In the inspector, enable **Partitioned bake** for an editable mesh. The optional `partitioned` Boolean is saved in the source project. Leaving it out reproduces the original project bytes. The CLI offers `--partitioned` for demo, bake, recipe, refine, compare and stream. It combines with `--solid`, `--edit` and `--brick`, and a partitioned solid recipe works with `edit-log`, `append` and `replay`. It also applies to [terrain columns and distance bricks](#partitioned-terrain-columns-and-distance-bricks).
 
 ```sh
 swift build -c release -j 3 --product svo-bake
@@ -173,7 +196,11 @@ The file format is unchanged and has no partition marker. A reader cannot tell w
 | Solid column crossings | 4,000,000 per closed shell | 256,000,000 in total |
 | Filled span cells plus edit bounds | 75,000,000 | 4,800,000,000 |
 
-The partitioned path covers CPU surface shells, solid interiors, the edit log, terrain columns and distance bricks. It rejects Metal surface generation, triangle refinement and baked input. The 1,024-cell axis limit comes from the ten-level tree and is not lifted. The ray preview and `compare` assemble the tree in memory and stop above 24 million leaves. Export from the Mesh view or with `svo-bake bake` for larger scenes. The viewer still keeps a whole opened file resident.
+Enable **Partitioned bake** and **Metal surface bake** together, or pass `--partitioned --gpu` for mesh coverage. Metal batches candidates across neighbouring blocks in Morton order. The CPU resolves boundary cases, assigns materials and fills solids. Terrain columns and distance bricks still use the CPU. A baked input has no source triangles. The grid limit remains 1,024 cells per axis.
+
+For a precise ray pair choose CPU coverage and a surface shell. Both `refine --partitioned` and `compare --partitioned --refine` support meshes that exceed the single-pass candidate limit. The triangle index still holds up to one million triangles, two million leaves and eight million references. Try `compare Examples/Grazing.obj --cell-cm 25 --partitioned --refine --view axes --json` to check every axis.
+
+The partitioned ray preview, comparison and edit-log checksums read a memory-mapped file. Allow temporary disk space for the snapshot and spools. Streaming version 2 still assembles a tree in memory with a 24-million-leaf limit. Opening a finished file in the viewer keeps that file resident.
 
 The [regression tests](../Tests/KitTests/PartitionedTests.swift) compare 48 seeded scenes at depths six through ten, with faces that cross many blocks, coincident reversed faces, a degenerate face, a source scale and Fit. Every file matched the single-pass bytes and candidate count. A 600-cell cube is rejected by the single-pass baker. Its streamed tree held 2,160,002 leaves, and 60,000 sampled cells matched direct per-cell triangle tests for occupancy and attribute bytes.
 
@@ -185,7 +212,7 @@ The edit log then runs over each block in log order: sphere, cube and capsule cu
 
 The [tests](../Tests/KitTests/PartitionedTests.swift) compare 24 seeded scenes of overlapping, nested, turned and axis-aligned closed boxes at depths six through ten, and the solid aqueduct, against the single-pass bytes and counts. Six of them sort forty crossings at a time to force the column split. Thirty more scenes add logs of four to sixteen edits that together use all fourteen operations, remove whole shells and add far from the mesh. Every file was identical. `edit-log`, `replay`, `compare` and `stream` on a partitioned recipe matched their single-pass results. A solid cube 160 cells wide is rejected by the single pass. Its partitioned file held 4,173,281 leaves, and 40,000 sampled cells matched direct tests. With a cut, a box and a painted capsule it held 3,723,833 leaves, and 40,000 sampled interior cells matched the three shapes.
 
-The solid counts, the interior materials of a [version 2 stream](SVO_FORMAT.md) and local repainting come from the same pass. Brush budgets for later paint strokes start from the partitioned budget. The inspector allows **Partitioned CPU bake** together with **Solid interiors**; only **Metal surface bake** turns it off.
+The solid counts, the interior materials of a [version 2 stream](SVO_FORMAT.md) and local repainting come from the same pass. Brush budgets for later paint strokes start from the partitioned budget. The inspector allows **Partitioned bake** together with **Solid interiors** and **Metal surface bake**.
 
 | Scene | Occupied cells | File bytes | Single pass | Partitioned |
 | --- | ---: | ---: | ---: | ---: |
@@ -244,6 +271,17 @@ These Release measurements are from one Apple M5 with 24 GB, using `/usr/bin/tim
 | Cube, 560 cells per side | 1,881,602 | 20,110,736 | 0.67 s, 507 MB | 0.24 s, 11.9 MB |
 | Cube at 1 cm | 6,000,002 | 64,133,024 | Over the limit | 0.76 s, 17.7 MB |
 | 30 nested cubes at 1 cm | 96,132,060 | 1,024,304,864 | Over the limit | 14.14 s, 151 MB |
+
+The partitioned Metal comparison repeats the nested-cube scene with the Release Xcode CLI. Run `./script/measure_partitioned.sh /path/to/svo-bake` to regenerate the mesh, bake each backend and compare cell counts, lengths and SHA-256 digests. It keeps the input, timing logs and checksums. Each generated octree is removed after verification.
+
+| Release run | CPU elapsed | CPU peak | Metal elapsed | Metal peak |
+| --- | ---: | ---: | ---: | ---: |
+| Initial partitioned implementation | 17.63 s | 147 MB | 18.97 s | 992 MB |
+| Drain completed Metal resources after each batch | 16.02 s | 151 MB | 17.15 s | 221 MB |
+
+All four outputs had 96,132,060 cells, 1,024,304,864 bytes and SHA-256 `bbdb9f0969a6772e1e5986db9c3b48624770be8bac6331fcf1e2b986b4f7d171`. Draining each batch reduced the measured Metal peak by 78%. These are single runs under varying system load. CPU finished sooner on this fixture and remains the default.
+
+The extended Release tests also compared partitioned CPU and Metal output bytes on 48 seeded mesh scenes through depth ten. All 48 matched single-pass Metal as well. The tests covered 16 edited or solid scenes, a boundary case with 19,068 blocks and 360 batches, and CLI exports above the two-million-cell limit. Across 36 CPU refinement scenes, 2,031,348 references matched the single-pass index. A separate 80,362,791-candidate scene exceeded the single-pass limit and built 204,637 indexed leaves.
 
 The two files in the first row were identical. Most of the 151 MB in the last row is the validator's two per-node and per-leaf flag arrays. Mapped file pages raised the resident set to 411 MB. The single-pass default is unchanged. `bench --gate cpu` records `voxel.aqueduct5mm.partitioned` in milliseconds and `voxel.aqueduct5mm.partitioned_mismatch`, which must stay zero.
 

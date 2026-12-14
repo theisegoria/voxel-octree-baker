@@ -61,6 +61,22 @@ The extended native test compared CPU, embedded and source-compiled coverage on 
 - An exact-byte metric compares the full SHA-256 against the last clean result. A numeric threshold violation is flagged immediately. Other numeric checks compare against the median of five prior clean results. The noise estimate is the larger of 1.4826 times the median absolute deviation and 1% of the absolute median. Worsening by more than three noise units flags a regression. The command writes the report before returning nonzero when `--fail-on-regression` is set and a regression is found.
 - Treat the trend as an investigation aid. In 100 seeded synthetic Gaussian histories of 50 runs each, seed 761, the rule flagged 17 of 4,500 steady samples at 1% relative variability. At 5% variability it flagged 318 of 4,500, above the proposed 1% false-positive goal. All deterministic shifts of four estimated noise units were flagged. With independent measurement noise, a shift of four true standard deviations was detected in 71% and 81% of trials respectively. Repeat noisy timings before drawing conclusions.
 
+## Leaf attributes and checksums
+
+`script/test_stream.sh` checks two candidate encodings in memory. The public SVOB layouts are unchanged. A palette stores distinct eight-byte attributes per chunk and a packed index per leaf. The run variant stores the starts and packed indices of consecutive equal attributes. Either variant keeps raw attributes when compression would make the chunk larger.
+
+On one Apple silicon Mac, the C++20 check decoded every chunk and compared all bytes with the original. These file-size estimates include the unchanged nodes, directory and header. Random lookup times cover four million queries per scene in the same run and exclude storage I/O.
+
+| Scene | Original file | Palette size | Run size | Raw ns/lookup | Palette ns/lookup | Run ns/lookup |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Aqueduct | 162,712 B | 26.7% | 30.8% | 0.64 | 1.08 | 20.25 |
+| Crater | 1,752,920 B | 18.5% | 18.8% | 1.94 | 3.40 | 5.28 |
+| Carved cube | 4,774,896 B | 19.7% | 21.0% | 2.51 | 3.88 | 7.77 |
+
+The palette cut simulated 4 MiB cache misses on the carved cube from 74,478 to 8,749. Every compressed variant slowed individual lookups on these scenes. The reader still uses raw attributes. Repeat with a less repetitive material library before choosing a storage format.
+
+The version 2 reader now computes the same CRC-32 eight bytes at a time. The C++20 check compared 32,812 slices at all eight alignments with a bitwise implementation, then checked three files and loaded 11,624 live subtrees. On a single 4 MiB buffer the table measured 2.14 GB/s and the bitwise loop 0.154 GB/s. That difference measures checksum computation alone. A complete paged-reader comparison also needs file reads and cache misses.
+
 ## Source and scope
 
 The CLI uses the same `studio.bench` schema 1 implementation in each independent repository. [StudioBench.swift](../Sources/Kit/StudioBench.swift) has SHA-256 `fddb4877f7d7cd7446d031e3a077e7a9ce784a1a5cd282d9178d889eb74acab6`. [BenchMeasurements.swift](../Sources/Kit/BenchMeasurements.swift) contains the tool-specific fixture and metric list. Tests cover threshold direction, machine separation, clean-history selection, duplicates, missing and renamed metrics, deterministic reporting and malformed input. Longer validation suites remain separate from these quick runs.

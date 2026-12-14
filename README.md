@@ -30,7 +30,7 @@ The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, cont
 
 ## Metal baking
 
-Use **Metal surface bake** in the inspector or `svo-bake bake Examples/Cube.obj --gpu --out cube.svo`. Both paths produce the same SVOB format. The [comparison and repeatable timings](docs/Engine.md#metal-surface-voxelisation) explain when the CPU is faster. For surfaces above two million cells add `--partitioned` or enable **Partitioned CPU bake**. The [partitioned baker](docs/Engine.md#partitioned-cpu-bakes) streams the same bytes with bounded memory. From the CLI it also covers `--solid` interiors, the edit log, terrain columns and `--sdf` distance bricks.
+Use **Metal surface bake** in the inspector or `svo-bake bake Examples/Cube.obj --gpu --out cube.svo`. Both paths produce the same SVOB format. The [comparison and repeatable timings](docs/Engine.md#metal-surface-voxelisation) explain when the CPU is faster. For surfaces above two million cells add `--partitioned` or enable **Partitioned bake**. The [partitioned baker](docs/Engine.md#partitioned-bakes) streams the same bytes with bounded memory. From the CLI it also covers `--solid` interiors, the edit log, terrain columns and `--sdf` distance bricks.
 
 The native app and standalone Xcode CLI carry a precompiled coverage kernel. Try `svo-bake profile-surface --json` to check [first use and warm bakes](docs/Benchmarks.md#first-use-of-metal). SwiftPM compiles the same kernel from source at runtime.
 

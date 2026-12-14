@@ -32,16 +32,15 @@ struct Controls: View {
                     Toggle("Metal surface bake", isOn: Binding(get: { document.project.metal == true }, set: { enabled in
                         var next = document.project
                         next.metal = enabled ? true : nil
-                        if enabled { next.partitioned = nil }
                         document.change(next, undo: undo, name: String(localized: "Change surface path"))
                     }))
                     Text("The GPU tests triangle coverage. The CPU resolves boundary cells and assigns attributes.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Toggle("Partitioned CPU bake", isOn: Binding(get: { document.project.partitioned == true }, set: { enabled in
+                    Toggle("Partitioned bake", isOn: Binding(get: { document.project.partitioned == true }, set: { enabled in
                         var next = document.project
                         next.partitioned = enabled ? true : nil
                         document.change(next, undo: undo, name: String(localized: "Change surface path"))
-                    })).disabled(document.project.metal == true)
+                    }))
                     Text("Bakes one block of cells at a time and streams the export, for surface and solid bakes above two million cells. The file matches the single-pass bake.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     SolidControls(document:document)

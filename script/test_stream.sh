@@ -43,3 +43,9 @@ xcrun clang++ -std=c++23 -Wall -Wextra -Werror -O2 Tests/Runtime/paged.cpp -o "$
 # The rename above left the second generation at live.svo.
 "$out/paged" "$out/cut.svo" "$out/live.svo"
 "$out/paged" "$out/base.svo"
+# The iPhone bridge includes the same reader under C++20. Check the older
+# dialect too, including CRCs on live chunks and byte-for-byte leaf decoding.
+xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O2 Tests/Runtime/crc.cpp -o "$out/crc"
+"$out/crc" "$out/demo.svo" "$out/crater-stream.svo" "$out/live.svo"
+xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O2 Tests/Runtime/leaves.cpp -o "$out/leaves"
+"$out/leaves" "$out/demo.svo" "$out/crater.svo" "$out/cut.svo"

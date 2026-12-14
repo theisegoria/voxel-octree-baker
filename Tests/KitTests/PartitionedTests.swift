@@ -133,10 +133,18 @@ private func scratch() throws -> URL {
     project.partitioned = true
     let saved = try Project.read(project.encoded())
     #expect(saved.partitioned == true && saved == project)
+    // Metal with partitioning is checked by the GPU parity tests. These rejections
+    // happen before any Metal work.
     project.metal = true
-    #expect(throws:StudioError.self) { try PartitionedBake.data(project) }
-    #expect(throws:StudioError.self) { try Engine.run(["demo","--partitioned","--gpu","--out","unused.svo"]) }
-    #expect(throws:StudioError.self) { try Engine.run(["compare","--partitioned","--refine"]) }
+    let both = try Project.read(project.encoded())
+    #expect(both.metal == true && both.partitioned == true)
+    #expect(throws:StudioError.self) { try Engine.run(["compare","--partitioned","--gpu","--refine"]) }
+    #expect(throws:StudioError.self) { try Engine.run(["compare","--partitioned","--solid","--refine"]) }
+    #expect(throws:StudioError.self) { try Engine.run(["refine","--partitioned","--gpu","--out","unused"]) }
+    #expect(throws:StudioError.self) {
+        try PartitionedBake.data([Triangle(V3(0,0,0),V3(1,0,0),V3(0,1,0),V3(1,1,1))],size:0.01,
+                                 faces:RefinedScene.Builder(),metal:.automatic)
+    }
 }
 
 @Test func partitionedCommandsMatchSinglePassOutput() throws {

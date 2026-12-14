@@ -2,20 +2,63 @@ import Foundation
 
 /// Independent projected triangle reference for the same orthographic +Z rays.
 struct DepthComparison {
-    static func run(_ project: Project, width: Int, refine: Bool = false) throws -> [String:Any] {
+    /// With no `views`, the original positive-Z comparison and its output.
+    static func run(_ project: Project, width: Int, refine: Bool = false, views: [ComparisonView] = []) throws -> [String:Any] {
         guard !project.isOctree else { throw StudioError("Compare requires the original triangle scene or project.") }
         let source = try Triangle.scene(project)
-        let partitioned = project.partitioned == true ? try PartitionedBake.data(project) : nil
+        // A partitioned tree is read from a temporary file, so it has no in-memory leaf limit.
+        let builder = project.partitioned == true && refine ? RefinedScene.Builder() : nil
+        let partitioned = project.partitioned == true ? try MappedBake.project(project, faces:builder) : nil
         let grid = partitioned == nil ? try Grid(source,size:Float(project["cell"]) / 100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5,
                             solid:project.solid == true, edits:project.edits ?? [], metal:project.metal == true,
                             retainFaces:refine) : nil
-        let tree = try Octree(data:partitioned?.0 ?? grid.map(Octree.encode) ?? Data())
+        let tree = try partitioned?.0 ?? Octree(data:grid.map(Octree.encode) ?? Data())
+        let scale = Float(project["scale"])
+        let companion = try builder?.encode(snapshot:tree.bytes)
+            ?? grid.flatMap { refine ? try RefinedScene.encode(tree:tree,grid:$0,faces:source,scale:scale) : nil }
+        let precise = try companion.map { try RefinedScene(snapshot:tree.bytes,refinement:$0) }
+        var result = views.isEmpty
+            ? try positiveZ(tree:tree,source:source,scale:scale,width:width,precise:precise)
+            : try ViewComparison.run(tree:tree,source:source,scale:scale,width:width,views:views,precise:precise)
+        result["cell_m"] = tree.cell
+        let rechecks = partitioned?.1.gpuRechecks ?? grid?.gpuRechecks
+        result["surface_path"] = (rechecks == nil ? "cpu" : "metal") + (partitioned == nil ? "" : "-partitioned")
+        result["surface_candidates"] = partitioned?.1.candidates ?? grid?.candidates ?? 0
+        if let report = partitioned?.1 {
+            result["partitions"] = report.partitions
+            result["partition_references"] = report.references
+            result["largest_partition_cells"] = report.largestPartition
+            result["occupied_cells"] = report.leaves
+            result["svob_bytes"] = report.bytes
+        }
+        if let precise, let companion {
+            result["svor_references"] = precise.referenceCount
+            result["svor_bytes"] = companion.count
+            result["svob_bytes"] = tree.bytes.count
+        }
+        if let checked = rechecks {
+            result["metal_library"] = try MetalVoxelizer().startup.library
+            result["metal_batches"] = partitioned?.1.gpuBatches ?? grid?.gpuBatches ?? 0
+            result["cpu_boundary_checks"] = checked
+        }
+        if let stats = partitioned?.1.solid ?? grid?.solidStats {
+            result["reference"] = "original_triangles"
+            result["surface_cells"] = stats.shell
+            result["interior_cells"] = stats.filled
+            result["removed_cells"] = stats.removed
+            result["added_cells"] = stats.added
+            result["painted_cells"] = stats.painted
+            result["occupied_cells"] = tree.leaves
+        }
+        return result
+    }
+
+    /// The original comparison: a square grid of +Z rays against a projected Float32 triangle raster.
+    private static func positiveZ(tree: Octree, source: [Triangle], scale: Float, width: Int,
+                                  precise: RefinedScene?) throws -> [String:Any] {
         let side = Float(1 << tree.depth)
         let step = side / Float(width)
         var reference = [Float](repeating:.infinity,count:width * width)
-        let scale = Float(project["scale"])
-        let companion = try grid.flatMap { refine ? try RefinedScene.encode(tree:tree,grid:$0,faces:source,scale:scale) : nil }
-        let precise = try companion.map { try RefinedScene(snapshot:tree.bytes,refinement:$0) }
         func projected(_ p: V3) -> V3 {
             let q = (p * scale - tree.origin) / tree.cell
             return V3(q.x / step - 0.5,q.y / step - 0.5,q.z)
@@ -65,43 +108,17 @@ struct DepthComparison {
         }
         errors.sort()
         var result: [String:Any] = ["rays":width*width,"matched_hits":common,"missed_triangle_hits":misses,
-                                   "extra_voxel_hits":extra,"cell_m":tree.cell,"axis":"+Z"]
-        result["surface_path"] = partitioned != nil ? "cpu-partitioned" : (grid?.gpuRechecks == nil ? "cpu" : "metal")
-        result["surface_candidates"] = partitioned?.1.candidates ?? grid?.candidates ?? 0
-        if let report = partitioned?.1 {
-            result["partitions"] = report.partitions
-            result["partition_references"] = report.references
-            result["largest_partition_cells"] = report.largestPartition
-            result["occupied_cells"] = report.leaves
-            result["svob_bytes"] = report.bytes
-        }
-        if let precise, let companion {
+                                   "extra_voxel_hits":extra,"axis":"+Z"]
+        if precise != nil {
             result["refined_matched_hits"] = surfaceErrors.count
             result["refined_missed_triangle_hits"] = surfaceMisses
             result["refined_extra_hits"] = surfaceExtra
-            result["svor_references"] = precise.referenceCount
-            result["svor_bytes"] = companion.count
-            result["svob_bytes"] = tree.bytes.count
             if !surfaceErrors.isEmpty {
                 surfaceErrors.sort()
                 result["refined_mean_absolute_depth_m"] = surfaceErrors.reduce(0,+)/Double(surfaceErrors.count)
                 result["refined_p95_absolute_depth_m"] = surfaceErrors[Int(Double(surfaceErrors.count-1)*0.95)]
                 result["refined_max_absolute_depth_m"] = surfaceErrors.last
             }
-        }
-        if let grid, let checked = grid.gpuRechecks {
-            result["metal_library"] = try MetalVoxelizer().startup.library
-            result["metal_batches"] = grid.gpuBatches
-            result["cpu_boundary_checks"] = checked
-        }
-        if let stats = partitioned?.1.solid ?? grid?.solidStats {
-            result["reference"] = "original_triangles"
-            result["surface_cells"] = stats.shell
-            result["interior_cells"] = stats.filled
-            result["removed_cells"] = stats.removed
-            result["added_cells"] = stats.added
-            result["painted_cells"] = stats.painted
-            result["occupied_cells"] = tree.leaves
         }
         if !errors.isEmpty {
             result["mean_absolute_depth_m"] = errors.reduce(0,+) / Float(errors.count)

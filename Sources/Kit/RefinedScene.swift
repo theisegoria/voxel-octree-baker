@@ -21,32 +21,61 @@ public struct RefinedScene: Sendable {
     static func encode(tree: Octree, grid: Grid, faces: [Triangle], scale: Float) throws -> Data {
         guard let lists = grid.faceLists, lists.count == tree.leaves,
               faces.count == grid.triangles else { throw StudioError("Missing surface references.") }
-        let keys = lists.keys.sorted()
-        var payload = [UInt32](), count = 0
-        payload.append(0)
+        let builder = Builder()
         // SVOB assigns attributes in Morton order, even when subtrees are deferred.
-        for (i,key) in keys.enumerated() {
+        for (i,key) in lists.keys.sorted().enumerated() {
             if i.isMultiple(of:4096) { try Task.checkCancellation() }
             guard let ids = lists[key], tree.attribute(key) == tree.attributeStart + i*8 else {
                 throw StudioError("Unexpected leaf ordering.")
             }
-            count += ids.count
-            payload.append(UInt32(count))
+            try builder.append(ids)
         }
-        payload.reserveCapacity(keys.count+1+count+faces.count*9)
-        for key in keys { if let ids = lists[key] { payload.append(contentsOf:ids) } }
-        for triangle in faces {
-            for point in [triangle.a,triangle.b,triangle.c] {
-                let v = (point*scale-grid.origin)/grid.voxelSize
-                payload.append(v.x.bitPattern)
-                payload.append(v.y.bitPattern)
-                payload.append(v.z.bitPattern)
+        builder.place(faces, scale:scale, origin:grid.origin, cell:grid.voxelSize)
+        return builder.encode(snapshot:tree.bytes)
+    }
+
+    /// Collects the triangle lists of the occupied cells in attribute order and
+    /// writes the SVOR 1 index. The single-pass and partitioned bakers share it.
+    final class Builder {
+        static let leafLimit = 2_000_000, referenceLimit = 8_000_000, triangleLimit = 1_000_000
+        private var offsets: [UInt32] = [0], references = [UInt32](), vertices = [UInt32]()
+        private(set) var triangles = 0
+        var leaves: Int { offsets.count - 1 }
+
+        /// One leaf's overlapping source triangles, ascending.
+        func append<S: Sequence>(_ ids: S) throws where S.Element == UInt32 {
+            references.append(contentsOf:ids)
+            guard references.count <= Self.referenceLimit else {
+                throw StudioError("Over eight million triangle references. Split the mesh or increase cell size.")
+            }
+            guard leaves < Self.leafLimit else {
+                throw StudioError("Triangle refinement holds at most two million cells. Increase cell size.")
+            }
+            offsets.append(UInt32(references.count))
+        }
+
+        /// Source vertices in grid coordinates, with the bake's scale and origin.
+        func place(_ faces: [Triangle], scale: Float, origin: V3, cell: Float) {
+            triangles = faces.count
+            vertices.removeAll()
+            vertices.reserveCapacity(faces.count*9)
+            for triangle in faces {
+                for point in [triangle.a,triangle.b,triangle.c] {
+                    let v = (point*scale-origin)/cell
+                    vertices.append(v.x.bitPattern)
+                    vertices.append(v.y.bitPattern)
+                    vertices.append(v.z.bitPattern)
+                }
             }
         }
-        let body = payload.withUnsafeBytes { Data($0) }
-        let header: [UInt32] = [0x524f5653,1,UInt32(tree.bytes.count),EditLog.checksum(tree.bytes),
-                               UInt32(faces.count),UInt32(keys.count),UInt32(count),EditLog.checksum(body)]
-        return header.withUnsafeBytes { Data($0) } + body
+
+        func encode(snapshot: Data) -> Data {
+            var body = Data(capacity:4*(offsets.count+references.count+vertices.count))
+            for words in [offsets,references,vertices] { words.withUnsafeBytes { body.append(contentsOf:$0) } }
+            let header: [UInt32] = [0x524f5653,1,UInt32(snapshot.count),EditLog.checksum(snapshot),
+                                   UInt32(triangles),UInt32(leaves),UInt32(references.count),EditLog.checksum(body)]
+            return header.withUnsafeBytes { Data($0) } + body
+        }
     }
 
     public init(snapshot: Data, refinement: Data) throws {
@@ -189,11 +218,34 @@ extension RefinedScene {
     }
 
     /// Publish a fully validated pair under a new folder without modifying an existing snapshot.
+    /// A partitioned project bakes one block at a time and streams the snapshot.
     @discardableResult
     public static func export(_ project: Project, to url: URL) throws -> Self {
         guard url.isFileURL, !project.isOctree, !project.isTerrain, project.solid != true,
               (0.5...100).contains(project["cell"]), (0.001...4).contains(project["scale"]) else {
             throw StudioError("Refinement needs an original mesh surface or a combined terrain mesh.")
+        }
+        let files = FileManager.default
+        func publish(_ body: (URL) throws -> Self) throws -> Self {
+            guard !files.fileExists(atPath:url.path) else { throw StudioError("Choose a new folder for the ray data.") }
+            let temp = url.deletingLastPathComponent().appendingPathComponent(".svor-"+UUID().uuidString)
+            try files.createDirectory(at:temp,withIntermediateDirectories:false)
+            defer { try? files.removeItem(at:temp) }
+            let scene = try body(temp)
+            try Task.checkCancellation()
+            try files.moveItem(at:temp,to:url)
+            return scene
+        }
+        if project.partitioned == true {
+            return try publish { temp in
+                let file = temp.appendingPathComponent("Scene.svo"), builder = Builder()
+                try PartitionedBake.write(project,to:file,exclusive:true,faces:builder)
+                let snapshot = try Data(contentsOf:file,options:.alwaysMapped)
+                let index = builder.encode(snapshot:snapshot)
+                let scene = try Self(snapshot:snapshot,refinement:index)
+                try index.write(to:temp.appendingPathComponent("Scene.svorefine"),options:.withoutOverwriting)
+                return scene
+            }
         }
         let source = try Triangle.scene(project)
         let scale = Float(project["scale"])
@@ -202,15 +254,10 @@ extension RefinedScene {
         let tree = try Octree(data:Octree.encode(grid))
         let index = try encode(tree:tree,grid:grid,faces:source,scale:scale)
         let scene = try Self(snapshot:tree.bytes,refinement:index)
-        let files = FileManager.default
-        guard !files.fileExists(atPath:url.path) else { throw StudioError("Choose a new folder for the ray data.") }
-        let temp = url.deletingLastPathComponent().appendingPathComponent(".svor-"+UUID().uuidString)
-        try files.createDirectory(at:temp,withIntermediateDirectories:false)
-        defer { try? files.removeItem(at:temp) }
-        try tree.bytes.write(to:temp.appendingPathComponent("Scene.svo"),options:.withoutOverwriting)
-        try index.write(to:temp.appendingPathComponent("Scene.svorefine"),options:.withoutOverwriting)
-        try Task.checkCancellation()
-        try files.moveItem(at:temp,to:url)
-        return scene
+        return try publish { temp in
+            try tree.bytes.write(to:temp.appendingPathComponent("Scene.svo"),options:.withoutOverwriting)
+            try index.write(to:temp.appendingPathComponent("Scene.svorefine"),options:.withoutOverwriting)
+            return scene
+        }
     }
 }

@@ -22,10 +22,11 @@ public enum Engine {
       With --sdf, bake, recipe, compare and stream read the Terrain 1.3 distance bricks directly
       as a solid volume. The cell size is the volume cell divided by 1, 2, 4 or 8, up to 100 cm.
       Surface path for bake, demo, compare, pack and recipe: --gpu or --cpu (default CPU).
-      Large CPU bakes: add --partitioned to bake, demo, recipe, compare or stream. It bakes one
+      Large bakes: add --partitioned to bake, demo, recipe, refine, compare or stream. It bakes one
       depth-five block at a time, streams the file and matches the single-pass bytes.
       It works with --solid, --edit and --brick, with edit-log, append and replay, and with
-      terrain columns, --dig and --sdf distance bricks.
+      terrain columns, --dig and --sdf distance bricks. On a mesh, --gpu lets Metal test the
+      surface coverage of each block. Refinement requires CPU surface coverage.
       svo-bake profile-surface [--source] [--samples 9] [--json]
       Mesh scale: --scale 0.001...4 (default 1).
       svo-bake pack <scene.obj|scene.gltf> [--cell-cm 5] [--solid] [--edit op,x,y,z,r] --out <new.svobake>
@@ -51,7 +52,10 @@ public enum Engine {
       svo-bake bake <scene.gltf|scene.obj|source.svoproject> [--cell-cm 2] [--fit] --out file.svo
       svo-bake inspect <file.svo> [--json]
       svo-bake compare [scene.obj|scene.gltf|sample.svoproject] [--cell-cm 2] [--fit] [--width 128] [--refine] [--json]
-      svo-bake refine <scene.obj|scene.gltf|source.svoproject|folder.terrain> [--cell-cm 2] [--fit] --out <new-folder>
+      Compare views: repeat --view +x, -x, +y, -y, +z, -z, axes (all six), ortho:dx,dy,dz or
+      persp:eyeX,eyeY,eyeZ,targetX,targetY,targetZ,fovDegrees in scaled world metres. Without --view,
+      the original +Z comparison and its output are unchanged.
+      svo-bake refine <scene.obj|scene.gltf|source.svoproject|folder.terrain> [--cell-cm 2] [--fit] [--partitioned] --out <new-folder>
       svo-bake cast <refined-folder> --ray x,y,z,dx,dy,dz [--json]
       Refinement uses CPU triangle surfaces only. Ray origins and distances are in scaled world metres.
       svo-bake render <file.svo> [--width 256] --out view.ppm
@@ -182,7 +186,8 @@ public enum Engine {
     }
 
     private static func surfacePath(_ project: Project) -> String {
-        project.partitioned == true ? "CPU, partitioned" : (project.metal == true ? "Metal" : "CPU")
+        project.partitioned == true ? (project.metal == true ? "Metal, partitioned" : "CPU, partitioned")
+            : (project.metal == true ? "Metal" : "CPU")
     }
 
     static func baked(_ project: Project) throws -> Octree {
@@ -191,8 +196,9 @@ public enum Engine {
 
     private static func bakeWithStats(_ project: Project) throws -> (Octree, SolidStats?) {
         if project.partitioned == true, !project.isOctree {
-            let (bytes,report) = try PartitionedBake.data(project)
-            return (try Octree(data:bytes), report.solid)
+            // Read from a temporary file: the ray preview and edit-log checksums have no in-memory leaf limit.
+            let (tree,report) = try MappedBake.project(project)
+            return (tree, report.solid)
         }
         if project.isVolume { return (try Octree(data:VolumeField(project).encode()),nil) }
         if project.isTerrain { return (try Octree(data:TerrainColumns(project).encode()),nil) }
@@ -224,6 +230,10 @@ public enum Engine {
     static func streamed(_ project: Project, previous: Data? = nil, restartOnNewGrid: Bool = false) throws -> StreamedOctree {
         var before = try previous.map { try StreamedOctree(data:$0) }
         let tree = try baked(project)
+        // Version 2 streams are still encoded in memory.
+        guard project.partitioned != true || tree.leaves <= PartitionedBake.residentLeafLimit else {
+            throw StudioError("This partitioned scene is too large to hold in memory. Export it from the Mesh view or with svo-bake bake.")
+        }
         if restartOnNewGrid, before?.sharesGrid(with:tree) == false { before = nil }
         var solid = false, materials = [[UInt8]]()
         if project.isOctree, let data = project.input, StreamedOctree.isStreamed(data) {
@@ -276,7 +286,7 @@ public enum Engine {
             var seen = Set<String>(), i = start
             while i < arguments.count {
                 let key = arguments[i]
-                guard key == "--edit" || key == "--dig" || seen.insert(key).inserted else { throw StudioError("Duplicate option " + key) }
+                guard key == "--edit" || key == "--dig" || key == "--view" || seen.insert(key).inserted else { throw StudioError("Duplicate option " + key) }
                 if values.contains(key) {
                     guard i + 1 < arguments.count, !arguments[i+1].hasPrefix("--") else { throw StudioError(help) }
                     i += 2
@@ -346,9 +356,6 @@ public enum Engine {
                     project.edits = (project.edits ?? []) + edits
                     try VolumeEdit.validate(project.edits ?? [])
                 }
-            }
-            if project.partitioned == true, project.metal == true {
-                throw StudioError("Partitioned bakes use the CPU. Turn off Metal surface bake.")
             }
         }
         func destination() throws -> String {
@@ -502,7 +509,7 @@ public enum Engine {
             return try format(MetalVoxelizer.profile(arguments.contains("--source") ? .source:.automatic,
                                                      samples:count))
         case "refine":
-            try validateFlags(after:2,values:["--out","--cell-cm","--scale"],switches:["--fit","--cpu"])
+            try validateFlags(after:2,values:["--out","--cell-cm","--scale"],switches:["--fit","--cpu","--partitioned"])
             var project = try load(URL(fileURLWithPath:arguments[1]))
             try applyGridOptions(&project)
             let out = try destination()
@@ -529,11 +536,15 @@ public enum Engine {
                 project = try load(url)
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width","--edit","--brick","--dig","--scale"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine","--partitioned","--sdf"])
+                              values:["--cell-cm","--width","--edit","--brick","--dig","--scale","--view"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine","--partitioned","--sdf"])
             try applyGridOptions(&project)
             let refine = arguments.contains("--refine")
             if refine && project.isTerrain { throw StudioError("Use a triangle mesh for refinement, not terrain columns.") }
-            if refine && project.partitioned == true { throw StudioError("Triangle refinement uses the single-pass CPU bake. Remove --partitioned.") }
+            if refine && (project.metal == true || project.solid == true) {
+                throw StudioError("Triangle refinement requires a CPU surface bake. Use --cpu and turn off solid interiors.")
+            }
+            let views = try arguments.indices.filter { arguments[$0] == "--view" }.flatMap { try ComparisonView.parse(arguments[$0+1]) }
+            if !views.isEmpty && project.isTerrain { throw StudioError("Views apply to triangle meshes. Terrain comparison walks the whole tree.") }
             let split = project.partitioned == true
             if project.isVolume { return try format(VolumeField(project,partitioned:split).comparison(partitioned:split)) }
             if project.isTerrain {
@@ -541,7 +552,7 @@ public enum Engine {
             }
             let width = arguments.contains("--width") ? Int(try value("--width")) : 128
             guard let width, (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
-            return try format(DepthComparison.run(project,width:width,refine:refine))
+            return try format(DepthComparison.run(project,width:width,refine:refine,views:views))
         case "bake","demo","recipe":
             var project = Project()
             if command != "demo" {
