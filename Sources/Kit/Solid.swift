@@ -110,6 +110,7 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
 }
 
 struct SolidStats: Sendable, Equatable {
+    var impacts: [CellImpact] = []
     var remainingBudget = 75_000_000
     var shell = 0, filled = 0, removed = 0, added = 0, painted = 0
 }
@@ -270,12 +271,14 @@ enum Solid {
         }
         stats.filled = cells.count - stats.shell
         for edit in edits {
+            var impact = CellImpact()
             let accent = (edit.effectiveMaterial ?? .amber).color
             let shape = EditShape(edit,origin:origin,cell:cell,side:side)
             try shape.visit(budget:&budget) { coordinate,key,p in
                 if edit.operation.isCut {
                     guard cells.removeValue(forKey:key) != nil else { return }
                     stats.removed += 1
+                    impact.include(coordinate)
                     for axis in 0...2 { for sign in [-1,1] {
                         var q = coordinate
                         q[axis] += sign
@@ -288,17 +291,18 @@ enum Solid {
                     } }
                 } else if edit.operation.isPaint {
                     if var old = cells[key] {
-                        if let roughness = edit.roughness { old.roughness = roughness }
-                        else { old.color = accent }
+                        impact.include(coordinate,changed:old.applyPaint(edit,accent:accent))
                         cells[key] = old
                         stats.painted += 1
                     }
                 } else if cells[key] == nil {
                     cells[key] = Surface(color:accent,normal:shape.normal(p))
                     stats.added += 1
+                    impact.include(coordinate)
                     guard cells.count <= limit else { throw StudioError("Edit exceeds two million cells.") }
                 }
             }
+            stats.impacts.append(impact)
         }
         stats.remainingBudget = budget
         guard !cells.isEmpty else { throw StudioError("The edits remove the entire scene. Undo the last edit or reduce its size.") }

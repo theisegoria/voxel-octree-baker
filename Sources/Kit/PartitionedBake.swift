@@ -427,7 +427,7 @@ enum PartitionedBake {
         // their footprints. The spans of a tile are rebuilt for every block above it.
         let scan = Solid.Scan(scale: frame.scale, origin: frame.base, cell: frame.cell, side: last + 1)
         var roots = [Int](), tiles = [Int](repeating: 0, count: 1025), tileBins = [UInt32]()
-        var stats = SolidStats(), budget = solidBudget
+        var stats = SolidStats(impacts:Array(repeating:CellImpact(),count:solid ? edits.count : 0)), budget = solidBudget
         /// Fill spans of the columns in a window, per column in single-pass order:
         /// shells by their lowest triangle, then upward. `slots` index `tileBins`.
         func spans(_ slots: Range<Int>, _ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>,
@@ -652,7 +652,8 @@ enum PartitionedBake {
                 }
                 // The edit log, in order, over this block and its margin. Each
                 // step repeats `Solid.fill` and visits cells in the same order.
-                for (edit, shape) in zip(edits, shapes) {
+                for (step, pair) in zip(edits, shapes).enumerated() {
+                    let (edit, shape) = pair
                     guard let xs = clamp(shape.xs, wx), let ys = clamp(shape.ys, wy), let zs = clamp(shape.zs, wz) else { continue }
                     let accent = (edit.effectiveMaterial ?? .amber).color
                     for z in zs { for y in ys { for x in xs {
@@ -662,7 +663,10 @@ enum PartitionedBake {
                         if edit.operation.isCut {
                             guard occupied[at] else { continue }
                             occupied[at] = false
-                            if owned(x, y, z) { stats.removed += 1 }
+                            if owned(x, y, z) {
+                                stats.removed += 1
+                                stats.impacts[step].include(SIMD3(x,y,z))
+                            }
                             for axis in 0...2 { for sign in [-1, 1] {
                                 var q = SIMD3(x, y, z)
                                 q[axis] += sign
@@ -672,13 +676,18 @@ enum PartitionedBake {
                             } }
                         } else if edit.operation.isPaint {
                             guard occupied[at] else { continue }
-                            if let roughness = edit.roughness { samples[at].roughness = roughness }
-                            else { samples[at].color = accent }
-                            if owned(x, y, z) { stats.painted += 1 }
+                            let changed = samples[at].applyPaint(edit,accent:accent)
+                            if owned(x, y, z) {
+                                stats.painted += 1
+                                stats.impacts[step].include(SIMD3(x,y,z),changed:changed)
+                            }
                         } else if !occupied[at] {
                             occupied[at] = true
                             samples[at] = Surface(color: accent, normal: shape.normal(p))
-                            if owned(x, y, z) { stats.added += 1 }
+                            if owned(x, y, z) {
+                                stats.added += 1
+                                stats.impacts[step].include(SIMD3(x,y,z))
+                            }
                         }
                     } } }
                 }

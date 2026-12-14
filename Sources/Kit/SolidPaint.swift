@@ -28,24 +28,33 @@ struct SolidPaint: Sendable {
         // Data copy detaches once. No brush can modify nodes or the directory.
         let updated = try tree.copyingAttributes { buffer in
             for edit in added {
+                var impact = CellImpact()
                 let shape = EditShape(edit,origin:tree.origin,cell:tree.cell,side:1 << tree.depth)
                 changed.candidates += shape.candidates
                 let rgb = edit.effectiveMaterial.map { Surface(color:$0.color,normal:V3(0,1,0)).bytes }
                 var budget = totals.remainingBudget
-                try shape.visit(budget:&budget) { _,key,_ in
+                try shape.visit(budget:&budget) { coordinate,key,_ in
                     guard let index = tree.attribute(key) else { return }
                     totals.painted += 1
                     let offset = index-tree.attributeStart
                     if let value = edit.roughness {
-                        guard buffer[offset+3] != value else { return }
+                        guard buffer[offset+3] != value else {
+                            impact.include(coordinate,changed:false)
+                            return
+                        }
                         buffer[offset+3] = value
                     } else if let rgb {
-                        guard buffer[offset] != rgb[0] || buffer[offset+1] != rgb[1] || buffer[offset+2] != rgb[2] else { return }
+                        guard buffer[offset] != rgb[0] || buffer[offset+1] != rgb[1] || buffer[offset+2] != rgb[2] else {
+                            impact.include(coordinate,changed:false)
+                            return
+                        }
                         for k in 0...2 { buffer[offset+k] = rgb[k] }
                     }
+                    impact.include(coordinate)
                     changed.leafWrites += 1
                     changed.prefixes.insert(tree.depth > 6 ? key >> (3*(tree.depth-5)) : 0)
                 }
+                totals.impacts.append(impact)
                 totals.remainingBudget = budget
             }
         }

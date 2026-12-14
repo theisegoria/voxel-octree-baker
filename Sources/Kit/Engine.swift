@@ -46,6 +46,7 @@ public enum Engine {
       Brick brushes: --edit add-brick,x,y,z,halfExtent[,material] or cut-brick,x,y,z,halfExtent with
       --brick <brush.i16>, 512 signed 16-bit distance samples. One brush file serves every brick edit of a command.
       svo-bake brick <caves.terrain> [--at bx,by,bz --out <new.i16>] [--json]   List or extract Terrain 1.3 dense bricks.
+      svo-bake edit-impact <mesh|recipe> [--solid] [--edit ...] [--partitioned] [--cpu|--gpu] [--json]
       svo-bake repaint <solid.svoproject|solid.svobake> --edit paint,x,y,z,r,slate [--json] --out <new.svo>
       svo-bake edit-log <solid.svoproject> [--edit op,x,y,z,r] --out <new.svoedits>
       svo-bake append <solid.svoproject> <log.svoedits> --edit op,x,y,z,r [--expect-count N]
@@ -391,6 +392,7 @@ public enum Engine {
             }
             guard !direct else { throw StudioError("Use --sdf with a Terrain 1.3 .terrain bundle or a project saved from one.") }
             var project = Project()
+            project.name = input.deletingPathExtension().lastPathComponent
             project.inputName = input.lastPathComponent
             project.input = bytes
             return project
@@ -430,6 +432,19 @@ public enum Engine {
             return out
         }
         switch command {
+        case "edit-impact":
+            try validateFlags(after:2,values:["--cell-cm","--scale","--edit","--brick"],
+                              switches:["--solid","--fit","--gpu","--cpu","--partitioned","--json"])
+            var project = try load(URL(fileURLWithPath:arguments[1]))
+            try applyGridOptions(&project)
+            let report = try editImpact(project)
+            if arguments.contains("--json") { return String(decoding:try report.encoded(),as:UTF8.self) }
+            var lines = ["Step\tOperation\tChanged\tBefore\tAfter\tVolume change (m³)"]
+            for row in report.steps {
+                lines.append("\(row.sequence)\t\(row.operation.rawValue)\t\(row.changed)\t\(row.before)\t\(row.after)\t\(row.volumeDeltaM3)")
+            }
+            lines.append("Occupied cells\t\(report.initial) → \(report.final)")
+            return lines.joined(separator:"\n")
         case "repaint":
             try validateFlags(after:2,values:["--edit","--out"],switches:["--json"])
             let source = URL(fileURLWithPath:arguments[1])

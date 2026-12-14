@@ -1,0 +1,74 @@
+{
+  "edits" : [
+    {
+      "center" : [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "operation" : "cut",
+      "radius" : 0.18
+    },
+    {
+      "center" : [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "operation" : "cut",
+      "radius" : 0.18
+    },
+    {
+      "center" : [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "operation" : "add",
+      "radius" : 0.09
+    },
+    {
+      "center" : [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "material" : "slate",
+      "operation" : "paint",
+      "radius" : 0.09
+    },
+    {
+      "center" : [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "material" : "slate",
+      "operation" : "paint",
+      "radius" : 0.09
+    },
+    {
+      "center" : [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "operation" : "roughness",
+      "radius" : 0.09,
+      "roughness" : 73
+    }
+  ],
+  "format" : "io.github.theisegoria.voxeloctreebaker",
+  "input" : "IyBPbmUgbWV0cmUsIFkgdXAuIFRoZSBzaXggcXVhZHMgaGF2ZSBvcHBvc2l0ZSB3aW5kaW5nIG9uIHNoYXJlZCBlZGdlcy4KdiAwIDAgMAp2IDEgMCAwCnYgMSAxIDAKdiAwIDEgMAp2IDAgMCAxCnYgMSAwIDEKdiAxIDEgMQp2IDAgMSAxCmYgNCAzIDIgMQpmIDUgNiA3IDgKZiAxIDIgNiA1CmYgMiAzIDcgNgpmIDMgNCA4IDcKZiA0IDEgNSA4Cg==",
+  "inputName" : "Cube.obj",
+  "name" : "Cube",
+  "solid" : true,
+  "values" : {
+    "cell" : 4,
+    "clip" : 1,
+    "fit" : 0,
+    "gap" : 0,
+    "scale" : 1
+  },
+  "version" : 1
+}

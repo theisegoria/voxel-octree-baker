@@ -6,6 +6,41 @@ An editable `.svoproject` stores an optional Boolean `solid` and up to 128 order
 
 Optional [SVOE logs](#binary-edit-logs) carry ordered operations separately from the recipe. They are version 1 unless they hold a [brick brush](#distance-brick-brushes). The optional [SVOB version 2 stream](#svob-version-2-streaming-layout) adds a solid flag, an interior material table and per-chunk versions for hosts that update chunks. It is never written by default. The editor can reuse the current ray preview for appended attribute strokes. Export rebuilds the full tree from the source and ordered operations before writing the completed snapshot atomically.
 
+## Review solid edits
+
+**Review Solid Edits…** opens the ordered strokes of an editable solid. The number beside each stroke counts the cells it changes. Select a row to see occupancy before and after that step, the change in volume, and where the affected cells are centred. The panel reuses a matching ray preview. Reordering or removing a stroke measures the new draft in the background. A failed bake leaves the document unchanged. Choose **Apply** to commit the entire draft as a single undoable edit, or **Cancel** to discard it. **Save JSON…** exports the measurements without applying the draft.
+
+Run the following from the checkout or the disk image with the command-line tool on your path.
+
+```sh
+svo-bake edit-impact Examples/StrokeReview.svoproject
+svo-bake edit-impact Examples/StrokeReview.svoproject --partitioned --json
+svo-bake edit-impact Examples/Cube.obj --solid --cell-cm 4 \
+  --edit cut,0.5,0.5,0.5,0.18 --edit cut,0.5,0.5,0.5,0.18 --json
+```
+
+The [six-stroke example](../Examples/StrokeReview.svoproject) bakes a one-metre cube on a 4 cm grid. Boundary cells count toward the voxel volume. This is a discrete occupancy measurement, so the original cube can occupy more than one cubic metre.
+
+| Step | Operation | Changed cells | Occupied after | Volume change |
+|---|---|---:|---:|---:|
+| 1 | Cut sphere | 624 | 16,952 | −39.936 L |
+| 2 | Repeat the cut | 0 | 16,952 | 0 L |
+| 3 | Add a smaller sphere | 136 | 17,088 | +8.704 L |
+| 4 | Paint the addition slate | 136 | 17,088 | 0 L |
+| 5 | Repeat the paint | 0 | 17,088 | 0 L |
+| 6 | Change roughness | 136 | 17,088 | 0 L |
+
+### JSON report version 1
+
+The report is independent of SVOB and SVOE. It contains no source mesh or signed-distance samples. It describes the ordered sequence, including steps that had no effect. Reordering can change every later measurement.
+
+- `cellM` is the stored cell edge in metres. `initial` counts the filled shell and interior before the first stroke. `final` is checked against the encoded leaf count.
+- Each entry in `steps` has its one-based `sequence`, `operation`, and `before` and `after` occupancy. `removed` and `added` count actual occupancy transitions. A cut can update normals on surviving neighbours. Those neighbours are excluded from the removed material.
+- For cuts and additions `touched` equals the transitions. For paint it counts occupied cells inside the brush. `changed` counts transitions or changes to the stored colour or roughness bytes. Reapplying a colour that quantises to the same bytes changes zero cells.
+- `volumeDeltaM3` equals the signed occupancy difference times the cube of `cellM`. Paint has zero volume change. Convert cubic metres to litres by multiplying by 1,000.
+- `minimumM` and `maximumM` bound the changed cell boxes. `centroidM` is the mean of their centres. Each is a world-space XYZ array in metres. All three fields are absent when `changed` is zero.
+- The partitioned solver counts each cell in its owning block and ignores halo repetitions. Integer sums keep centres independent of processing order. The report describes the effect of a brush, without storing a per-cell list or creating debris.
+
 ## Reproduce a bake
 
 ```sh

@@ -22,6 +22,8 @@ For a portable mesh recipe, choose **File → Import Portable Recipe…** and tr
 
 ## Solid interiors and edits
 
+Open [StrokeReview.svoproject](Examples/StrokeReview.svoproject) and choose **Inspector → Review Solid Edits…**. The first cut removes 624 cells. An identical second cut removes none. Move the addition between them to see the second cut remove the restored material. **Apply** records one undo step. **Save JSON…** writes the [per-stroke report](docs/SVO_FORMAT.md#review-solid-edits) for the current draft.
+
 Try **Inspector → Solid interiors** on the aqueduct, then **Cut sphere → Apply edit**. The default centre passes through the front of the left pier. **Mesh** and **Cutaway depth** show a coarse cross-section. Return to the ray view for the actual export resolution and edit counts. Save a project to keep the source and edits. Export creates a read-only SVOB v1 snapshot.
 
 Choose **Cut capsule** to carve between two endpoints. Try **Paint capsule** to colour a strip, then **Roughness capsule** to change the finish without touching colour or normals. Select **Roughness** above the ray view to inspect the result. The [brush guide](docs/SVO_FORMAT.md#capsule-and-attribute-brushes) covers coordinates, the `repaint` command and local updates.

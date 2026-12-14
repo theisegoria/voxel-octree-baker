@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct Controls: View {
     let document: StudioDocument
     let metrics: [(String,String)]
+    let preview: StudioKit.Preview?
     let mesh: Bool
     let compare: () -> Void
     let canExport: Bool
@@ -45,7 +46,7 @@ struct Controls: View {
                     }))
                     Text("Bakes one block of cells at a time and streams the export, for surface and solid bakes above two million cells. The file matches the single-pass bake.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                    SolidControls(document:document)
+                    SolidControls(preview:preview,document:document)
                     ForEach(Engine.controls.filter { mesh || ($0.key != "gap" && $0.key != "clip") }) { control in
                         ParameterRow(control: control, document: document)
                     }
@@ -134,7 +135,9 @@ private struct ParameterRow: View {
     }
 }
 
-private struct SolidControls: View {
+struct SolidControls: View {
+    @State private var reviewing = false
+    let preview: StudioKit.Preview?
     let document: StudioDocument
     @Environment(\.undoManager) private var undo
     @State private var operation = VolumeEdit.Operation.cut
@@ -158,7 +161,7 @@ private struct SolidControls: View {
         document.change(next, undo:undo, name:NSLocalizedString(title, comment:"Solid edit undo"))
     }
 
-    private func label(_ op: VolumeEdit.Operation) -> LocalizedStringKey {
+    static func label(_ op: VolumeEdit.Operation) -> LocalizedStringKey {
         switch op {
         case .cut: "Cut sphere"
         case .add: "Add sphere"
@@ -199,7 +202,7 @@ private struct SolidControls: View {
             if document.project.solid == true {
                 Text("Closed meshes only. Edits use scaled world metres.").font(.caption).foregroundStyle(.secondary)
                 Picker("Shape",selection:$operation) {
-                    ForEach(VolumeEdit.Operation.allCases,id:\.self) { op in Text(label(op)).tag(op) }
+                    ForEach(VolumeEdit.Operation.allCases,id:\.self) { op in Text(Self.label(op)).tag(op) }
                 }
                 if operation.isRoughness {
                     LabeledContent("Roughness",value:String(Int(roughness)))
@@ -259,6 +262,11 @@ private struct SolidControls: View {
                     }.disabled(edits.isEmpty)
                 }
                 LabeledContent("Saved edits", value: String(edits.count))
+                Button("Review Solid Edits…",systemImage:"list.number") { reviewing = true }
+                    .disabled(edits.isEmpty)
+                    .sheet(isPresented:$reviewing) {
+                        EditImpactSheet(document:document,preview:preview,undo:undo)
+                    }
                 EditLogControls(document:document)
             }
         }

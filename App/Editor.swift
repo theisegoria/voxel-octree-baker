@@ -73,7 +73,7 @@ struct Editor: View {
             statusBar
         }
         .inspector(isPresented: $inspector) {
-            Controls(document:document,metrics:preview?.metrics ?? [],mesh:meshMode,compare:{ comparing = true },
+            Controls(document:document,metrics:preview?.metrics ?? [],preview:preview,mesh:meshMode,compare:{ comparing = true },
                      canExport:!exporting && failure == nil && preview != nil,exportPair:{ save(.pair) },
                      exportStream:{ save(.stream) },exportRecipe:{ save(.recipe) })
                 .inspectorColumnWidth(min: 245, ideal: 285, max: 380)
