@@ -53,6 +53,23 @@ python3 script/measure_startup.py /path/to/current/svo-bake --before /path/to/pr
 
 The extended native test compared CPU, embedded and source-compiled coverage on 1,000 seeded scenes with overlapping and reversed triangles. All occupancy, ordering and attribute bytes matched. The workload checked 3,057,564 candidates and 326,452 occupied cells. Three additional sheets touching a grid plane or offset by one Float32 step exercised 26,700 boundary checks. The tests also cross a dispatch batch boundary. These are small-scene checks, separate from the large-scene throughput target.
 
+## Confirm a timing alert
+
+Keep the original report and history. From the same clean revision, machine, build and gate, record four fresh runs in a **separate** file. Use a new folder for each investigation. This CPU example uses the executable selected above.
+
+~~~sh
+mkdir -p build
+check=$(mktemp -d "$PWD/build/repeat.XXXXXXXX")
+for trial in 1 2 3 4; do
+  "$cli" bench --gate cpu --out "$check/repeats.jsonl" || break
+done
+"$cli" bench report .bench/history.jsonl --confirm-with "$check/repeats.jsonl" --out "$check/board" --fail-on-confirmed
+~~~
+
+The original alert still requires a change strictly worse than three noise units. To confirm it, all four fresh values must be worse by more than two units against the **same** five original clean samples. Repeated values never enter that baseline. `--fail-on-confirmed` also fails on incomplete evidence and immediate hash or acceptance-limit failures. `--fail-on-regression` keeps the original alert gate. Choose just one exit policy. A missing or stale repeat file cannot confirm a result.
+
+The extra column reports each repeat. Independent noise can cancel an isolated spike. Repeating the same interference can confirm a false signal, and genuine changes can fail to reproduce. Keep the original alert visible when investigating.
+
 ## Interpreting the report
 
 - Each row is scoped by the originating tool, local installation, hardware, OS, build configuration, gate, seed, metric, unit and direction. Seed zero denotes a deterministic fixture without a dedicated random seed. Histories never require a network connection.
@@ -79,4 +96,4 @@ The version 2 reader now computes the same CRC-32 eight bytes at a time. The C++
 
 ## Source and scope
 
-The CLI uses the same `studio.bench` schema 1 implementation in each independent repository. [StudioBench.swift](../Sources/Kit/StudioBench.swift) has SHA-256 `fddb4877f7d7cd7446d031e3a077e7a9ce784a1a5cd282d9178d889eb74acab6`. [BenchMeasurements.swift](../Sources/Kit/BenchMeasurements.swift) contains the tool-specific fixture and metric list. Tests cover threshold direction, machine separation, clean-history selection, duplicates, missing and renamed metrics, deterministic reporting and malformed input. Longer validation suites remain separate from these quick runs.
+The CLI uses the same `studio.bench` schema 1 implementation in each independent repository. [StudioBench.swift](../Sources/Kit/StudioBench.swift) has SHA-256 `56038f34a992d909c4a6649537c5965c0761642c1e3f64079c0c1d63de462507`. [BenchMeasurements.swift](../Sources/Kit/BenchMeasurements.swift) contains the tool-specific fixture and metric list. Tests cover threshold direction, machine separation, clean-history selection, duplicates, missing and renamed metrics, deterministic reporting and malformed input. Longer validation suites remain separate from these quick runs.
