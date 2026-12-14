@@ -285,6 +285,22 @@ The extended Release tests also compared partitioned CPU and Metal output bytes 
 
 The two files in the first row were identical. Most of the 151 MB in the last row is the validator's two per-node and per-leaf flag arrays. Mapped file pages raised the resident set to 411 MB. The single-pass default is unchanged. `bench --gate cpu` records `voxel.aqueduct5mm.partitioned` in milliseconds and `voxel.aqueduct5mm.partitioned_mismatch`, which must stay zero.
 
+## Import a Voxel Scan
+
+Use **File → Import Capture…** for the `.voxelscan` package from Voxel Scan. Save a new `.svoproject` beside the capture or in an enclosing folder. The app opens the new document after verification. The Mac app and CLI share the Swift package's capture validator. Xcode builds it as `VoxelOctreeBakerCompanionFormat` so several editors can share a workspace.
+
+```sh
+svo-bake import-scan Room.voxelscan --out Room.svoproject
+svo-bake bake Room.svoproject --partitioned --out Room.svo
+svo-bake compare Room.svoproject --partitioned --view axes --json
+```
+
+The importer checks the bundle type and version, payload sizes and SHA-256 digests, mesh metadata and the glTF surface. The project embeds the exact bytes of `scene.gltf`. Its `suite.references` entry has kind `capture`, role `scan`, a relative bundle path and the SHA-256 of the original `manifest.json`. The pin checks the manifest on subsequent opens. Reimport to verify every payload again. The mesh stays available if the capture moves. A project can contain private room geometry, so review it before sharing.
+
+Default cell size follows `suggestedCellCm`. Pass `--cell-cm` to choose 0.5–100 cm or `--partitioned` for a larger bake. Import starts as a surface. Add `--solid` only for a closed capture. The importer checks the actual solid bake before publishing. A failed import leaves no project and never replaces an existing file.
+
+The synthetic room replay imported at 2 cm, baked 165,645 occupied cells into 1,797,560 bytes and matched 6,333 triangle samples without a miss at 128 × 128. The six-colour [block fixture](../Examples/Block.voxelscan) is closed and supports both modes. The tests cover altered files, invalid sizes, directory links, a moved capture and a second import to an occupied destination. A real LiDAR room remains unverified.
+
 ## Direct terrain columns
 
 Choose **Import** and select a `.terrain` folder. The app switches to the full octree viewer. Choose cell size in the inspector. Enter integer X and Z sample coordinates and a positive depth in centimetres, then choose **Dig**. The inspector shows cumulative removed ground in litres and the corresponding removed voxel count. **Undo last dig** removes the most recent cut. Save a project to embed the source rasters and dig sequence. Export writes a read-only SVOB snapshot with [terrain provenance](SVO_FORMAT.md#optional-terrain-provenance). Importing `scene.gltf` still uses the existing triangle pipeline.

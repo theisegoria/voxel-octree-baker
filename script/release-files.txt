@@ -1,4 +1,6 @@
 CONTRIBUTING.md
+Examples/Block.voxelscan/manifest.json
+Examples/Block.voxelscan/scene.gltf
 Examples/Crater.terrain/bedrock.u16
 Examples/Crater.terrain/height.u16
 Examples/Crater.terrain/manifest.json

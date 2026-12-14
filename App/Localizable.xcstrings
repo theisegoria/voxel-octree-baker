@@ -1,6 +1,9 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Import Capture…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Import Capture…"}},"ja":{"stringUnit":{"state":"needs_review","value":"キャプチャを読み込む…"}}}},
+    "Choose a Voxel Scan capture from iPhone.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Choose a Voxel Scan capture from iPhone."}},"ja":{"stringUnit":{"state":"needs_review","value":"iPhoneのVoxel Scanで作成したキャプチャを選択してください。"}}}},
+    "Save a new project beside the capture to keep its relative reference.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Save a new project beside the capture to keep its relative reference."}},"ja":{"stringUnit":{"state":"needs_review","value":"相対参照を保持するには、キャプチャと同じフォルダに新しいプロジェクトを保存してください。"}}}},
     "Cut brick": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Cut brick"}},"ja":{"stringUnit":{"state":"needs_review","value":"ブリックで削る"}}}},
     "Add brick": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Add brick"}},"ja":{"stringUnit":{"state":"needs_review","value":"ブリックを追加"}}}},
     "Load Brick…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Load Brick…"}},"ja":{"stringUnit":{"state":"needs_review","value":"ブリックを読み込む…"}}}},

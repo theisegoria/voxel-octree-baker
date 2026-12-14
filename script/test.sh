@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
+shasum -a 256 -c script/capture-bundle-1.0.sha256
 swift test -j 3
 swift build -j 3
 cli="$(swift build --show-bin-path)/svo-bake"

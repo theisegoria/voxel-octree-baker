@@ -23,25 +23,17 @@ The extended Release run passed all 114 Kit tests and 56 companion tests on macO
 skipped the two opt-in refinement cases covered by the extended run. The portable stream, solid, terrain, history,
 offline link and release-input scripts passed. No iPhone or controller hardware was exercised.
 
-## Open decisions
+## Mac capture import
 
-- **Mac `project.yml` and the shared targets.** The Mac app does not build from `Package.swift`: `project.yml` compiles
-  `Sources/Kit` as the `VoxelOctreeBakerKit` library (module alias `StudioKit`). Voxel View brief item P0-2 (moving
-  `Octree.swift` and `StreamedOctree.swift` into `SVOReader`) and Voxel Scan P0-4 (`svo-bake import-scan`, which needs
-  `CompanionFormat` in Kit) both need `project.yml` changed and the Mac project regenerated. The move also takes
-  `Grid`, `StudioError` and the edit-log CRC with it. Until then `SVOReader` is a separate Swift reader, checked bit for
-  bit against `Runtime/svo.hpp` and `svo_chunks.hpp`.
-- **`CaptureBundle.swift`** is a byte-for-byte copy of Terrain Studio's, with no pinned hash between the repositories.
-- **`.svo` type identifier.** Voxel View imports `io.github.theisegoria.voxeloctreebaker.svo`; the Mac app declares no
-  type for `.svo` and should export the same identifier.
-- Releases, tags and notarization are the owner's call; none was made.
+Voxel Scan P0-4 is available through [File → Import Capture… and the CLI](Engine.md#import-a-voxel-scan). Xcode
+builds the same companion sources as SwiftPM with a workspace-specific module name. The Mac exports the
+`.svo` identifier used by Voxel View. The copy of `CaptureBundle.swift` shared with Terrain Studio is pinned in
+`script/capture-bundle-1.0.sha256`. The synthetic room passed. Physical capture, screen review and notarization remain open.
 
 ## Next, in order
 
-1. Settle `project.yml`, then do the `SVOReader` move in one step and `svo-bake import-scan` with **File > Import
-   Capture…** (the importer's checklist is in the 14 December iPhone agent report, summarised: `VoxelScan.read`, embed
-   `scene.gltf` unchanged, cell size from `suggestedCellCm`, `--solid` only when `closed`, a `suite.references` entry of
-   kind `capture`, role `scan`).
+1. Voxel View P0-2. The iPhone reader is checked against both C++ layouts. Sharing the Mac decoder also requires
+   separating its baking dependencies, including `Grid` and the edit-log CRC.
 2. Voxel View P0-3: the Metal caster (`iOS/Shared/ViewCast.metal` including `Runtime/svo_cast.metal` unchanged), checked
    against `OctreeRayCaster`. The viewer draws on the CPU today (68–275 ms a frame at 144 by 192 in the simulator).
 3. Voxel View P0-4: AR placement and LiDAR occlusion.
@@ -49,7 +41,7 @@ offline link and release-input scripts passed. No iPhone or controller hardware 
    cells in the model).
 5. App polish checked on screen: the distance-brick import alert, volume controls, Load Brick…, partitioned solid
    controls. Japanese strings added since 13 December are marked `needs_review`.
-6. `CompanionLink` (View P1-5, Scan P1-3) waits for the first copy, written in the Face Animation Studio repository.
+6. Integrate the pinned `CompanionLink` copy from Face Animation Studio for View P1-5 and Scan P1-3.
 
 Briefs: `voxel-ar-viewer.md` and `voxel-scan.md` (owner's, not in this repository) and the shared companion spec.
 Device checks: `iOS/docs/DEVICE_CHECKS.md`, all Unverified.

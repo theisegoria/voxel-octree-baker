@@ -42,6 +42,23 @@
 		<dict>
 			<key>UTTypeConformsTo</key>
 			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Sparse voxel octree</string>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.theisegoria.voxeloctreebaker.svo</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>svo</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
 				<string>public.json</string>
 			</array>
 			<key>UTTypeDescription</key>
@@ -53,6 +70,26 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>svoproject</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.package</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Voxel Scan</string>
+			<key>UTTypeIdentifier</key>
+			<string>io.github.theisegoria.voxelscan</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>voxelscan</string>
 				</array>
 			</dict>
 		</dict>

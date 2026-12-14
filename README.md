@@ -34,6 +34,19 @@ Use **Metal surface bake** in the inspector or `svo-bake bake Examples/Cube.obj 
 
 The native app and standalone Xcode CLI carry a precompiled coverage kernel. Try `svo-bake profile-surface --json` to check [first use and warm bakes](docs/Benchmarks.md#first-use-of-metal). SwiftPM compiles the same kernel from source at runtime.
 
+## Import an iPhone scan
+
+Choose **File → Import Capture…**, select [Block.voxelscan](Examples/Block.voxelscan), then save a new project beside the capture. The editor opens the embedded mesh. The [import guide](docs/Engine.md#import-a-voxel-scan) explains the manifest reference, suggested cell size and closed-solid option. The example uses generated geometry and six flat colours.
+
+```sh
+mkdir -p build
+work=$(mktemp -d "$PWD/build/scan.XXXXXXXX")
+cp -R Examples/Block.voxelscan "$work/"
+swift run svo-bake import-scan "$work/Block.voxelscan" --cell-cm 2 --out "$work/Block.svoproject"
+swift run svo-bake compare "$work/Block.svoproject" --view axes --json
+swift run svo-bake bake "$work/Block.svoproject" --out "$work/Block.svo"
+```
+
 ## Import a terrain bundle
 
 For Terrain 1.0–1.2, choose **Import** and select a `.terrain` folder. Set the cell size and dig by X, Z and depth in centimetres. The source project embeds the ground arrays and keeps the cuts editable. Export writes a read-only sparse octree.

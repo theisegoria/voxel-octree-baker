@@ -31,6 +31,16 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 targets:
+  VoxelOctreeBakerCompanionFormat:
+    type: library.static
+    platform: macOS
+    sources: [Sources/CompanionFormat]
+    settings:
+      base:
+        PRODUCT_MODULE_NAME: VoxelOctreeBakerCompanionFormat
+        SKIP_INSTALL: YES
+        DEFINES_MODULE: YES
+        SWIFT_INSTALL_OBJC_HEADER: NO
   VoxelOctreeBaker:
     type: application
     productName: "Voxel Octree Baker"
@@ -46,6 +56,7 @@ targets:
         buildPhase: resources
     dependencies:
       - target: VoxelOctreeBakerKit
+      - target: VoxelOctreeBakerCompanionFormat
       - target: VoxelOctreeBakerCLI
         embed: true
         codeSign: true
@@ -60,13 +71,15 @@ targets:
         PRODUCT_NAME: "Voxel Octree Baker"
         INFOPLIST_FILE: App/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        OTHER_SWIFT_FLAGS: "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit"
+        OTHER_SWIFT_FLAGS: "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat"
     scheme:
       testTargets: [VoxelOctreeBakerTests]
       gatherCoverageData: false
   VoxelOctreeBakerKit:
     type: library.static
     platform: macOS
+    dependencies:
+      - target: VoxelOctreeBakerCompanionFormat
     sources:
       - path: Sources/Kit
       - path: "$(DERIVED_FILE_DIR)/EmbeddedCoverage.swift"
@@ -85,6 +98,7 @@ targets:
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) SVO_EMBEDDED_COVERAGE"
+        OTHER_SWIFT_FLAGS: "$(inherited) -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat"
         SKIP_INSTALL: YES
         PRODUCT_MODULE_NAME: VoxelOctreeBakerKit
         DEFINES_MODULE: YES
@@ -96,6 +110,7 @@ targets:
     sources: [Sources/CLI]
     dependencies:
       - target: VoxelOctreeBakerKit
+      - target: VoxelOctreeBakerCompanionFormat
     settings:
       base:
         PRODUCT_NAME: "svo-bake"
@@ -103,7 +118,7 @@ targets:
         SKIP_INSTALL: YES
         GENERATE_INFOPLIST_FILE: YES
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
-        OTHER_SWIFT_FLAGS: "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit"
+        OTHER_SWIFT_FLAGS: "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat"
     scheme:
       commandLineArguments:
         '--help': true
@@ -115,12 +130,13 @@ targets:
     sources: [Tests/KitTests]
     dependencies:
       - target: VoxelOctreeBakerKit
+      - target: VoxelOctreeBakerCompanionFormat
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.voxeloctreebaker.tests
         GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
-        OTHER_SWIFT_FLAGS: "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit"
+        OTHER_SWIFT_FLAGS: "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat"
     scheme:
       testTargets: [VoxelOctreeBakerTests]
       gatherCoverageData: true

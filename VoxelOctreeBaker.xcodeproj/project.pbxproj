@@ -9,9 +9,12 @@
 /* Begin PBXBuildFile section */
 		006FABC32239FBE1985C68BD /* Runtime in Resources */ = {isa = PBXBuildFile; fileRef = 59CF3441B817EF42F53E8996 /* Runtime */; };
 		0115F81B505416529C6D5E8B /* Types.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D363C8B97D0690E120D3783 /* Types.swift */; };
+		06365965B9110EDE11B32E3E /* PaletteGLTF.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50CAF023E9DC8704DA4CC490 /* PaletteGLTF.swift */; };
+		07CD278302A28CCB64BE6122 /* libVoxelOctreeBakerCompanionFormat.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5EA72A7F79B5B55CDCB8A4EE /* libVoxelOctreeBakerCompanionFormat.a */; };
 		08FF3ADC45C1EACED41F4BC4 /* RefinementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 86C4F94BEA7A075107F6E84D /* RefinementTests.swift */; };
 		1773FD418FBEC35F7A324B23 /* PartitionedBake.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3B27FDAFFAAFA949883932A /* PartitionedBake.swift */; };
 		1C09DB9FCB63A21994AC437D /* Controls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68D4AD8B56AB6A780B007D92 /* Controls.swift */; };
+		1DC368296D42B56B0B343B43 /* TriangleColour.swift in Sources */ = {isa = PBXBuildFile; fileRef = 114A4FF6D991977186649D8A /* TriangleColour.swift */; };
 		1EAC66A185B964D2DE013663 /* Engine.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFDBD99572FB58F866CB599C /* Engine.swift */; };
 		220F3623127FF04DD8B2E769 /* ProjectHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AED28CA2B6FD4D534A4A4A4F /* ProjectHistoryTests.swift */; };
 		247A83A0EE0FBED1FE46E455 /* BenchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DE1D44B4C764ADF3724D993 /* BenchTests.swift */; };
@@ -22,10 +25,12 @@
 		30FCCD2EB9629B41195CD69E /* Viewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C5755F8FB2A7B4DCD4A8233 /* Viewport.swift */; };
 		3972FF359162FD50BC7249D8 /* StudioHistoryUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FABC6379594A08EBB90CE66 /* StudioHistoryUI.swift */; };
 		3A6A35F9B6C909EFECA8DDD0 /* StreamTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C7DEC8DB6DB3D11396260EC /* StreamTests.swift */; };
+		43AA4DAD26DDF2AAFB09F22D /* ScanMesh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EC998D21F2629A55BE844F5 /* ScanMesh.swift */; };
 		459965289E358BD31DBC6146 /* Octree.swift in Sources */ = {isa = PBXBuildFile; fileRef = E688038AE402A3175137A785 /* Octree.swift */; };
 		4AACE9957E1D90C48364AB8B /* PortableRecipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = F680920682A5C2DBA116640B /* PortableRecipe.swift */; };
 		4C431981BA9C798F8B1E712A /* StudioBench.swift in Sources */ = {isa = PBXBuildFile; fileRef = 893CBAA211D014733783A0BC /* StudioBench.swift */; };
 		4F298CC4B32B9E3466D168A0 /* LinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98B14A3B09426D57AA637F7A /* LinkTests.swift */; };
+		51FDCBA78E8405F6F518B3DB /* libVoxelOctreeBakerCompanionFormat.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5EA72A7F79B5B55CDCB8A4EE /* libVoxelOctreeBakerCompanionFormat.a */; };
 		532DC608608054FDAEFE2BD0 /* PortableRecipeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36030A43B546C76573A289A9 /* PortableRecipeTests.swift */; };
 		573B2AB434E3083464D93301 /* EmbeddedCoverage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C21F8CC81195CC2833B3992D /* EmbeddedCoverage.swift */; };
 		5DD104510632472395D3E4E0 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 713E2BC0609B4EF447E89288 /* Theme.swift */; };
@@ -37,13 +42,17 @@
 		794021A5156ED0D4B242CD23 /* CommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38704E78E81001B67A926ECD /* CommandTests.swift */; };
 		7B0B8F051178EABC09CE8E9B /* PartitionedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D7C54E82C5978709D8ECC1B /* PartitionedTests.swift */; };
 		7B51F1907AE3861E4B46F0B3 /* TerrainColumns.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43348133A0BF21DB4A372E3C /* TerrainColumns.swift */; };
+		801B749061A4C3E202861294 /* ScanImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34509C169926BD3364F483E4 /* ScanImportTests.swift */; };
 		81EDF16D0C13B9431B28500C /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 95853CA0E77B6C9855FAED92 /* Localizable.xcstrings */; };
 		85DEBAB576DA221FF435A2C3 /* StudioLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49886D981D8958FFC9913022 /* StudioLink.swift */; };
 		875F6FBE182A10B9308D5C29 /* Scene.metal in Sources */ = {isa = PBXBuildFile; fileRef = 8B9B9F6394E839D27A587219 /* Scene.metal */; };
+		892CFBCB9794533D0175ABB4 /* ScanPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEF48B49543FCFA73CE00769 /* ScanPalette.swift */; };
 		8BA247F7CB99B93723B8699D /* BenchMeasurements.swift in Sources */ = {isa = PBXBuildFile; fileRef = E67CF46577C47736D61DD695 /* BenchMeasurements.swift */; };
 		8BD47473A8888C8ABC9581AA /* EditLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6407BC7229A93EE619698F4 /* EditLogTests.swift */; };
 		8F051886EA3201FE3F2FB9C3 /* SolidPaint.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0FEF8D8084DED8C3CEDEA6D /* SolidPaint.swift */; };
 		91ECF86C2EB59454AE33864C /* DepthComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5E7228C80EA27BCFC3918CB /* DepthComparison.swift */; };
+		94753CD368E81217A3FF1969 /* ScanImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71DB5E433E9B4D982D3B39DC /* ScanImport.swift */; };
+		97A36D68F5E5ED20F4CD9ED5 /* ScanDecimation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46CAA171CA6481ECB3691CB5 /* ScanDecimation.swift */; };
 		97EA823F03711B5DDBB8A873 /* Solid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F94F7BEA06418D6710F6F98 /* Solid.swift */; };
 		99F6B95E9103B15A83A8651B /* Editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 900466304DF3096BC2E712BA /* Editor.swift */; };
 		9FB41648AD6372E5557F76F8 /* svo-bake in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 3C838AB55D1BDF62F9602AEB /* svo-bake */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
@@ -58,6 +67,7 @@
 		B74C5F40CF7090608F916603 /* BrickBrushTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09B8536781E4BC6A1B4F6D80 /* BrickBrushTests.swift */; };
 		B90512B6D6BE0CB79D56831B /* FileComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA9A61C1BC88D0636BA2D91 /* FileComparison.swift */; };
 		BCE8698439BD980319A3B2B8 /* libVoxelOctreeBakerKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = E848256F1CA0217D652F7CBC /* libVoxelOctreeBakerKit.a */; };
+		BDDE7CC377D69A2D90E8FA88 /* CaptureBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D84A8595D26895BD6C8E2077 /* CaptureBundle.swift */; };
 		BEB1E06D4D3B8AA24A94B023 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 3046E33C2E933674D1CDCA12 /* Assets.xcassets */; };
 		C0CDF85A33AF87EBF6C824B3 /* EngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46C07B69ACD3F8764AAE7BC8 /* EngineTests.swift */; };
 		C8685BAE148E7660041483F1 /* VolumeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 987FA28C1D3AAEA6521BE6A5 /* VolumeTests.swift */; };
@@ -72,6 +82,7 @@
 		EBE190CFC5335E021CF5C111 /* ReferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0CB2274230A9F577AEB82A /* ReferenceTests.swift */; };
 		EC9E834B6780499B90F68B38 /* VolumeField.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB5929E243C0F33CEAE144BC /* VolumeField.swift */; };
 		EE2F810E64635DB9CA18D370 /* StudioDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9EA941CB4911FCE84875D4F1 /* StudioDocument.swift */; };
+		EE4C98C7ECAD027787557106 /* libVoxelOctreeBakerCompanionFormat.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5EA72A7F79B5B55CDCB8A4EE /* libVoxelOctreeBakerCompanionFormat.a */; };
 		F056658D95E1B6A39B494E92 /* libVoxelOctreeBakerKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = E848256F1CA0217D652F7CBC /* libVoxelOctreeBakerKit.a */; };
 		F0CF1C6FF980A0972332EC96 /* HistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 214D1AB2D96A677F0D137C97 /* HistoryTests.swift */; };
 		F902B4849D3DE4CB0EAF5726 /* ViewComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1884397B211D8E03A8349C04 /* ViewComparison.swift */; };
@@ -79,6 +90,7 @@
 		FB8808B8C7778931D58DF880 /* HistoryCommand.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8BF5327C368D43AB0117199 /* HistoryCommand.swift */; };
 		FBC9414C0E0143596CFA1A5A /* Workspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF98216611EA9AAB56DF1B99 /* Workspace.swift */; };
 		FD0A04FC4D54EE51ECD83035 /* Geometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 263BE6A64D772659D95E7E8F /* Geometry.swift */; };
+		FDEAE90D9496F8512E90DC66 /* VoxelScan.swift in Sources */ = {isa = PBXBuildFile; fileRef = D85D084DC6A2B4DE79FFE75B /* VoxelScan.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -89,12 +101,26 @@
 			remoteGlobalIDString = 27E2264CFCFE6F45F646D9CB;
 			remoteInfo = VoxelOctreeBakerKit;
 		};
+		8ABF569594826447775EBF8A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 746BCAA5ABB948B4EF1E7BDB /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 8CEB64C33738F314F7E9B953;
+			remoteInfo = VoxelOctreeBakerCompanionFormat;
+		};
 		903B163E39F37AB96656FA2B /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 746BCAA5ABB948B4EF1E7BDB /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 27E2264CFCFE6F45F646D9CB;
 			remoteInfo = VoxelOctreeBakerKit;
+		};
+		A11E5C2EB0F20D7960D38605 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 746BCAA5ABB948B4EF1E7BDB /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 8CEB64C33738F314F7E9B953;
+			remoteInfo = VoxelOctreeBakerCompanionFormat;
 		};
 		ADEAE9C7E37D463C0B1DD65F /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -103,12 +129,26 @@
 			remoteGlobalIDString = 27E2264CFCFE6F45F646D9CB;
 			remoteInfo = VoxelOctreeBakerKit;
 		};
+		BA30C9302FED3AD6D8121813 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 746BCAA5ABB948B4EF1E7BDB /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 8CEB64C33738F314F7E9B953;
+			remoteInfo = VoxelOctreeBakerCompanionFormat;
+		};
 		D986E9EBD5258BE31E23223D /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 746BCAA5ABB948B4EF1E7BDB /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 0F9A4B9A8E58ED8B72EF208D;
 			remoteInfo = VoxelOctreeBakerCLI;
+		};
+		EC6C578A969BE25DE4B49978 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 746BCAA5ABB948B4EF1E7BDB /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 8CEB64C33738F314F7E9B953;
+			remoteInfo = VoxelOctreeBakerCompanionFormat;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -136,7 +176,9 @@
 		09F13B44978373B0DCCB92AE /* VoxelOctreeBakerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VoxelOctreeBakerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0DE1D44B4C764ADF3724D993 /* BenchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BenchTests.swift; sourceTree = "<group>"; };
 		0F94F7BEA06418D6710F6F98 /* Solid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Solid.swift; sourceTree = "<group>"; };
+		114A4FF6D991977186649D8A /* TriangleColour.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TriangleColour.swift; sourceTree = "<group>"; };
 		18036832276B2888651580E6 /* HistoryReference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryReference.swift; sourceTree = "<group>"; };
+		187FEA7005B83B0AABEDFBD0 /* capture-bundle-1.0.sha256 */ = {isa = PBXFileReference; path = "capture-bundle-1.0.sha256"; sourceTree = "<group>"; };
 		1884397B211D8E03A8349C04 /* ViewComparison.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewComparison.swift; sourceTree = "<group>"; };
 		1887020CA62A5E103557B2A3 /* check_link.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = check_link.sh; sourceTree = "<group>"; };
 		18CE4CE23E84E27AD60ACC63 /* leaves.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = leaves.cpp; sourceTree = "<group>"; };
@@ -146,6 +188,7 @@
 		1C01775A196F81DED5E21DF2 /* Hollow.terrainproject */ = {isa = PBXFileReference; path = Hollow.terrainproject; sourceTree = "<group>"; };
 		1D363C8B97D0690E120D3783 /* Types.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Types.swift; sourceTree = "<group>"; };
 		1F49EBECCFE7C27F07D68474 /* protected.u8 */ = {isa = PBXFileReference; path = protected.u8; sourceTree = "<group>"; };
+		1FEEB9785B6A839E0ED18710 /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = manifest.json; sourceTree = "<group>"; };
 		214D1AB2D96A677F0D137C97 /* HistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTests.swift; sourceTree = "<group>"; };
 		2358BC837286218F2EB66EA5 /* StreamedOctree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamedOctree.swift; sourceTree = "<group>"; };
 		248FDE1941F156EBA5590781 /* ProjectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectTests.swift; sourceTree = "<group>"; };
@@ -159,12 +202,14 @@
 		3046E33C2E933674D1CDCA12 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		309FC4A9E8CEC6CD61903673 /* soil.u16 */ = {isa = PBXFileReference; path = soil.u16; sourceTree = "<group>"; };
 		31CE45426CA4972B7448BD2C /* RESUME.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = RESUME.md; sourceTree = "<group>"; };
+		34509C169926BD3364F483E4 /* ScanImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanImportTests.swift; sourceTree = "<group>"; };
 		36030A43B546C76573A289A9 /* PortableRecipeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PortableRecipeTests.swift; sourceTree = "<group>"; };
 		362A6922C31D645C813A445C /* SVO_FORMAT.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = SVO_FORMAT.md; sourceTree = "<group>"; };
 		38704E78E81001B67A926ECD /* CommandTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandTests.swift; sourceTree = "<group>"; };
 		3C5755F8FB2A7B4DCD4A8233 /* Viewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Viewport.swift; sourceTree = "<group>"; };
 		3C608904E26C6BC9923D00C3 /* MetalBakeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalBakeTests.swift; sourceTree = "<group>"; };
 		3C838AB55D1BDF62F9602AEB /* svo-bake */ = {isa = PBXFileReference; includeInIndex = 0; path = "svo-bake"; sourceTree = BUILT_PRODUCTS_DIR; };
+		3EC998D21F2629A55BE844F5 /* ScanMesh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanMesh.swift; sourceTree = "<group>"; };
 		3F0FAA05F499436FC2B3978D /* MetalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalTests.swift; sourceTree = "<group>"; };
 		3F7A97E446DE291A804797FF /* chunks.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = chunks.cpp; sourceTree = "<group>"; };
 		3FABC6379594A08EBB90CE66 /* StudioHistoryUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioHistoryUI.swift; sourceTree = "<group>"; };
@@ -173,6 +218,7 @@
 		433207F2CBA4D25473EBCEFB /* lakes.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = lakes.json; sourceTree = "<group>"; };
 		43348133A0BF21DB4A372E3C /* TerrainColumns.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerrainColumns.swift; sourceTree = "<group>"; };
 		46C07B69ACD3F8764AAE7BC8 /* EngineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineTests.swift; sourceTree = "<group>"; };
+		46CAA171CA6481ECB3691CB5 /* ScanDecimation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanDecimation.swift; sourceTree = "<group>"; };
 		482C9454D92A5924B6537581 /* filled.u16 */ = {isa = PBXFileReference; path = filled.u16; sourceTree = "<group>"; };
 		486BF05A3E13B759F315B586 /* refine.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = refine.cpp; sourceTree = "<group>"; };
 		49886D981D8958FFC9913022 /* StudioLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioLink.swift; sourceTree = "<group>"; };
@@ -180,13 +226,16 @@
 		4AEB2C1746ACECE001410FC2 /* release-files.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "release-files.txt"; sourceTree = "<group>"; };
 		4C7DEC8DB6DB3D11396260EC /* StreamTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamTests.swift; sourceTree = "<group>"; };
 		501E23FEA889412410F86939 /* Benchmarks.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = Benchmarks.md; sourceTree = "<group>"; };
+		50CAF023E9DC8704DA4CC490 /* PaletteGLTF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteGLTF.swift; sourceTree = "<group>"; };
 		51FEE6F454AB0CEC3399BEB5 /* VoxelOctreeBaker.icon */ = {isa = PBXFileReference; path = VoxelOctreeBaker.icon; sourceTree = "<group>"; };
 		53DF72AE95F4F4A7F7CE86C3 /* HistoryTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTimeline.swift; sourceTree = "<group>"; };
 		59CF3441B817EF42F53E8996 /* Runtime */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Runtime; sourceTree = SOURCE_ROOT; };
 		5B3F94305E5AC6822D617C15 /* release-payload.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "release-payload.sh"; sourceTree = "<group>"; };
 		5D469FEF12A56BFF65A9BCC5 /* sediment.u16 */ = {isa = PBXFileReference; path = sediment.u16; sourceTree = "<group>"; };
+		5EA72A7F79B5B55CDCB8A4EE /* libVoxelOctreeBakerCompanionFormat.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = libVoxelOctreeBakerCompanionFormat.a; sourceTree = BUILT_PRODUCTS_DIR; };
 		61C7748AD00D4268D31D1858 /* project.yml */ = {isa = PBXFileReference; lastKnownFileType = text.yaml; path = project.yml; sourceTree = "<group>"; };
 		681A8C05A125B8660259745C /* Version-0.2.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = "Version-0.2.md"; sourceTree = "<group>"; };
+		684E92CC72104E330E66ACDB /* scene.gltf */ = {isa = PBXFileReference; path = scene.gltf; sourceTree = "<group>"; };
 		68D4AD8B56AB6A780B007D92 /* Controls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Controls.swift; sourceTree = "<group>"; };
 		6D6671DB9C8471F659863B6A /* RefinedScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefinedScene.swift; sourceTree = "<group>"; };
 		6DEEC4F2D9AC73D4B2767876 /* solid.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = solid.cpp; sourceTree = "<group>"; };
@@ -198,6 +247,7 @@
 		70D1F855984D3A086BD65457 /* ViewComparisonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewComparisonTests.swift; sourceTree = "<group>"; };
 		70EF6CCBBA2A4FAC6804BCDB /* GameLinkButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameLinkButton.swift; sourceTree = "<group>"; };
 		713E2BC0609B4EF447E89288 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		71DB5E433E9B4D982D3B39DC /* ScanImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanImport.swift; sourceTree = "<group>"; };
 		7612D9EA39623924B7BE6ED8 /* Cube.obj */ = {isa = PBXFileReference; path = Cube.obj; sourceTree = "<group>"; };
 		76A359A36AE06832891E5C8B /* soil.u16 */ = {isa = PBXFileReference; path = soil.u16; sourceTree = "<group>"; };
 		795DA058A8A0239863EEA52E /* NOTICE */ = {isa = PBXFileReference; path = NOTICE; sourceTree = "<group>"; };
@@ -255,6 +305,8 @@
 		CF508271F0EF5FF89605E0E1 /* test.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = test.sh; sourceTree = "<group>"; };
 		D0E454A701829DF515E0E6CD /* stream.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = stream.cpp; sourceTree = "<group>"; };
 		D6000249515C70C8CD59CC7B /* embed-coverage.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "embed-coverage.sh"; sourceTree = "<group>"; };
+		D84A8595D26895BD6C8E2077 /* CaptureBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureBundle.swift; sourceTree = "<group>"; };
+		D85D084DC6A2B4DE79FFE75B /* VoxelScan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelScan.swift; sourceTree = "<group>"; };
 		DB5929E243C0F33CEAE144BC /* VolumeField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeField.swift; sourceTree = "<group>"; };
 		DB932304CC187DA0249443FD /* CONTRIBUTING.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CONTRIBUTING.md; sourceTree = "<group>"; };
 		DCB916FF14C80C721AC22E8D /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = manifest.json; sourceTree = "<group>"; };
@@ -266,6 +318,7 @@
 		EA68947EA31FF736E3406BAD /* STUDIOLINK.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = STUDIOLINK.md; sourceTree = "<group>"; };
 		EC21DD5E5F9450B4BA47EB59 /* STUDIO_PROJECT.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = STUDIO_PROJECT.md; sourceTree = "<group>"; };
 		ED8A06321416203166CC526F /* rivers.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = rivers.json; sourceTree = "<group>"; };
+		EEF48B49543FCFA73CE00769 /* ScanPalette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanPalette.swift; sourceTree = "<group>"; };
 		EF7EF30FA1371DF366379995 /* measure_edits.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = measure_edits.py; sourceTree = "<group>"; };
 		F05C87C9579B0319BD6790D4 /* flow_direction.u8 */ = {isa = PBXFileReference; path = flow_direction.u8; sourceTree = "<group>"; };
 		F3054874985B10BDEDFEBB4F /* test_solids.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = test_solids.sh; sourceTree = "<group>"; };
@@ -284,6 +337,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				F056658D95E1B6A39B494E92 /* libVoxelOctreeBakerKit.a in Frameworks */,
+				51FDCBA78E8405F6F518B3DB /* libVoxelOctreeBakerCompanionFormat.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -292,6 +346,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A6B5D386DF0A8A2B3CAE0A4B /* libVoxelOctreeBakerKit.a in Frameworks */,
+				07CD278302A28CCB64BE6122 /* libVoxelOctreeBakerCompanionFormat.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -300,6 +355,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BCE8698439BD980319A3B2B8 /* libVoxelOctreeBakerKit.a in Frameworks */,
+				EE4C98C7ECAD027787557106 /* libVoxelOctreeBakerCompanionFormat.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -327,6 +383,7 @@
 				6FEDEAD37ECF94296F4CDBCD /* Knob.i16 */,
 				0157582A22390D1AD4618F9C /* receiver.c */,
 				1A920870037070ADA4EBF74F /* Sample.svoproject */,
+				FFB7B5F99C833CBE0D4B5156 /* Block.voxelscan */,
 				FAC723F357BBC7050FED0BA4 /* Crater.terrain */,
 				A8DE0D628808A0DE9C177F63 /* Hollow.terrain */,
 			);
@@ -392,6 +449,7 @@
 			isa = PBXGroup;
 			children = (
 				82C3AA37CEBB7CCA4B08632E /* build_and_run.sh */,
+				187FEA7005B83B0AABEDFBD0 /* capture-bundle-1.0.sha256 */,
 				1887020CA62A5E103557B2A3 /* check_link.sh */,
 				D6000249515C70C8CD59CC7B /* embed-coverage.sh */,
 				EF7EF30FA1371DF366379995 /* measure_edits.py */,
@@ -443,6 +501,7 @@
 				248FDE1941F156EBA5590781 /* ProjectTests.swift */,
 				BD0CB2274230A9F577AEB82A /* ReferenceTests.swift */,
 				86C4F94BEA7A075107F6E84D /* RefinementTests.swift */,
+				34509C169926BD3364F483E4 /* ScanImportTests.swift */,
 				820575EAD4C30097B2150BFC /* SolidTests.swift */,
 				4C7DEC8DB6DB3D11396260EC /* StreamTests.swift */,
 				7F47EC131573514B2A8B2ED6 /* TerrainTests.swift */,
@@ -518,6 +577,7 @@
 			isa = PBXGroup;
 			children = (
 				B140484400104AD809692840 /* CLI */,
+				F653DE257E86255C83B75576 /* CompanionFormat */,
 				FBCF489B0AD3745D1958347B /* Kit */,
 			);
 			path = Sources;
@@ -526,6 +586,7 @@
 		E9EE8CF4CB134736F65421C8 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				5EA72A7F79B5B55CDCB8A4EE /* libVoxelOctreeBakerCompanionFormat.a */,
 				E848256F1CA0217D652F7CBC /* libVoxelOctreeBakerKit.a */,
 				3C838AB55D1BDF62F9602AEB /* svo-bake */,
 				2E2F4D18FEBF68F1037C3513 /* Voxel Octree Baker.app */,
@@ -547,6 +608,20 @@
 				D0E454A701829DF515E0E6CD /* stream.cpp */,
 			);
 			path = Runtime;
+			sourceTree = "<group>";
+		};
+		F653DE257E86255C83B75576 /* CompanionFormat */ = {
+			isa = PBXGroup;
+			children = (
+				D84A8595D26895BD6C8E2077 /* CaptureBundle.swift */,
+				50CAF023E9DC8704DA4CC490 /* PaletteGLTF.swift */,
+				46CAA171CA6481ECB3691CB5 /* ScanDecimation.swift */,
+				3EC998D21F2629A55BE844F5 /* ScanMesh.swift */,
+				EEF48B49543FCFA73CE00769 /* ScanPalette.swift */,
+				114A4FF6D991977186649D8A /* TriangleColour.swift */,
+				D85D084DC6A2B4DE79FFE75B /* VoxelScan.swift */,
+			);
+			path = CompanionFormat;
 			sourceTree = "<group>";
 		};
 		FAC723F357BBC7050FED0BA4 /* Crater.terrain */ = {
@@ -581,6 +656,7 @@
 				A3B27FDAFFAAFA949883932A /* PartitionedBake.swift */,
 				F680920682A5C2DBA116640B /* PortableRecipe.swift */,
 				6D6671DB9C8471F659863B6A /* RefinedScene.swift */,
+				71DB5E433E9B4D982D3B39DC /* ScanImport.swift */,
 				0F94F7BEA06418D6710F6F98 /* Solid.swift */,
 				E0FEF8D8084DED8C3CEDEA6D /* SolidPaint.swift */,
 				2358BC837286218F2EB66EA5 /* StreamedOctree.swift */,
@@ -597,6 +673,15 @@
 			path = Kit;
 			sourceTree = "<group>";
 		};
+		FFB7B5F99C833CBE0D4B5156 /* Block.voxelscan */ = {
+			isa = PBXGroup;
+			children = (
+				1FEEB9785B6A839E0ED18710 /* manifest.json */,
+				684E92CC72104E330E66ACDB /* scene.gltf */,
+			);
+			path = Block.voxelscan;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -611,6 +696,7 @@
 			);
 			dependencies = (
 				CC18B7EF27DCE11934720FE0 /* PBXTargetDependency */,
+				3CE40A77FF8B26B5BDCB657F /* PBXTargetDependency */,
 			);
 			name = VoxelOctreeBakerCLI;
 			packageProductDependencies = (
@@ -629,12 +715,30 @@
 			buildRules = (
 			);
 			dependencies = (
+				71B76398F1EF428D12574AA8 /* PBXTargetDependency */,
 			);
 			name = VoxelOctreeBakerKit;
 			packageProductDependencies = (
 			);
 			productName = VoxelOctreeBakerKit;
 			productReference = E848256F1CA0217D652F7CBC /* libVoxelOctreeBakerKit.a */;
+			productType = "com.apple.product-type.library.static";
+		};
+		8CEB64C33738F314F7E9B953 /* VoxelOctreeBakerCompanionFormat */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 614BD8DB7DCA268517E4A5E6 /* Build configuration list for PBXNativeTarget "VoxelOctreeBakerCompanionFormat" */;
+			buildPhases = (
+				496D39D8EE6B2C0A50B3E4A6 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VoxelOctreeBakerCompanionFormat;
+			packageProductDependencies = (
+			);
+			productName = VoxelOctreeBakerCompanionFormat;
+			productReference = 5EA72A7F79B5B55CDCB8A4EE /* libVoxelOctreeBakerCompanionFormat.a */;
 			productType = "com.apple.product-type.library.static";
 		};
 		BFAD7B39545CE1EDEB8D4A9D /* VoxelOctreeBaker */ = {
@@ -650,6 +754,7 @@
 			);
 			dependencies = (
 				8C3E80E946F0141A56425897 /* PBXTargetDependency */,
+				1C27E3556F8843C218306024 /* PBXTargetDependency */,
 				B1DE7F31B4C927E5D3874F00 /* PBXTargetDependency */,
 			);
 			name = VoxelOctreeBaker;
@@ -670,6 +775,7 @@
 			);
 			dependencies = (
 				DBECAD2AB24D6EF58DE92876 /* PBXTargetDependency */,
+				E94C05FF5C8876374CAA391A /* PBXTargetDependency */,
 			);
 			name = VoxelOctreeBakerTests;
 			packageProductDependencies = (
@@ -691,6 +797,9 @@
 						ProvisioningStyle = Manual;
 					};
 					27E2264CFCFE6F45F646D9CB = {
+						ProvisioningStyle = Manual;
+					};
+					8CEB64C33738F314F7E9B953 = {
 						ProvisioningStyle = Manual;
 					};
 					BFAD7B39545CE1EDEB8D4A9D = {
@@ -718,6 +827,7 @@
 			targets = (
 				BFAD7B39545CE1EDEB8D4A9D /* VoxelOctreeBaker */,
 				0F9A4B9A8E58ED8B72EF208D /* VoxelOctreeBakerCLI */,
+				8CEB64C33738F314F7E9B953 /* VoxelOctreeBakerCompanionFormat */,
 				27E2264CFCFE6F45F646D9CB /* VoxelOctreeBakerKit */,
 				EBA1F3B9D71C6AA8421763FB /* VoxelOctreeBakerTests */,
 			);
@@ -771,6 +881,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		496D39D8EE6B2C0A50B3E4A6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BDDE7CC377D69A2D90E8FA88 /* CaptureBundle.swift in Sources */,
+				06365965B9110EDE11B32E3E /* PaletteGLTF.swift in Sources */,
+				97A36D68F5E5ED20F4CD9ED5 /* ScanDecimation.swift in Sources */,
+				43AA4DAD26DDF2AAFB09F22D /* ScanMesh.swift in Sources */,
+				892CFBCB9794533D0175ABB4 /* ScanPalette.swift in Sources */,
+				1DC368296D42B56B0B343B43 /* TriangleColour.swift in Sources */,
+				FDEAE90D9496F8512E90DC66 /* VoxelScan.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		64F97FEC88E0897632146806 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -810,6 +934,7 @@
 				6ECC75AC1850D186482FB8FE /* ProjectTests.swift in Sources */,
 				EBE190CFC5335E021CF5C111 /* ReferenceTests.swift in Sources */,
 				08FF3ADC45C1EACED41F4BC4 /* RefinementTests.swift in Sources */,
+				801B749061A4C3E202861294 /* ScanImportTests.swift in Sources */,
 				D476150EBA9505CAA24EBB51 /* SolidTests.swift in Sources */,
 				3A6A35F9B6C909EFECA8DDD0 /* StreamTests.swift in Sources */,
 				FA4B3B62A48C39F0EDF52CF6 /* TerrainTests.swift in Sources */,
@@ -840,6 +965,7 @@
 				1773FD418FBEC35F7A324B23 /* PartitionedBake.swift in Sources */,
 				4AACE9957E1D90C48364AB8B /* PortableRecipe.swift in Sources */,
 				B4F83340CA217D23D93F1681 /* RefinedScene.swift in Sources */,
+				94753CD368E81217A3FF1969 /* ScanImport.swift in Sources */,
 				97EA823F03711B5DDBB8A873 /* Solid.swift in Sources */,
 				8F051886EA3201FE3F2FB9C3 /* SolidPaint.swift in Sources */,
 				A99F06C772900FAF78A8BA13 /* StreamedOctree.swift in Sources */,
@@ -858,6 +984,21 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		1C27E3556F8843C218306024 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 8CEB64C33738F314F7E9B953 /* VoxelOctreeBakerCompanionFormat */;
+			targetProxy = 8ABF569594826447775EBF8A /* PBXContainerItemProxy */;
+		};
+		3CE40A77FF8B26B5BDCB657F /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 8CEB64C33738F314F7E9B953 /* VoxelOctreeBakerCompanionFormat */;
+			targetProxy = A11E5C2EB0F20D7960D38605 /* PBXContainerItemProxy */;
+		};
+		71B76398F1EF428D12574AA8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 8CEB64C33738F314F7E9B953 /* VoxelOctreeBakerCompanionFormat */;
+			targetProxy = BA30C9302FED3AD6D8121813 /* PBXContainerItemProxy */;
+		};
 		8C3E80E946F0141A56425897 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 27E2264CFCFE6F45F646D9CB /* VoxelOctreeBakerKit */;
@@ -878,9 +1019,46 @@
 			target = 27E2264CFCFE6F45F646D9CB /* VoxelOctreeBakerKit */;
 			targetProxy = 68D36F41018124CD4FB0FE75 /* PBXContainerItemProxy */;
 		};
+		E94C05FF5C8876374CAA391A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 8CEB64C33738F314F7E9B953 /* VoxelOctreeBakerCompanionFormat */;
+			targetProxy = EC6C578A969BE25DE4B49978 /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		29DFB4C6C5F44B63548E7D46 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				DEFINES_MODULE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_MODULE_NAME = VoxelOctreeBakerCompanionFormat;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_INSTALL_OBJC_HEADER = NO;
+			};
+			name = Release;
+		};
+		2B0287BE81B0A7F9DE591FFC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				DEFINES_MODULE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_MODULE_NAME = VoxelOctreeBakerCompanionFormat;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_INSTALL_OBJC_HEADER = NO;
+			};
+			name = Debug;
+		};
 		536E67F86FE6EE2F8847D745 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -895,7 +1073,7 @@
 					"$(inherited)",
 					"-ObjC",
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit";
+				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.cli;
 				PRODUCT_NAME = "svo-bake";
 				SDKROOT = macosx;
@@ -917,7 +1095,7 @@
 					"$(inherited)",
 					"-ObjC",
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit";
+				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.cli;
 				PRODUCT_NAME = "svo-bake";
 				SDKROOT = macosx;
@@ -940,7 +1118,7 @@
 					"$(inherited)",
 					"-ObjC",
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit";
+				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.tests;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -956,6 +1134,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat";
 				PRODUCT_MODULE_NAME = VoxelOctreeBakerKit;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -1036,6 +1215,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat";
 				PRODUCT_MODULE_NAME = VoxelOctreeBakerKit;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -1059,7 +1239,7 @@
 					"$(inherited)",
 					"-ObjC",
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit";
+				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.tests;
 				SDKROOT = macosx;
 				SKIP_INSTALL = YES;
@@ -1082,7 +1262,7 @@
 					"$(inherited)",
 					"-ObjC",
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit";
+				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker;
 				PRODUCT_NAME = "Voxel Octree Baker";
 				SDKROOT = macosx;
@@ -1105,7 +1285,7 @@
 					"$(inherited)",
 					"-ObjC",
 				);
-				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit";
+				OTHER_SWIFT_FLAGS = "$(inherited) -module-alias StudioKit=VoxelOctreeBakerKit -module-alias CompanionFormat=VoxelOctreeBakerCompanionFormat";
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker;
 				PRODUCT_NAME = "Voxel Octree Baker";
 				SDKROOT = macosx;
@@ -1190,6 +1370,15 @@
 			buildConfigurations = (
 				FEEB769AFAAE10823E5A1EF3 /* Debug */,
 				A65DAFAF49046080F6F1D948 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		614BD8DB7DCA268517E4A5E6 /* Build configuration list for PBXNativeTarget "VoxelOctreeBakerCompanionFormat" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2B0287BE81B0A7F9DE591FFC /* Debug */,
+				29DFB4C6C5F44B63548E7D46 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

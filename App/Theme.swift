@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import StudioKit
 
 extension Notification.Name {
@@ -47,12 +48,49 @@ enum Theme {
 
 struct StudioCommands: Commands {
     @Environment(\.newDocument) private var makeDocument
+    @Environment(\.openDocument) private var openDocument
+    @State private var importing = false
     var body: some Commands {
         CommandGroup(after: .newItem) {
             Button("Open Demo") { makeDocument(StudioDocument()) }
                 .keyboardShortcut("d", modifiers: [.option,.command])
         }
+        CommandGroup(after:.importExport) {
+            Button("Import Capture…") { importCapture() }
+                .disabled(importing)
+        }
+    }
 
+    private func importCapture() {
+        let source = NSOpenPanel()
+        source.allowedContentTypes = [UTType(importedAs:Engine.scanType,conformingTo:.package)]
+        source.treatsFilePackagesAsDirectories = false
+        source.message = String(localized:"Choose a Voxel Scan capture from iPhone.")
+        guard source.runModal() == .OK, let capture = source.url else { return }
+        let output = NSSavePanel()
+        output.directoryURL = capture.deletingLastPathComponent()
+        output.nameFieldStringValue = capture.deletingPathExtension().lastPathComponent + "." + Studio.projectExtension
+        output.allowedContentTypes = StudioDocument.readableContentTypes
+        output.message = String(localized:"Save a new project beside the capture to keep its relative reference.")
+        guard output.runModal() == .OK, let destination = output.url else { return }
+        importing = true
+        Task {
+            defer { importing = false }
+            do {
+                try await Self.convert(capture,to:destination)
+                try await openDocument(at:destination)
+            } catch { NSAlert(error:error).runModal() }
+        }
+    }
+
+    @concurrent private static func convert(_ capture:URL,to destination:URL) async throws {
+        let reading = capture.startAccessingSecurityScopedResource()
+        let writing = destination.startAccessingSecurityScopedResource()
+        defer {
+            if reading { capture.stopAccessingSecurityScopedResource() }
+            if writing { destination.stopAccessingSecurityScopedResource() }
+        }
+        try Engine.importScan(capture,to:destination)
     }
 }
 

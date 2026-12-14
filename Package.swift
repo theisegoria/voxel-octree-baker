@@ -12,9 +12,9 @@ let package = Package(
         .executable(name: "svo-bake", targets: ["CommandLineTool"])
     ],
     targets: [
-        .target(name: "StudioKit", dependencies: [], path: "Sources/Kit"),
+        .target(name: "StudioKit", dependencies: ["CompanionFormat"], path: "Sources/Kit"),
         .executableTarget(name: "CommandLineTool", dependencies: ["StudioKit"], path: "Sources/CLI"),
-        .testTarget(name: "KitTests", dependencies: ["StudioKit"], path: "Tests/KitTests"),
+        .testTarget(name: "KitTests", dependencies: ["StudioKit", "CompanionFormat"], path: "Tests/KitTests"),
         // The iPhone companions. CompanionFormat holds the capture bundle types and must not import StudioKit.
         // ScanCore is the LiDAR capture layer for iOS; its replay half also builds on macOS so tests can run there.
         .target(name: "CompanionFormat", path: "Sources/CompanionFormat"),

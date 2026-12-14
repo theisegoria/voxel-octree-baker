@@ -14,6 +14,8 @@ public enum Engine {
     public static let outputExtension = "svo"
     public static let help = """
       svo-bake demo [--solid] --out demo.svo
+      svo-bake import-scan <room.voxelscan> [--cell-cm N] [--partitioned] [--solid] --out <new.svoproject>
+      Keep the capture inside the project folder. Only closed scans can request solid fill.
       svo-bake bake <folder.terrain> [--cell-cm 100] [--dig x,z,cm] --out ground.svo
       svo-bake recipe <folder.terrain> [--dig x,z,cm] --out ground.svoproject
       svo-bake compare <folder.terrain|ground.svoproject> [--dig x,z,cm] [--json]
@@ -392,6 +394,20 @@ public enum Engine {
             project.inputName = input.lastPathComponent
             project.input = bytes
             return project
+        }
+        if command == "import-scan" {
+            try validateFlags(after:2,values:["--out","--cell-cm"],switches:["--solid","--partitioned"])
+            let out = try value("--out")
+            var cell: Double?
+            if arguments.contains("--cell-cm") {
+                guard let number = Double(try value("--cell-cm")) else {
+                    throw StudioError("Choose a cell size in centimetres.")
+                }
+                cell = number
+            }
+            try importScan(URL(fileURLWithPath:arguments[1]).absoluteURL,to:URL(fileURLWithPath:out).absoluteURL,cellCM:cell,
+                           solid:arguments.contains("--solid"),partitioned:arguments.contains("--partitioned"))
+            return out
         }
         let portableOutput = command == "recipe" && arguments.firstIndex(of:"--out").map {
             $0+1 < arguments.count && arguments[$0+1].lowercased().hasSuffix(".svobake")

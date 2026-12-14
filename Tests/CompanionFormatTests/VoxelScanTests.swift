@@ -31,6 +31,27 @@ enum Fixture {
 }
 
 @Suite struct RoomScanTests {
+    @Test func roomImportsAtTwoCentimetresWithNoMissedTriangleSamples() throws {
+        let root = try Fixture.folder()
+        defer { try? FileManager.default.removeItem(at:root) }
+        let bundle = root.appendingPathComponent("Room.voxelscan")
+        let out = root.appendingPathComponent("Room.svoproject")
+        let scan = try Fixture.prepared.get()
+        try Fixture.write(scan,to:bundle)
+        #expect(throws:StudioError.self) { try Engine.importScan(bundle,to:out,solid:true) }
+        _ = try Engine.run(["import-scan",bundle.path,"--out",out.path])
+        let project = try Project.read(Data(contentsOf:out))
+        #expect(project.input == scan.gltf && project["cell"] == 2)
+        let bake = root.appendingPathComponent("Room.svo")
+        _ = try Engine.run(["bake",out.path,"--out",bake.path])
+        let tree = try Octree(data:Data(contentsOf:bake))
+        let result = try Engine.run(["compare",out.path,"--width","128","--json"])
+        let metrics = try #require(JSONSerialization.jsonObject(with:Data(result.utf8)) as? [String:Any])
+        let matches = try #require(metrics["matched_hits"] as? Int)
+        let misses = try #require(metrics["missed_triangle_hits"] as? Int)
+        #expect(matches > 0 && misses == 0)
+        print("Imported synthetic room at 2 cm. Cells \(tree.leaves), bytes \(tree.bytes.count), matched \(matches), missed \(misses).")
+    }
     @Test func everyTriangleGetsItsKnownColour() throws {
         let scan = try Fixture.prepared.get()
         #expect(scan.unseen == 0)

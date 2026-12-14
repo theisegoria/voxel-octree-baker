@@ -1,0 +1,73 @@
+{
+  "app" : {
+    "build" : "1",
+    "name" : "Voxel Scan Fixture",
+    "version" : "1.0"
+  },
+  "captureId" : "BCFF9078-8BFB-4DB4-AE26-80E54BD56661",
+  "clock" : {
+    "source" : "ARFrame.timestamp",
+    "unit" : "s"
+  },
+  "createdAt" : "2026-12-14T00:00:00Z",
+  "device" : {
+    "capabilities" : [
+
+    ],
+    "model" : "Synthetic",
+    "systemVersion" : "27.0"
+  },
+  "files" : [
+    {
+      "bytes" : 2593,
+      "path" : "scene.gltf",
+      "role" : "scene",
+      "sha256" : "a06e07c94cc19c70782c1ad6e0996ce14bb341467b15d4f1624b9d8efb1ff729"
+    }
+  ],
+  "format" : "io.github.theisegoria.voxelscan",
+  "formatVersion" : 1,
+  "notes" : "Generated cube with six flat colours. No camera or location data.",
+  "studio" : {
+    "boundsM" : {
+      "max" : [
+        0.5,
+        1,
+        0.5
+      ],
+      "min" : [
+        -0.5,
+        0,
+        -0.5
+      ]
+    },
+    "closed" : true,
+    "colorError95" : 0,
+    "colorErrorMean" : 0,
+    "droppedClasses" : [
+
+    ],
+    "mode" : "object",
+    "paletteSize" : 6,
+    "suggestedCellCm" : 1,
+    "triangleCount" : 12,
+    "worldFromScene" : [
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      0.5,
+      0,
+      0.5,
+      1
+    ]
+  }
+}
