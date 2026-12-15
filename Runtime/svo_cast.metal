@@ -20,7 +20,8 @@ static uint svo_lookup(device const uint *data, int3 p) {
     return slot;
 }
 
-static float4 svo_trace(device const uint *data, float3 p, float3 d) {
+static float4 svo_trace_cell(device const uint *data, float3 p, float3 d, thread uint &cell) {
+    cell = 0xffffffffu;
     const float4 miss = float4(0,0,0,-1);
     const int side = 1 << data[3];
     float first = 0, last = MAXFLOAT;
@@ -44,6 +45,7 @@ static float4 svo_trace(device const uint *data, float3 p, float3 d) {
     for (int i = 0; i <= 3*side; ++i) {
         const uint index = svo_lookup(data,voxel);
         if (index != 0xffffffffu) {
+            cell = index;
             const uint rgb = data[data[12]/4 + index*2];
             return float4(float3(rgb & 255u, (rgb >> 8) & 255u, (rgb >> 16) & 255u)/255.f,first);
         }
@@ -56,6 +58,11 @@ static float4 svo_trace(device const uint *data, float3 p, float3 d) {
         }
     }
     return miss;
+}
+
+static float4 svo_trace(device const uint *data, float3 p, float3 d) {
+    uint cell;
+    return svo_trace_cell(data, p, d, cell);
 }
 
 kernel void svo_cast(device const uint *data [[buffer(0)]],

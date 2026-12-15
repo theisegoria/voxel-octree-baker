@@ -37,12 +37,17 @@ recipes preserve their bake path across import, export and relinking.
 ## Voxel View replay · 15 December
 
 The Mac and iOS consumers share the validated `SVOReader` decoder. Baking, stream publication and editing remain in
-StudioKit. The viewer uploads canonical v1 bytes once per file and wraps the unchanged portable Metal caster. The
+StudioKit. The viewer uploads canonical v1 bytes once per file and uses the portable Metal caster. The
 [replay checks](../iOS/docs/FIXTURES.md#software-placement-and-depth) cover placement, scale, rotation and metric depth.
 The CPU fallback uses uniform traversal. A simulated foreground wall can exercise the compositor without a camera.
 
 The CPU reader, geometry, stream tests and portable stream script passed. The simulator shader compiled and the
-iOS app and test sources type-checked. GPU agreement, runtime timings and simulator UI checks are separate gates.
+iOS app and test sources type-checked. The offscreen GPU test initially reported 174 wrong cell IDs on CubeShell.
+The shader now returns the first occupied cell directly from the traversal, preserving the original colour/depth
+entry point. Reconstructing the cell from the rounded entry distance was unreliable on a thin shell.
+All 49,152 rays across four fixtures and three cameras then matched CPU hit, cell and colour. Maximum absolute
+projected depth error was 1.20e-7 or less, and the synthetic wall hid exactly half the cube. Both portable Mac
+shader checks passed. Runtime timings, a fresh app link and simulator UI checks remain open.
 No device checks were performed.
 
 ## Next, in order

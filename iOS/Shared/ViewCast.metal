@@ -27,7 +27,8 @@ kernel void view_cast(device const uint *tree [[buffer(0)]],
     const float y = (1.f - 2.f * uv.y) * view[1].w;
     const float3 origin = view[0].xyz;
     const float3 direction = normalize(view[1].xyz + view[2].xyz * x + view[3].xyz * y);
-    const float4 hit = svo_trace(tree, origin, direction);
+    uint hitCell;
+    const float4 hit = svo_trace_cell(tree, origin, direction, hitCell);
     const float z = hit.w * view[0].w * dot(view[1].xyz, direction);
     const uint2 mapSize(metres.get_width(), metres.get_height());
     const float wall = metres.read(min(uint2(uv * float2(mapSize)), mapSize - 1u)).r;
@@ -42,14 +43,9 @@ kernel void view_cast(device const uint *tree [[buffer(0)]],
     colour.write(float4(rgb, 1.f), pixel);
     depth.write(float4(visible && z > 0 ? (view[2].w * z + view[3].w) / z : 1.f), pixel);
 
-    // Optional cell-ID attachment, used by the offscreen parity test only.
+    // Use the same traversal as colour. Reconstructing a point from the rounded
+    // entry distance can fall just outside a thin shell on a large grid.
     if (!is_null_texture(cells)) {
-        uint cell = 0xffffffffu;
-        if (visible) {
-            int side = 1 << tree[3];
-            int3 p = clamp(int3(floor(origin + (hit.w + .0001f) * direction)), int3(0), int3(side - 1));
-            cell = svo_lookup(tree, p);
-        }
-        cells.write(uint4(cell), pixel);
+        cells.write(uint4(visible ? hitCell : 0xffffffffu), pixel);
     }
 }
