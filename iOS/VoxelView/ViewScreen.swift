@@ -6,32 +6,37 @@ struct ViewScreen: View {
     let item: ViewerItem
     @State private var model: ViewerModel?
     @State private var failure: String?
-    @AppStorage("renderScale") private var renderScale = 1.0
+    @AppStorage("renderScale") private var renderScale = 0.5
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Color.black
-                if let image = model?.image {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .interpolation(.none)
-                        .aspectRatio(contentMode: .fit)
-                        .accessibilityLabel("Octree \(item.name)")
-                        .accessibilityIdentifier("view.image")
-                } else if let failure {
-                    ContentUnavailableView("Could not open", systemImage: "exclamationmark.triangle", description: Text(failure))
-                } else {
-                    ProgressView()
-                }
-            }
+        Group {
             if let model {
-                StatsStrip(model: model)
+                if verticalSizeClass == .compact {
+                    HStack(spacing: 0) {
+                        ReplayViewport(model: model)
+                        ScrollView { StatsStrip(model: model) }.frame(maxWidth: 360)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        ReplayViewport(model: model)
+                        StatsStrip(model: model)
+                    }
+                }
+            } else if let failure {
+                ContentUnavailableView("Could not open", systemImage: "exclamationmark.triangle", description: Text(failure))
+            } else {
+                ProgressView()
             }
         }
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if let model {
+                Button(model.paused ? "Resume" : "Pause", systemImage: model.paused ? "play" : "pause") {
+                    model.paused.toggle()
+                }.accessibilityIdentifier("view.pause")
+            }
             Menu("Render scale", systemImage: "square.resize") {
                 Picker("Render scale", selection: $renderScale) {
                     ForEach(ViewerModel.renderScales, id: \.self) { Text($0.formatted(.percent)).tag($0) }
@@ -48,6 +53,7 @@ struct ViewScreen: View {
         let url = item.url
         do {
             let file = try await Task.detached(priority: .userInitiated) { try OctreeFile(contentsOf: url) }.value
+            try Task.checkCancellation()
             let speed = Double(AppLaunch.value(after: "--replay-speed") ?? "") ?? 1
             let model = ViewerModel(file: file, name: item.name, speed: speed, renderScale: renderScale)
             self.model = model
@@ -58,17 +64,78 @@ struct ViewScreen: View {
     }
 }
 
+private struct ReplayViewport: View {
+    let model: ViewerModel
+    @State private var previousMagnification = 1.0
+    @State private var previousRotation = 0.0
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Color.black
+                if let renderer = model.renderer, let scene = model.scene {
+                    MetalSurface(model: model, renderer: renderer, scene: scene, scale: model.renderScale)
+                } else if let image = model.image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .interpolation(.none)
+                        .accessibilityLabel("Octree \(model.name)")
+                        .accessibilityIdentifier("view.image")
+                } else {
+                    ProgressView().tint(.white)
+                }
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { point in
+                model.place(u: Float(2 * point.x / proxy.size.width - 1),
+                            v: Float(1 - 2 * point.y / proxy.size.height))
+            }
+            .simultaneousGesture(MagnifyGesture().onChanged { value in
+                model.placement.resize(by: Float(value.magnification / previousMagnification))
+                previousMagnification = value.magnification
+            }.onEnded { _ in previousMagnification = 1 })
+            .simultaneousGesture(RotateGesture().onChanged { value in
+                model.placement.turn(by: Float(value.rotation.radians - previousRotation))
+                previousRotation = value.rotation.radians
+            }.onEnded { _ in previousRotation = 0 })
+        }
+        .aspectRatio(0.75, contentMode: .fit)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.black)
+    }
+}
+
 /// Frame time, render size, cells, bytes and generation.
 struct StatsStrip: View {
     let model: ViewerModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            if model.isReplay {
-                Label("Recorded camera path over a made-up room. Placing the octree in your own room is not in this version.", systemImage: "play.rectangle")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+            HStack {
+                Text("Replay · \(model.renderer == nil ? "CPU" : "Metal")")
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("view.backend")
+                Spacer()
+                Text(model.timing)
             }
+            Text(model.hint ?? "Tap the floor to place. Pinch to scale and twist to rotate.")
+                .foregroundStyle(.secondary)
+            HStack {
+                Text(String(format: "%.3g×", model.placement.scale))
+                    .accessibilityIdentifier("view.scale")
+                Spacer()
+                Button("1:1") { model.placement.trueSize() }.accessibilityIdentifier("view.trueSize")
+                Button("Fit to table") { model.placement.fitToTable() }.accessibilityIdentifier("view.fit")
+                Button("Reset") { model.placement.reset() }.accessibilityIdentifier("view.reset")
+                Button("Wall", systemImage: model.showWall ? "square.lefthalf.filled" : "square") {
+                    model.showWall.toggle()
+                }.labelStyle(.iconOnly)
+                    .accessibilityIdentifier("view.wall")
+                    .accessibilityValue(model.showWall ? "On" : "Off")
+                    .accessibilityHint("Toggle a simulated foreground wall over the left half.")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 2) {
                 GridRow {
                     stat("Frame", "\(model.stats.frameMilliseconds.formatted(.number.precision(.fractionLength(1)))) ms", id: "frame-time")

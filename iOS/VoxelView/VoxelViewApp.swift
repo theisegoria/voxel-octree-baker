@@ -24,7 +24,7 @@ struct VoxelViewApp: App {
                 .sheet(isPresented: $showsFirstRun) {
                     FirstRunNote(title: "Voxel View", points: [
                         ("cube.transparent", "Voxel View shows octrees baked by Voxel Octree Baker on your Mac."),
-                        ("play.rectangle", "This version draws them along a recorded camera path. It does not use the camera yet."),
+                        ("play.rectangle", "Place models on a simulated floor along a replay path. The wall simulates depth. The camera stays off."),
                         ("lock", "Files you add stay on this iPhone. Nothing is sent anywhere, and there is no account.")
                     ]) {
                         FirstRun.isNeeded = false

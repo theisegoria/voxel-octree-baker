@@ -23,7 +23,8 @@ fileGroups:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    SWIFT_INCLUDE_PATHS: '"$(SRCROOT)/Sources/CNeuralLight"'
+    SWIFT_INCLUDE_PATHS: '"$(SRCROOT)/Sources/CNeuralLight" "$(SRCROOT)/Sources/SVOReader/Bridge/include"'
+    OTHER_LDFLAGS: "$(inherited) -lc++"
     ARCHS: arm64
     MACOSX_DEPLOYMENT_TARGET: "27.0"
     CODE_SIGN_IDENTITY: "-"
@@ -33,6 +34,18 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 targets:
+  VoxelOctreeBakerReader:
+    type: library.static
+    platform: macOS
+    sources: [Sources/SVOReader]
+    settings:
+      base:
+        CLANG_CXX_LANGUAGE_STANDARD: c++20
+        PRODUCT_MODULE_NAME: SVOReader
+        HEADER_SEARCH_PATHS: '"$(SRCROOT)/Sources/SVOReader/Bridge/include"'
+        SKIP_INSTALL: YES
+        DEFINES_MODULE: YES
+        SWIFT_INSTALL_OBJC_HEADER: NO
   VoxelOctreeBakerCompanionFormat:
     type: library.static
     platform: macOS
@@ -59,6 +72,7 @@ targets:
     dependencies:
       - target: VoxelOctreeBakerKit
       - target: VoxelOctreeBakerCompanionFormat
+      - target: VoxelOctreeBakerReader
       - target: VoxelOctreeBakerCLI
         embed: true
         codeSign: true
@@ -82,6 +96,7 @@ targets:
     platform: macOS
     dependencies:
       - target: VoxelOctreeBakerCompanionFormat
+      - target: VoxelOctreeBakerReader
     sources:
       - path: Sources/Kit
       - path: "$(DERIVED_FILE_DIR)/EmbeddedCoverage.swift"
@@ -113,6 +128,7 @@ targets:
     dependencies:
       - target: VoxelOctreeBakerKit
       - target: VoxelOctreeBakerCompanionFormat
+      - target: VoxelOctreeBakerReader
     settings:
       base:
         PRODUCT_NAME: "svo-bake"
@@ -133,6 +149,7 @@ targets:
     dependencies:
       - target: VoxelOctreeBakerKit
       - target: VoxelOctreeBakerCompanionFormat
+      - target: VoxelOctreeBakerReader
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.voxeloctreebaker.tests

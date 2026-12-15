@@ -52,7 +52,7 @@ end.
 
 | # | Check | Expected | Result |
 | --- | --- | --- | --- |
-| 24 | Open the Aqueduct demo on a phone | The aqueduct turns over the tiled floor; the stats strip shows 1,799 cells. Record the frame time: drawing is on the CPU in this version | Unverified |
+| 24 | Open the Aqueduct demo on a phone | The aqueduct turns over the tiled floor; the stats strip shows 1,799 cells. Record the backend, render size and frame times | Unverified |
 | 25 | Open CubeLive.gen2 | Generation 2 and 8,532 cells; the cube has a box cut from one corner | Unverified |
 | 26 | AirDrop an `.svo` baked on the Mac to the phone, or use Add | It opens in Voxel View and appears under On this iPhone | Unverified |
 | 27 | Add a file that is not an octree renamed to `.svo` | A message says why it was not added; nothing is added | Unverified |
@@ -60,9 +60,8 @@ end.
 
 ## Not built yet
 
-These need the phone too, and have no rows because the code does not exist yet: AR placement and compositing over the
-camera, the Metal ray caster, real-world and people occlusion, live generations over the link, object and area capture,
-and the Mac's Import Capture command.
+Live AR placement, camera compositing, real-world and people occlusion, live generations over the link and object
+and area capture remain open. Synthetic placement and occlusion do not establish any of these results.
 
 ## Session records
 

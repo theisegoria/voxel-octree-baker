@@ -77,6 +77,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.theisegoria.voxeloctreebaker.viewer
         PRODUCT_NAME: Voxel View
         PRODUCT_MODULE_NAME: VoxelView
+        MTL_MATH_MODE: safe
+        MTL_MATH_FP32_FUNCTIONS: precise
+        MTL_FAST_MATH: NO
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
@@ -90,6 +93,7 @@ targets:
       - path: VoxelScan
         excludes: ["Info.plist"]
       - path: Shared
+        excludes: ["ViewCast.metal"]
       - path: Fixtures
         type: folder
         buildPhase: resources

@@ -1,4 +1,5 @@
 import Foundation
+import SVOReader
 import simd
 
 private extension Data {
@@ -91,53 +92,23 @@ struct Octree: Sendable {
     }
 
     init(data: Data) throws {
-        let invalid = StudioError("Invalid or unsupported SVOB file.")
-        guard data.count >= 128, data.starts(with: "SVOB".utf8), data.word(4) == 1, data.word(8) == 128 else { throw invalid }
-        let depth = data.word(12), nodes = data.word(16), leaves = data.word(20), chunks = data.word(24)
-        let directory = 128 + (nodes + leaves) * 8
-        guard (1...10).contains(depth), nodes > 0, leaves > 0, chunks > 0,
-              data.word(44) == 128, data.word(48) == 128 + nodes * 8, data.word(52) == directory,
-              data.count == directory + chunks * 24 else { throw invalid }
-        func scalar(_ offset: Int) -> Float { Float(bitPattern: UInt32(data.word(offset))) }
-        let cell = scalar(28), origin = V3(scalar(32),scalar(36),scalar(40))
-        guard cell.isFinite, cell > 0, origin.x.isFinite, origin.y.isFinite, origin.z.isFinite else { throw invalid }
-        var n = 0, l = 0
-        for index in 0..<chunks {
-            let at = directory + index * 24
-            guard data.word(at + 4) == (index == 0 ? 0 : 5),
-                  data.word(at + 8) == n, data.word(at + 16) == l else { throw invalid }
-            n += data.word(at + 12)
-            l += data.word(at + 20)
-        }
-        guard n == nodes, l == leaves else { throw invalid }
-        var counts = [Int](repeating:0,count:depth)
-        var seen = [Bool](repeating: false, count: nodes)
-        var used = [Bool](repeating: false, count: leaves)
-        func validate(_ node: Int, _ level: Int) throws {
-            guard !seen[node] else { throw invalid }
-            seen[node] = true
-            counts[level] += 1
-            let at = 128 + node * 8
-            let mask = data[at], leaf = level == depth - 1
-            let first = data.word(at + 4), end = first + mask.nonzeroBitCount
-            guard mask != 0, data[at + 1] == (leaf ? mask : 0), end <= (leaf ? leaves : nodes) else { throw invalid }
-            for i in first..<end {
-                if leaf {
-                    guard !used[i] else { throw invalid }
-                    used[i] = true
-                } else { try validate(i, level + 1) }
-            }
-        }
-        try validate(0, 0)
-        guard !seen.contains(false), !used.contains(false) else { throw invalid }
-        self.levelCounts = counts
-        self.depth = depth
-        self.nodes = nodes
-        self.leaves = leaves
-        self.chunks = chunks
-        self.bytes = data
-        self.origin = origin
-        self.cell = cell
+        guard !StreamedOctree.isStreamed(data) else { throw StudioError("Invalid or unsupported SVOB file.") }
+        try self.init(reading: data)
+    }
+
+    /// The iPhone and the baker accept the same files. Only the baker encodes grids and edits.
+    static func reading(_ data: Data) throws -> Octree { try Octree(reading: data) }
+
+    private init(reading data: Data) throws {
+        guard let file = try? OctreeFile(data: data) else { throw StudioError("Invalid or unsupported SVOB file.") }
+        levelCounts = file.levelCounts
+        depth = file.depth
+        nodes = file.nodeCount
+        leaves = file.leafCount
+        chunks = file.chunkCount
+        bytes = file.version == 1 && data.startIndex == 0 ? data : file.canonicalData
+        origin = file.origin
+        cell = file.cellSize
     }
 
     /// Walk each occupied cell exactly once, carrying the physical attribute

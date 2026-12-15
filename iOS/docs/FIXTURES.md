@@ -42,6 +42,34 @@ replace it later.
 The picture behind the octree is also made up. `SyntheticBackground.frame` draws a tiled floor at the model's base and a
 plain wall above the horizon from the camera pose alone, so the background moves with the camera as a real room would.
 
+## Software placement and depth
+
+The default camera follows the synthetic path. Pause to place a model accurately. Tap below the horizon to set
+its bottom centre on the horizontal plane, pinch to scale and twist to rotate about Y. **1:1** restores the
+original size. **Fit to table** makes the longest occupied side 50 cm. **Reset** restores position, rotation
+and scale. The wall control adds a depth map with a foreground surface 5 cm in front of the camera on the left
+and unknown depth on the right. Zero, negative or nonfinite depth samples leave the model unobstructed.
+
+The viewer starts at half render scale and honours a saved scale. Metal draws directly to a display texture.
+The statistics report the backend, raster size and the median and 95th percentile of the last 120 frame times.
+Use the launch argument `--cpu` for a reference replay. CPU rendering uses a fixed 144 × 192 base size.
+Metal uses the viewport in pixels. Compare timings only when the displayed raster sizes agree.
+No replay requests camera access or writes a device result.
+
+From the repository root, the following checks are independent. Run the last command alone on a free GPU.
+
+```sh
+swift test --filter 'ReplaySceneTests|OctreeFileTests|OctreeRejectionTests|RayCasterTests|RendererAndCameraTests'
+./script/test_stream.sh
+SVO_VIEW_METAL=1 swift test --filter ReplayMetalTests
+```
+
+The offscreen test casts 4,096 rays per camera across three perspectives for each of the four octrees.
+Every hit, miss, leaf index and RGB triplet must match the portable C++ reader. Projected depth must agree
+within 0.000001. A symmetric cube must lose exactly half its visible pixels when the synthetic wall is enabled.
+Without the environment variable, the GPU test is skipped. Run the Voxel View and Voxel Scan simulator schemes
+separately to check app integration.
+
 ## The synthetic room (Voxel Scan)
 
 `Tests/ScanFixtures/SyntheticRoom.swift` builds the room in code. `Room.scanrec` is exactly

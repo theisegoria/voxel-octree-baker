@@ -6,6 +6,7 @@ struct PoseFrame: Sendable {
     var index: Int
     var time: Double
     var camera: OctreeCamera
+    var depth: ReplayDepth? = nil
 }
 
 /// Where the camera poses come from: ARKit on a phone in a room, or a recorded path.

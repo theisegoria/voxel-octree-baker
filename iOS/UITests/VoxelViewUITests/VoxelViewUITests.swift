@@ -38,6 +38,30 @@ final class VoxelViewUITests: XCTestCase {
     }
 
     @MainActor
+    func testSimulatedPlacementAndWallOnCPU() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["--reset-state", "--cpu"]
+        app.launch()
+        app.buttons["first-run.continue"].tap()
+        let demo = app.descendants(matching: .any)["open.item.CubeLive.gen1"].firstMatch
+        XCTAssertTrue(demo.waitForExistence(timeout: 15))
+        demo.tap()
+        let image = app.images["view.image"]
+        XCTAssertTrue(image.waitForExistence(timeout: 30))
+        app.buttons["view.pause"].tap()
+        image.coordinate(withNormalizedOffset: CGVector(dx: 0.48, dy: 0.65)).tap()
+        let scale = app.staticTexts["view.scale"]
+        app.buttons["view.fit"].tap()
+        XCTAssertNotEqual(scale.label, "1×")
+        app.buttons["view.trueSize"].tap()
+        XCTAssertEqual(scale.label, "1×")
+        app.buttons["view.wall"].tap()
+        XCTAssertEqual(app.buttons["view.wall"].value as? String, "On")
+        app.buttons["view.reset"].tap()
+        XCTAssertEqual(scale.label, "1×")
+    }
+
+    @MainActor
     func testTheLiveCubeShowsItsGeneration() throws {
         let app = XCUIApplication()
         app.launchArguments = ["--reset-state", "--replay-speed", "2"]

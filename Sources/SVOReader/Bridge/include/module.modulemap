@@ -1,0 +1,4 @@
+module SVORuntimeBridge {
+    header "svo_bridge.h"
+    export *
+}

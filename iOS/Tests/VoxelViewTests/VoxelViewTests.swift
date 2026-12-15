@@ -69,7 +69,7 @@ import simd
         var least = Int.max, most = 0
         for pose in stride(from: 0, to: path.poses.count, by: 12).map({ path.poses[$0] }) {
             let width = 72, height = 96
-            let octree = OctreeRenderer.image(of: file, camera: pose.camera.inGrid(of: file), width: width, height: height, traversal: .skipping, clearSky: true)
+            let octree = OctreeRenderer.image(of: file, camera: pose.camera.inGrid(of: file), width: width, height: height, traversal: .uniform, clearSky: true)
             let hits = (0..<(width * height)).filter { octree[$0 * 4 + 3] != 0 }
             least = min(least, hits.count)
             most = max(most, hits.count)
@@ -100,6 +100,21 @@ import simd
         #expect(model.stats.width == 72 && model.stats.height == 96 && model.stats.frameMilliseconds > 0)
         let image = try #require(model.image)
         #expect(image.width == 72 && image.height == 96)
+    }
+
+    @Test func theCPUCompositorHonoursDepthWithoutChangingTheOtherHalf() throws {
+        let file = try Self.aqueduct()
+        let path = CameraPath.walk(aroundMinimum: file.occupiedBoundsMinimum, maximum: file.occupiedBoundsMaximum)
+        let camera = try #require(path.poses.first?.camera)
+        let scene = ReplayScene(file: file, camera: camera, placement: OctreePlacement(file), depth: .halfWall)
+        let plain = ViewerModel.composite(file: file, camera: camera, width: 72, height: 96)
+        let wall = ViewerModel.composite(file: file, scene: scene, width: 72, height: 96)
+        for row in 0..<96 {
+            let left = row * 72 * 4
+            let right = left + 36 * 4
+            #expect(wall[right..<(right + 36 * 4)] == plain[right..<(right + 36 * 4)])
+            #expect(stride(from: left, to: right, by: 4).allSatisfy { wall[$0] == 82 && wall[$0 + 1] == 110 && wall[$0 + 2] == 130 })
+        }
     }
 
     @Test func importingKeepsGoodFilesAndRefusesBadOnes() throws {

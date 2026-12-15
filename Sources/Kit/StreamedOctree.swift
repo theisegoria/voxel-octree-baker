@@ -1,4 +1,5 @@
 import Foundation
+import SVOReader
 
 /// SVOB version 2, the optional streaming layout.
 ///
@@ -8,17 +9,7 @@ import Foundation
 /// the version of every chunk that did not change, and keeps an explicitly
 /// empty entry for a block that lost all of its cells.
 struct StreamedOctree: Sendable {
-    struct Entry: Equatable, Sendable {
-        let prefix: Int
-        let level: Int
-        let version: Int
-        let offset: Int
-        let nodes: Int
-        let leaves: Int
-        let crc: UInt32
-        var isEmpty: Bool { nodes == 0 }
-        var byteCount: Int { (nodes + leaves) * 8 }
-    }
+    typealias Entry = OctreeStreamInfo.Entry
     static let headerLength = 160, entryLength = 32, materialLimit = 65_535
 
     let depth: Int
@@ -158,94 +149,17 @@ struct StreamedOctree: Sendable {
     }
 
     init(data: Data) throws {
-        let invalid = StudioError("Invalid or unsupported SVOB file.")
-        let all = [UInt8](data)
-        func word(_ at: Int) -> Int { Self.word(all, at) }
-        guard all.count >= Self.headerLength, Self.isStreamed(data), word(8) == Self.headerLength,
-              UInt32(word(156)) == Self.crc(all[0..<156]) else { throw invalid }
-        let depth = word(12), count = word(24), flags = word(128), generation = word(132), shells = word(136)
-        let table = Self.headerLength + count * Self.entryLength, first = table + shells * 8
-        guard (1...10).contains(depth), (1...65_536).contains(count), flags & ~1 == 0, generation >= 1,
-              shells <= Self.materialLimit, flags == 1 || shells == 0, word(152) == 0,
-              word(44) == Self.headerLength, word(48) == table, word(52) == first, word(144) == all.count,
-              first <= all.count, UInt32(word(148)) == Self.crc(all[Self.headerLength..<first]) else { throw invalid }
-        var entries = [Entry](), offset = first, nodes = 0, leaves = 0, live = 0
-        for index in 0..<count {
-            let at = Self.headerLength + index * Self.entryLength
-            let entry = Entry(prefix: word(at), level: word(at + 4), version: word(at + 8), offset: word(at + 12),
-                              nodes: word(at + 16), leaves: word(at + 20), crc: UInt32(word(at + 24)))
-            guard entry.level == (index == 0 ? 0 : 5), entry.prefix < 32768, (1...generation).contains(entry.version),
-                  word(at + 28) == 0, index == 0 ? entry.prefix == 0 : (index == 1 || entry.prefix > entries[index - 1].prefix),
-                  depth > 6 || count == 1 else { throw invalid }
-            if entry.isEmpty {
-                guard index > 0, entry.leaves == 0, entry.offset == 0, entry.crc == 0 else { throw invalid }
-            } else {
-                guard entry.offset == offset, offset + entry.byteCount <= all.count,
-                      entry.crc == Self.crc(all[offset..<(offset + entry.byteCount)]) else { throw invalid }
-                offset += entry.byteCount
-                nodes += entry.nodes
-                leaves += entry.leaves
-                live += 1
-            }
-            entries.append(entry)
+        guard Self.isStreamed(data), let file = try? OctreeFile(data: data), let info = file.stream else {
+            throw StudioError("Invalid or unsupported SVOB file.")
         }
-        guard offset == all.count, nodes == word(16), leaves == word(20), live == word(140), leaves > 0,
-              (depth > 6) == (entries[0].leaves == 0) else { throw invalid }
-
-        // Rebuild the version 1 layout, then let its validator check the whole tree.
-        var starts = [Int: (node: Int, leaf: Int)](), node = entries[0].nodes, leaf = entries[0].leaves
-        for entry in entries.dropFirst() where !entry.isEmpty {
-            starts[entry.prefix] = (node, leaf)
-            node += entry.nodes
-            leaf += entry.leaves
+        depth = file.depth
+        generation = info.generation
+        solid = info.solid
+        materials = info.interiorMaterials.map {
+            [$0.red, $0.green, $0.blue, $0.roughness, $0.normalX, $0.normalY, $0.metalness, $0.emission]
         }
-        var flatNodes = [UInt8](), flatLeaves = [UInt8](), directory = [UInt8]()
-        flatNodes.reserveCapacity(nodes * 8)
-        flatLeaves.reserveCapacity(leaves * 8)
-        for (index, entry) in entries.enumerated() where !entry.isEmpty {
-            var chunk = Array(all[entry.offset..<(entry.offset + entry.nodes * 8)])
-            if index == 0 {
-                var linked = 0
-                if depth > 6 {
-                    try Self.links(chunk, nodes: entry.nodes) { at, prefix in
-                        guard Self.word(chunk, at + 4) == 0, let start = starts[prefix] else { throw invalid }
-                        Self.put(&chunk, at + 4, start.node)
-                        linked += 1
-                    }
-                }
-                guard linked == starts.count else { throw invalid }
-                directory += Self.words([0, 0, 0, entry.nodes, 0, entry.leaves])
-            } else {
-                guard let start = starts[entry.prefix] else { throw invalid }
-                for at in stride(from: 0, to: chunk.count, by: 8) {
-                    let inner = chunk[at + 1] == 0, local = Self.word(chunk, at + 4)
-                    guard local + chunk[at].nonzeroBitCount <= (inner ? entry.nodes : entry.leaves) else { throw invalid }
-                    Self.put(&chunk, at + 4, local + (inner ? start.node : start.leaf))
-                }
-                directory += Self.words([entry.prefix, 5, start.node, entry.nodes, start.leaf, entry.leaves])
-            }
-            flatNodes += chunk
-            flatLeaves += all[(entry.offset + entry.nodes * 8)..<(entry.offset + entry.byteCount)]
-        }
-        var header = Array("SVOB".utf8) + Self.words([1, 128, depth, nodes, leaves, live])
-        header += all[28..<44]
-        header += Self.words([128, 128 + nodes * 8, 128 + (nodes + leaves) * 8])
-        header += all[56..<128]
-        let flat = Data(header + flatNodes + flatLeaves + directory)
-        _ = try Octree(data: flat)
-        self.depth = depth
-        self.generation = generation
-        solid = flags == 1
-        materials = (0..<shells).map { Array(all[(table + $0 * 8)..<(table + $0 * 8 + 8)]) }
-        self.entries = entries
+        entries = info.directory
         bytes = data
-        flattened = flat
-    }
-}
-
-extension Octree {
-    /// Accept either on-disk version. A version 2 stream is flattened to the version 1 tree.
-    static func reading(_ data: Data) throws -> Octree {
-        StreamedOctree.isStreamed(data) ? try Octree(data: StreamedOctree(data: data).flattened) : try Octree(data: data)
+        flattened = file.canonicalData
     }
 }

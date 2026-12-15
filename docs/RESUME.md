@@ -1,4 +1,4 @@
-# Voxel project status · 14 December 2026
+# Voxel project status · 15 December 2026
 
 ## What landed on main on 14 December
 
@@ -34,13 +34,22 @@ The inspector can [compare six axes and the current camera](Engine.md#other-view
 portable mesh recipe. File → Import Portable Recipe opens a new editable project with a verified source. Partitioned
 recipes preserve their bake path across import, export and relinking.
 
+## Voxel View replay · 15 December
+
+The Mac and iOS consumers share the validated `SVOReader` decoder. Baking, stream publication and editing remain in
+StudioKit. The viewer uploads canonical v1 bytes once per file and wraps the unchanged portable Metal caster. The
+[replay checks](../iOS/docs/FIXTURES.md#software-placement-and-depth) cover placement, scale, rotation and metric depth.
+The CPU fallback uses uniform traversal. A simulated foreground wall can exercise the compositor without a camera.
+
+The CPU reader, geometry, stream tests and portable stream script passed. The simulator shader compiled and the
+iOS app and test sources type-checked. GPU agreement, runtime timings and simulator UI checks are separate gates.
+No device checks were performed.
+
 ## Next, in order
 
-1. Voxel View P0-2. The iPhone reader is checked against both C++ layouts. Sharing the Mac decoder also requires
-   separating its baking dependencies, including `Grid` and the edit-log CRC.
-2. Voxel View P0-3: the Metal caster (`iOS/Shared/ViewCast.metal` including `Runtime/svo_cast.metal` unchanged), checked
-   against `OctreeRayCaster`. The viewer draws on the CPU today (68–275 ms a frame at 144 by 192 in the simulator).
-3. Voxel View P0-4: AR placement and LiDAR occlusion.
+1. Run the offscreen GPU parity test and the Voxel View and Voxel Scan simulator schemes.
+2. Record matched replay timings and inspect the aqueduct and both cube generations at the same render size.
+3. Keep live tracking, real camera imagery and measured depth separate from the simulated placement results.
 4. Investigate two light specks in the aqueduct render (ray slipping between cells in the skipping traversal, or light
    cells in the model).
 5. App polish checked on screen: the distance-brick import alert, volume controls, Load Brick…, partitioned solid

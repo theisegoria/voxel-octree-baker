@@ -49,7 +49,15 @@ public struct OctreeColour: Equatable, Sendable {
 /// What a version 2 stream adds to the tree.
 public struct OctreeStreamInfo: Equatable, Sendable {
     public let generation: Int
-    public let entries: Int
+    /// Validated offsets refer to the original stream, before flattening.
+    public struct Entry: Equatable, Sendable {
+        public let prefix: Int, level: Int, version: Int, offset: Int, nodes: Int, leaves: Int
+        public let crc: UInt32
+        public var isEmpty: Bool { nodes == 0 }
+        public var byteCount: Int { (nodes + leaves) * 8 }
+    }
+    public let directory: [Entry]
+    public var entries: Int { directory.count }
     public let liveChunks: Int
     public let emptyEntries: Int
     public let solid: Bool
@@ -363,18 +371,14 @@ extension OctreeFile {
         guard crc(160..<first) == data.word(148) else { throw OctreeError.checksum("the stream directory and material table") }
         guard depth > 6 || count == 1 else { throw OctreeError.directory("a depth \(depth) stream cannot have \(count) entries") }
 
-        struct Entry {
-            let prefix: Int, offset: Int, nodes: Int, leaves: Int
-            var isEmpty: Bool { nodes == 0 }
-            var byteCount: Int { (nodes + leaves) * 8 }
-        }
-        var entries = [Entry](), offset = first, nodes = 0, leaves = 0, live = 0
+        var entries = [OctreeStreamInfo.Entry](), offset = first, nodes = 0, leaves = 0, live = 0
         entries.reserveCapacity(count)
         for index in 0..<count {
             let at = 160 + index * 32
-            let entry = Entry(prefix: data.word(at), offset: data.word(at + 12), nodes: data.word(at + 16), leaves: data.word(at + 20))
-            let version = data.word(at + 8)
-            guard data.word(at + 4) == (index == 0 ? 0 : 5), entry.prefix < 32_768, (1...generation).contains(version),
+            let entry = OctreeStreamInfo.Entry(prefix: data.word(at), level: data.word(at + 4), version: data.word(at + 8),
+                                               offset: data.word(at + 12), nodes: data.word(at + 16),
+                                               leaves: data.word(at + 20), crc: UInt32(data.word(at + 24)))
+            guard entry.level == (index == 0 ? 0 : 5), entry.prefix < 32_768, (1...generation).contains(entry.version),
                   data.word(at + 28) == 0 else { throw OctreeError.directory("entry \(index) has a field outside its range") }
             guard index == 0 ? entry.prefix == 0 : (index == 1 || entry.prefix > entries[index - 1].prefix) else {
                 throw OctreeError.directory("entry \(index) is out of Morton order")
@@ -465,7 +469,7 @@ extension OctreeFile {
             directoryAt += 24
         }
         let materials = (0..<shells).map { OctreeAttribute(data.buffer, at: table + $0 * 8) }
-        let info = OctreeStreamInfo(generation: generation, entries: count, liveChunks: live, emptyEntries: count - live,
+        let info = OctreeStreamInfo(generation: generation, directory: entries, liveChunks: live, emptyEntries: count - live,
                                     solid: flags == 1, interiorMaterials: materials)
         return (flat, info)
     }

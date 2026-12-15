@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0D229FB4CB7E83330330C4DC /* ViewCast.metal in Sources */ = {isa = PBXBuildFile; fileRef = 206C239AB6195A1DC2A3728C /* ViewCast.metal */; };
 		0F52B8B84DBC6B4F1A3BEFEC /* VoxelViewUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F694E565C7B2673AF143F07 /* VoxelViewUITests.swift */; };
 		19E2AACC7EE397B050F94DC4 /* SVOReader in Frameworks */ = {isa = PBXBuildFile; productRef = 987D6A03301AB3434EF49AFA /* SVOReader */; };
 		1A58CBB75DA949874FBB432D /* AppLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6359DC68B34B93F7582F5474 /* AppLaunch.swift */; };
@@ -23,6 +24,7 @@
 		73AB5FA06426EEA58B3E80CC /* AppLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6359DC68B34B93F7582F5474 /* AppLaunch.swift */; };
 		86F7453F24450FE8AD23FE10 /* LibraryScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD763B38D7ED6F59F654D29E /* LibraryScreen.swift */; };
 		88857042C6A43D1BDF1A3EAB /* VoxelViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1AD5FFCC2C15C7FCCE653D01 /* VoxelViewTests.swift */; };
+		89DD59C3E74247D0199F9984 /* MetalSurface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69D67009AF31D9A1FACF21C7 /* MetalSurface.swift */; };
 		89FF01D1F911E70A410383CC /* PixelImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44B69452F7EEF913E5BBB8A9 /* PixelImage.swift */; };
 		932AF2F6153B64716436AC74 /* ReviewScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FB1FB5DE76A8458F551DDBA /* ReviewScreen.swift */; };
 		9DFBA60BD0C4E337758E0154 /* VoxelScanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F006E8A767699AED9E59570 /* VoxelScanTests.swift */; };
@@ -79,14 +81,17 @@
 		081B45A662FAB466994AD8AA /* make-fixtures.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "make-fixtures.sh"; sourceTree = "<group>"; };
 		0D5CECAB3ADEF4B94AD7CEC3 /* CaptureStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureStore.swift; sourceTree = "<group>"; };
 		1AD5FFCC2C15C7FCCE653D01 /* VoxelViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelViewTests.swift; sourceTree = "<group>"; };
+		206C239AB6195A1DC2A3728C /* ViewCast.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = ViewCast.metal; sourceTree = "<group>"; };
 		21037B3B22BA223100E5AA5C /* VoxelViewApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelViewApp.swift; sourceTree = "<group>"; };
 		2C55C66A4193A9F7F59AF917 /* ScanSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanSession.swift; sourceTree = "<group>"; };
 		327B7DC944C8DD05BA3B4E06 /* VoxelScanApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelScanApp.swift; sourceTree = "<group>"; };
+		40177428FC8A29C3EE699431 /* FIXTURES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = FIXTURES.md; sourceTree = "<group>"; };
 		44B69452F7EEF913E5BBB8A9 /* PixelImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PixelImage.swift; sourceTree = "<group>"; };
 		4565105188E582DCF8D26D0A /* VoxelView.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = VoxelView.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4FB1FB5DE76A8458F551DDBA /* ReviewScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewScreen.swift; sourceTree = "<group>"; };
 		6359DC68B34B93F7582F5474 /* AppLaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLaunch.swift; sourceTree = "<group>"; };
 		6603D98471FF5FFB47CD1061 /* PoseSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PoseSource.swift; sourceTree = "<group>"; };
+		69D67009AF31D9A1FACF21C7 /* MetalSurface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalSurface.swift; sourceTree = "<group>"; };
 		6F694E565C7B2673AF143F07 /* VoxelViewUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelViewUITests.swift; sourceTree = "<group>"; };
 		771081DC41625D3665341637 /* Voxel Octree Baker */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "Voxel Octree Baker"; path = ..; sourceTree = SOURCE_ROOT; };
 		774FE3952EBE58E433EB616A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -107,6 +112,7 @@
 		DD763B38D7ED6F59F654D29E /* LibraryScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryScreen.swift; sourceTree = "<group>"; };
 		DFE475B392254C64275FB9CD /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		F0DA510B5AF83C4F0EE8E19B /* VoxelViewTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VoxelViewTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F29DE97CA5CD1AD405F3E2CE /* DEVICE_CHECKS.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = DEVICE_CHECKS.md; sourceTree = "<group>"; };
 		F458960FED238A567B33128F /* VoxelViewUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = VoxelViewUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		F8E672914807321164BBFF1A /* ScanScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScanScreen.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -196,6 +202,7 @@
 			children = (
 				774FE3952EBE58E433EB616A /* Assets.xcassets */,
 				8CD33ADFAD90EDF51B347E7F /* CameraPath.swift */,
+				69D67009AF31D9A1FACF21C7 /* MetalSurface.swift */,
 				9CBBBEA8F6306A2A2375A1E4 /* OpenScreen.swift */,
 				6603D98471FF5FFB47CD1061 /* PoseSource.swift */,
 				0062369A0B61D484034CE1C0 /* ViewerLibrary.swift */,
@@ -233,6 +240,8 @@
 		9E2E1D401D27580621224F68 /* docs */ = {
 			isa = PBXGroup;
 			children = (
+				F29DE97CA5CD1AD405F3E2CE /* DEVICE_CHECKS.md */,
+				40177428FC8A29C3EE699431 /* FIXTURES.md */,
 			);
 			path = docs;
 			sourceTree = "<group>";
@@ -265,6 +274,7 @@
 				6359DC68B34B93F7582F5474 /* AppLaunch.swift */,
 				BDFA8ADD06436BA75F70980A /* FirstRunNote.swift */,
 				44B69452F7EEF913E5BBB8A9 /* PixelImage.swift */,
+				206C239AB6195A1DC2A3728C /* ViewCast.metal */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -523,9 +533,11 @@
 				1A58CBB75DA949874FBB432D /* AppLaunch.swift in Sources */,
 				65FD60E24E92B18B3B079F38 /* CameraPath.swift in Sources */,
 				53D9B5FCD197C532EACDBF68 /* FirstRunNote.swift in Sources */,
+				89DD59C3E74247D0199F9984 /* MetalSurface.swift in Sources */,
 				FA9711275AB7F88A503101D9 /* OpenScreen.swift in Sources */,
 				89FF01D1F911E70A410383CC /* PixelImage.swift in Sources */,
 				A143B9001723E62321160826 /* PoseSource.swift in Sources */,
+				0D229FB4CB7E83330330C4DC /* ViewCast.metal in Sources */,
 				A7CB01A2370BD926393541C9 /* ViewScreen.swift in Sources */,
 				D5A4EF9E88AA6A36B06C357F /* ViewerLibrary.swift in Sources */,
 				41CFA1769F0FB10CA62791C3 /* ViewerModel.swift in Sources */,
@@ -579,6 +591,9 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MTL_FAST_MATH = NO;
+				MTL_MATH_FP32_FUNCTIONS = precise;
+				MTL_MATH_MODE = safe;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.viewer;
 				PRODUCT_MODULE_NAME = VoxelView;
 				PRODUCT_NAME = "Voxel View";
@@ -897,6 +912,9 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
+				MTL_FAST_MATH = NO;
+				MTL_MATH_FP32_FUNCTIONS = precise;
+				MTL_MATH_MODE = safe;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.theisegoria.voxeloctreebaker.viewer;
 				PRODUCT_MODULE_NAME = VoxelView;
 				PRODUCT_NAME = "Voxel View";
