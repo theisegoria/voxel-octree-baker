@@ -193,3 +193,94 @@ import simd
         }
     }
 }
+
+extension IrradianceTests {
+    private func rows(_ records: [[Float]]) -> Data {
+        records.flatMap { $0 }.withUnsafeBytes { Data($0) }
+    }
+
+    private func receiver(x: Float = 0.2, y: Float = 0.2, r: Float = 1) -> [Float] {
+        [(x + 1)/3, (y + 1)/3, 1/3, 0,0,1, r,0,0, 0,2,0]
+    }
+
+    @Test func referenceChecksOriginalHoldoutIndicesAndUsesBothGains() throws {
+        let source = try VoxelLightField(data: field())
+        let lit = try VoxelIrradiance(project: fixture(), field: source, gains: [2,0.5])
+        var data = Array(repeating: receiver(r: 100), count: 25)
+        data[3] = receiver()
+        data[10] = receiver(r: 0)
+        data[17] = receiver(x: 0.9, y: 0.9)
+        data[24] = receiver(x: -0.4)
+        let reference = rows(data)
+        let measured = try lit.comparing(samples: reference)
+        let check = try #require(measured.report.comparison)
+        #expect(check.rows == 25 && check.heldOut == 4 && check.matched == 2)
+        #expect(check.emptyCells == 2 && check.outsideField == 0)
+        #expect(check.referenceCRC32 == EditLog.checksum(reference))
+        #expect(check.field == check.voxel)
+        #expect(abs(try #require(check.voxel.relativeMSE) - 2.0/3) < 0.00001)
+        #expect(abs(check.voxel.rmsRGBDistance - sqrt(2.0)) < 0.00001)
+        #expect(abs(check.voxel.peakRGBDistance - 2) < 0.00001)
+        #expect(check.meanCentreDistanceMetres < 0.000001 && check.normalDisagreements == 0)
+        #expect(lit.report.comparison == nil)
+        #expect(lit.bytes == measured.bytes && lit.tree.bytes == measured.tree.bytes)
+    }
+
+    @Test func referenceSeparatesCoverageFromBlackAndRejectsBadInput() throws {
+        let source = try VoxelLightField(data: field(origin: 0, extent: 0.46))
+        let lit = try VoxelIrradiance(project: fixture(), field: source, gains: [0,0])
+        let row: [Float] = [0.5,0.5,0, 0,0,1, 1,2,3, 4,5,6]
+        var records = Array(repeating: row, count: 11)
+        records[10][0] = 1 // x = 0.46 falls into the cell centred at 0.5, outside the field.
+        let measured = try lit.comparing(samples: rows(records))
+        let check = try #require(measured.report.comparison)
+        #expect(check.matched == 1 && check.outsideField == 1 && check.emptyCells == 0)
+        #expect(check.voxel.relativeMSE == nil && check.voxel.rmsRGBDistance == 0)
+        let valid = rows(records)
+        for bad in [Data(),valid.prefix(144),valid.dropLast(),valid + Data([0])] {
+            #expect(throws: StudioError.self) { try lit.comparing(samples: bad) }
+        }
+        for (i,value) in [(0,Float.nan),(1,1.01),(2,-0.1),(5,0),(6,-1),(9,Float.infinity)] {
+            var invalid = records
+            invalid[0][i] = value // Validate training rows too.
+            #expect(throws: StudioError.self) { try lit.comparing(samples: rows(invalid)) }
+        }
+        records[3][0] = 1
+        #expect(throws: StudioError.self) { try lit.comparing(samples: rows(records)) }
+    }
+
+    @Test func directReferenceUsesTheOriginalNormalWhileVoxelsUseTheExport() throws {
+        let light = try VoxelLightField(data: field(1, directional: true))
+        let lit = try VoxelIrradiance(project: fixture(), field: light)
+        let row: [Float] = [0.4,0.4,1/3, 0,0,-1, expm1f(1),expm1f(1),0]
+        let measured = try lit.comparing(samples: rows(Array(repeating: row, count: 4)))
+        let check = try #require(measured.report.comparison)
+        #expect(check.normalDisagreements == 1)
+        #expect(check.field.peakRGBDistance < 0.00001)
+        #expect(check.voxel.peakRGBDistance > 6)
+    }
+
+    @Test func referenceCLIExportsOnlyAggregatesAndFailsAtomically() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let project = folder.appendingPathComponent("Sheet.svoproject")
+        let model = folder.appendingPathComponent("Sheet.nlight")
+        let reference = folder.appendingPathComponent("Private.f32")
+        let out = folder.appendingPathComponent("Result")
+        try fixture().encoded().write(to: project)
+        try field().write(to: model)
+        let args = ["irradiance",project.path,"--field",model.path,"--reference",reference.path,"--json","--out",out.path]
+        try Data([0]).write(to: reference)
+        #expect(throws: StudioError.self) { try Engine.run(args) }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+        try rows(Array(repeating: receiver(), count: 4)).write(to: reference)
+        #expect(throws: StudioError.self) { try Engine.run(args + ["--reference",reference.path]) }
+        let text = try Engine.run(args)
+        let report = try JSONDecoder().decode(VoxelIrradiance.Report.self, from: Data(text.utf8))
+        #expect(report.comparison?.matched == 1)
+        #expect(!text.contains("Private.f32") && !text.contains(folder.path))
+        #expect(try Data(contentsOf: out.appendingPathComponent("Lighting.json")) == Data(text.utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).sorted() == ["Lighting.json","Scene.svo","Scene.svolight"])
+    }
+}

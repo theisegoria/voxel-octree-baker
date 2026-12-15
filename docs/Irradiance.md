@@ -74,3 +74,39 @@ clang++ -std=c++23 -O2 -ffp-contract=off -Wall -Wextra -Werror Tests/Runtime/irr
 ~~~
 
 The checker walks the full grid independently and is restricted to trees up to 128 cells per axis. It also tests rejection of altered files, including invalid records with recomputed checksums.
+
+## Compare a bake with traced surfaces
+
+Import the same static glTF into both tools. Train the field and trace the reference from the same lighting project. In **Sample Light Field**, click **Compare Samples…** and choose the full `.f32` file. The panel shows how many validation receivers found light and the root mean square RGB distance for each method. Resampling clears the comparison. Save the lit octree to include the results in `Lighting.json`. The export contains neither the reference file nor its path.
+
+~~~sh
+work=$(mktemp -d)
+mesh="../Neural Light Studio/Examples/Gallery.gltf"
+neural-light import "$mesh" --out "$work/Gallery.nlightproject"
+neural-light train "$work/Gallery.nlightproject" --out "$work/Gallery.nlight"
+neural-light sample "$work/Gallery.nlightproject" --cpu --out "$work/Gallery.f32"
+svo-bake bake "$mesh" --cell-cm 5 --cpu --out "$work/Gallery.svo"
+svo-bake irradiance "$work/Gallery.svo" --field "$work/Gallery.nlight" \
+    --reference "$work/Gallery.f32" --out "$work/Checked" --json
+~~~
+
+Each raw little-endian Float32 row contains normalised XYZ, a unit normal and one linear RGB triplet per lamp. Use all rows in the original order. The file has no scene ID. The reader checks the shape and numerical ranges and records a CRC-32 for reproducibility. It cannot identify a different scene with the same layout. The limit is 65,536 rows. This comparison supports static NLGT v1 and v2 fields. Geometry-state fields train on stationary surfaces with different row numbering.
+
+The test selects zero-based indices 3, 10, 17 and so on, matching the training exclusion. Each receiver maps to the half-open grid cell containing its world position. Missing or empty cells and occupied cells outside the field are counted separately. Neither contributes a black sample. A comparison with no matches fails before export.
+
+Both methods use the same matched receivers and lamp gains. **Field** decodes at the original surface position and normal. **Voxel** looks up the actual stored RGB for that leaf. The report includes peak and RMS Euclidean RGB distances, plus total squared residual divided by total squared reference energy when that energy exceeds 10⁻¹². It also measures distance to cell centres and counts normals with dot product below 0.95. Errors combine position, normal and shading effects. Subtracting the two errors does not isolate a single cause.
+
+### Shared scene results
+
+With the two Release CLIs, run [check_irradiance.sh](../script/check_irradiance.sh) from this checkout. It imports the static Screen and Gallery meshes from Neural Light Studio, trains two fields, runs the double-precision CPU tracer and checks the Swift reports with an independent C++ traversal and C decoder. The two gain pairs are (1, 1) and (0.1, 2). All twelve runs matched every held-out receiver. Counts agreed exactly and relative MSE agreed within 0.0000001. The table shows unit gains, 32 rays, two layers and six training epochs with [Neural Light Studio 187bba5](https://github.com/theisegoria/neural-light-studio/commit/187bba546e43f3cb0d33371586884696ab47012c).
+
+| Scene | Cell | Matched | Normal disagreements | Field relative MSE | Voxel relative MSE |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Screen | 10 cm | 616 | 21 | 0.004666 | 0.009262 |
+| Screen | 5 cm | 616 | 0 | 0.004666 | 0.005091 |
+| Screen | 2.5 cm | 616 | 1 | 0.004666 | 0.004773 |
+| Gallery | 10 cm | 952 | 125 | 0.013441 | 0.056757 |
+| Gallery | 5 cm | 952 | 27 | 0.013441 | 0.021272 |
+| Gallery | 2.5 cm | 952 | 0 | 0.013441 | 0.013618 |
+
+Gallery benefits most from smaller cells. Going from 10 cm to 2.5 cm raised its occupied count from 5,260 to 82,977. Check the memory cost before choosing the finer bake. These measurements cover two fixture meshes and a single diffuse bounce.

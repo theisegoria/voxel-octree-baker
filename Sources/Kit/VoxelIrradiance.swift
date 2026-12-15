@@ -37,6 +37,29 @@ public struct VoxelLightField: Sendable {
         self.data = aligned
     }
 
+    static func decode(_ model: UnsafeRawBufferPointer, at position: V3, normal n: V3,
+                       gains: [Float], logits: inout [Float]) throws -> V3 {
+        let bad = StudioError("The field produced non-finite irradiance. Check the light weights and scene coordinates.")
+        // Check logits before the non-negative clamp can hide NaNs.
+        withUnsafeBytes(of: position) { xyz in
+            withUnsafeBytes(of: n) { normal in
+                nl_logits(model.baseAddress, xyz.bindMemory(to: Float.self).baseAddress,
+                          normal.bindMemory(to: Float.self).baseAddress, &logits)
+            }
+        }
+        var rgb = V3.zero
+        for layer in gains.indices {
+            for channel in 0..<3 {
+                let value = logits[3 * layer + channel]
+                guard value.isFinite else { throw bad }
+                let contribution = gains[layer] * max(0, expm1f(value))
+                rgb[channel] += contribution
+            }
+        }
+        guard rgb.x.isFinite, rgb.y.isFinite, rgb.z.isFinite else { throw bad }
+        return rgb
+    }
+
     static func normal(_ u: UInt8, _ v: UInt8) -> V3 {
         var x = Float(u) / 127.5 - 1, y = Float(v) / 127.5 - 1
         let z = 1 - abs(x) - abs(y)
@@ -57,9 +80,11 @@ public struct VoxelIrradiance: Sendable {
         public let meanRGB: [Double]
         public let peak: Float
         public let treeCRC32, fieldCRC32, samplesCRC32: UInt32
+        public internal(set) var comparison: Comparison?
     }
 
-    public let report: Report
+    public internal(set) var report: Report
+    let field: VoxelLightField
     let tree: Octree
     let bytes: Data
 
@@ -91,25 +116,9 @@ public struct VoxelIrradiance: Sendable {
                     guard simd_reduce_min(p) >= 0 && simd_reduce_max(p) <= 1 else { return }
                     let a = tree.attributeStart + 8 * index
                     let n = VoxelLightField.normal(tree.bytes[a + 4], tree.bytes[a + 5])
-                    // Check logits before the non-negative clamp can hide NaNs.
-                    withUnsafeBytes(of: position) { xyz in
-                        withUnsafeBytes(of: n) { normal in
-                            nl_logits(model.baseAddress, xyz.bindMemory(to: Float.self).baseAddress,
-                                      normal.bindMemory(to: Float.self).baseAddress, &logits)
-                        }
-                    }
-                    var rgb = V3.zero
-                    for layer in gains.indices {
-                        for channel in 0..<3 {
-                            let value = logits[3 * layer + channel]
-                            guard value.isFinite else { throw bad }
-                            let contribution = gains[layer] * max(0, expm1f(value))
-                            rgb[channel] += contribution
-                        }
-                    }
+                    let rgb = try VoxelLightField.decode(model, at: position, normal: n, gains: gains, logits: &logits)
                     let offset = 64 + index * 16
                     for channel in 0..<3 {
-                        guard rgb[channel].isFinite else { throw bad }
                         buffer.storeBytes(of: rgb[channel].bitPattern.littleEndian,
                                           toByteOffset: offset + 4 * channel, as: UInt32.self)
                     }
@@ -134,6 +143,7 @@ public struct VoxelIrradiance: Sendable {
         let checksum = EditLog.checksum(header)
         withUnsafeBytes(of: checksum.littleEndian) { header.append(contentsOf: $0) }
         result.replaceSubrange(0..<64, with: header)
+        self.field = field
         self.tree = tree
         self.bytes = result
         self.report = Report(format: "svo.irradiance.v1", fieldVersion: field.version, leaves: tree.leaves,
@@ -201,7 +211,7 @@ public struct VoxelIrradiance: Sendable {
             let key = args[i]
             i += 1
             if key == "--json" && !json { json = true; continue }
-            guard ["--field","--gains","--out"].contains(key), options[key] == nil,
+            guard ["--field","--gains","--reference","--out"].contains(key), options[key] == nil,
                   i < args.count, !args[i].isEmpty, !args[i].hasPrefix("--") else {
                 throw StudioError(Engine.help)
             }
@@ -223,9 +233,15 @@ public struct VoxelIrradiance: Sendable {
         case "svo": project.input = data; project.inputName = input.lastPathComponent
         default: throw StudioError(Engine.help)
         }
-        let result = try Self(project: project, field: field, gains: gains)
+        var result = try Self(project: project, field: field, gains: gains)
+        if let path = options["--reference"] {
+            result = try result.comparing(to: URL(fileURLWithPath: path))
+        }
         try result.write(to: URL(fileURLWithPath: output))
         if json { return String(decoding: try result.reportData(), as: UTF8.self) }
+        if let check = result.report.comparison {
+            return "Matched \(check.matched) of \(check.heldOut) held-out receivers. See Lighting.json for field and voxel errors."
+        }
         return "Sampled \(result.report.sampled) of \(result.report.leaves) cells. \(result.report.outside) outside the field."
     }
 }

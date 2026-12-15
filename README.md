@@ -22,7 +22,7 @@ For a portable mesh recipe, choose **File → Import Portable Recipe…** and tr
 
 ## Light a voxel scene
 
-Choose **Inspector → Sample Light Field…** to preview a [Neural Light field](docs/Irradiance.md) on occupied voxels, change layer gains and save a paired tree and HDR light file. The C++ reader uses the same attribute index as ray hits.
+Choose **Inspector → Sample Light Field…** to preview a [Neural Light field](docs/Irradiance.md) on occupied voxels, change layer gains and save a paired tree and HDR light file. Use **Compare Samples…** to [measure the light field and the saved voxels against the same traced surfaces](docs/Irradiance.md#compare-a-bake-with-traced-surfaces). The C++ reader uses the same attribute index as ray hits.
 
 ## Solid interiors and edits
 

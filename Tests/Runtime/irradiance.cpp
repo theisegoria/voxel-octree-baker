@@ -1,9 +1,11 @@
 // Cross-check the actual sidecar against the Neural Light host on a small scene.
 // clang++ -std=c++23 -O2 -Wall -Wextra -Werror Tests/Runtime/irradiance.cpp -o check
 // ./check <export-folder> <field.nlight> [gain0 gain1 ...]
+// ./check <export-folder> <field.nlight> --reference <samples.f32> [gain0 gain1 ...]
 #include "../../Runtime/svo_irradiance.hpp"
 #include "../../Sources/CNeuralLight/nlight_decoder.h"
 #include <iostream>
+#include <iomanip>
 #include <iterator>
 #include <string>
 
@@ -74,6 +76,52 @@ svo::point normal(std::span<const std::uint8_t> attr) {
     const float length = std::sqrt(x*x+y*y+z*z);
     return {x/length,y/length,z/length};
 }
+
+// Walk the tracer's withheld rows rather than scanning the voxel grid. Use
+// the standalone C decoder and the exported files, independent of StudioKit.
+void compare(const svo::tree& tree, const svo::irradiance& lighting, const bytes& field,
+             const NLHeader& h, const bytes& rows, const std::vector<float>& gains) {
+    const auto stride = 6 + h.layers * 3;
+    require(h.version < 3 && rows.size() % (4 * stride) == 0);
+    const auto count = rows.size() / (4 * stride);
+    require(count >= 4 && count <= 65536);
+    unsigned held = 0, matched = 0, disagreements = 0;
+    double energy = 0, directError = 0, voxelError = 0;
+    for (std::size_t i = 3; i < count; i += 7) {
+        ++held;
+        float row[6 + 3 * 32], rgb[3];
+        std::memcpy(row, rows.data() + i * 4 * stride, 4 * stride);
+        svo::point position;
+        svo::coord cell;
+        bool inside = true;
+        for (unsigned k = 0; k < 3; ++k) {
+            position[k] = h.origin[k] + row[k] * h.extent;
+            const float q = (position[k] - tree.origin()[k]) / tree.cell();
+            if (!(q >= 0 && q < tree.side())) { inside = false; break; }
+            cell[k] = int(std::floor(q));
+        }
+        if (!inside) continue;
+        const auto id = tree.lookup(cell);
+        if (!id) continue;
+        const auto sample = lighting.lookup(*id);
+        if (!sample) continue;
+        ++matched;
+        const auto n = normal(tree.attribute(*id));
+        if (n[0]*row[3] + n[1]*row[4] + n[2]*row[5] < 0.95f) ++disagreements;
+        nl_decode(field.data(), position.data(), row+3, gains.data(), rgb);
+        for (unsigned c = 0; c < 3; ++c) {
+            double target = 0;
+            for (unsigned j = 0; j < h.layers; ++j) target += double(gains[j]) * row[6+3*j+c];
+            const double a = rgb[c] - target, b = (*sample)[c] - target;
+            energy += target * target;
+            directError += a * a;
+            voxelError += b * b;
+        }
+    }
+    require(matched && energy > 1e-12 && std::isfinite(directError + voxelError + energy));
+    std::cout << held << ' ' << matched << ' ' << disagreements << ' ' << std::setprecision(15)
+              << directError / energy << ' ' << voxelError / energy << '\n';
+}
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -82,21 +130,27 @@ int main(int argc, char** argv) try {
     const auto scene = read(dir/"Scene.svo"), side = read(dir/"Scene.svolight"), field = read(argv[2]);
     const svo::tree tree(scene);
     const svo::irradiance lighting(scene,side);
-    require(tree.side() <= 128);
     require(nl_validate(field.data(),field.size()) && lighting.field_crc32() == svo::chunk_stream::crc32(field));
     NLHeader h;
     std::memcpy(&h,field.data(),sizeof h);
     require(lighting.field_version() == h.version && lighting.layers() == h.layers);
     std::vector<float> gains(h.layers,1.f);
-    if (argc > 3) {
-        require(argc-3 == int(h.layers));
+    const bool reference = argc >= 5 && std::string(argv[3]) == "--reference";
+    const int first = reference ? 5 : 3;
+    if (argc > first) {
+        require(argc-first == int(h.layers));
         for (unsigned k=0;k<h.layers;k++) {
-            const std::string text(argv[3+k]);
+            const std::string text(argv[first+k]);
             std::size_t end{};
             gains[k]=std::stof(text,&end);
             require(end == text.size() && std::isfinite(gains[k]) && gains[k]>=0 && gains[k]<=3);
         }
     }
+    if (reference) {
+        compare(tree, lighting, field, h, read(argv[4]), gains);
+        return 0;
+    }
+    require(tree.side() <= 128);
     const auto origin = tree.origin();
     std::uint32_t seen = 0, sampled = 0;
     float worst = 0;

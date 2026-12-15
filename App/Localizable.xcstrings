@@ -1,6 +1,13 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Comparing samples…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Comparing samples…"}},"ja":{"stringUnit":{"state":"needs_review","value":"サンプルを比較中…"}}}},
+    "Compare Samples…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Compare Samples…"}},"ja":{"stringUnit":{"state":"needs_review","value":"サンプルを比較…"}}}},
+    "Choose the full .f32 reference from the same static lighting project.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Choose the full .f32 reference from the same static lighting project."}},"ja":{"stringUnit":{"state":"needs_review","value":"同じ静的ライティングプロジェクトの全サンプルを含む参照ファイル（.f32）を選択します。"}}}},
+    "Matched receivers": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Matched receivers"}},"ja":{"stringUnit":{"state":"needs_review","value":"対応した受光点"}}}},
+    "Field RMS": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Field RMS"}},"ja":{"stringUnit":{"state":"needs_review","value":"フィールドのRMS誤差"}}}},
+    "Voxel RMS": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Voxel RMS"}},"ja":{"stringUnit":{"state":"needs_review","value":"ボクセルのRMS誤差"}}}},
+    "Both errors use the same matched validation samples. Lighting.json includes the coverage and errors.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Both errors use the same matched validation samples. Lighting.json includes the coverage and errors."}},"ja":{"stringUnit":{"state":"needs_review","value":"どちらの誤差も、対応した同じ検証用サンプルから算出しています。カバー率と誤差は Lighting.json に保存されます。"}}}},
     "Sample Light Field…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Sample Light Field…"}},"ja":{"stringUnit":{"state":"needs_review","value":"ライトフィールドをサンプリング…"}}}},
     "Sample Light Field": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Sample Light Field"}},"ja":{"stringUnit":{"state":"needs_review","value":"ライトフィールドをサンプリング"}}}},
     "Choose Field…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Choose Field…"}},"ja":{"stringUnit":{"state":"needs_review","value":"フィールドを選択…"}}}},

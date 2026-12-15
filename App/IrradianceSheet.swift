@@ -6,6 +6,8 @@ struct IrradianceSheet: View {
     let project: Project
     @Environment(\.dismiss) private var dismiss
     @State private var choosing = false
+    @State private var referenceMode = false
+    @State private var referenceName = ""
     @State private var field: VoxelLightField?
     @State private var name = ""
     @State private var gains = [Float]()
@@ -23,7 +25,7 @@ struct IrradianceSheet: View {
             HStack {
                 Text("Sample Light Field").font(.title2.bold())
                 Spacer()
-                Button("Choose Field…", systemImage: "folder") { choosing = true }
+                Button("Choose Field…", systemImage: "folder") { referenceMode = false; choosing = true }
                     .disabled(worker != nil)
             }
             HStack(alignment: .top, spacing: 20) {
@@ -37,7 +39,7 @@ struct IrradianceSheet: View {
                         Image(systemName: "cube.transparent").font(.system(size: 60)).foregroundStyle(.white.opacity(0.65))
                     }
                     if worker != nil {
-                        ProgressView(saving ? "Writing files…" : "Sampling cells…")
+                        ProgressView(saving ? "Writing files…" : referenceMode ? "Comparing samples…" : "Sampling cells…")
                             .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
                     }
                 }
@@ -73,6 +75,9 @@ struct IrradianceSheet: View {
             }
             Text("The preview compresses brightness for display. The saved file keeps linear RGB values and marks cells outside the field.")
                 .fixedSize(horizontal: false, vertical: true).font(.callout).foregroundStyle(.secondary)
+            if let result, result.report.fieldVersion < 3 {
+                comparisonPanel(result.report.comparison)
+            }
             if let issue {
                 Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                     .fixedSize(horizontal: false, vertical: true)
@@ -90,9 +95,64 @@ struct IrradianceSheet: View {
         .frame(width: 620).padding(22)
         .interactiveDismissDisabled(saving)
         .onDisappear { worker?.cancel() }
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType(filenameExtension: "nlight") ?? .data]) { selection in
-            do { sample(try selection.get()) }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [UTType(filenameExtension: referenceMode ? "f32" : "nlight") ?? .data]) { selection in
+            do {
+                let url = try selection.get()
+                if referenceMode { compare(url) } else { sample(url) }
+            }
             catch { issue = error.localizedDescription }
+        }
+    }
+
+    private func comparisonPanel(_ check: VoxelIrradiance.Comparison?) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Button("Compare Samples…", systemImage: "chart.bar") {
+                        referenceMode = true
+                        choosing = true
+                    }.disabled(worker != nil)
+                    if check != nil {
+                        Text(verbatim: referenceName).lineLimit(1).truncationMode(.middle)
+                    } else {
+                        Text("Choose the full .f32 reference from the same static lighting project.")
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let check {
+                    HStack(spacing: 22) {
+                        LabeledContent("Matched receivers", value: "\(check.matched) / \(check.heldOut)")
+                        LabeledContent("Field RMS", value: check.field.rmsRGBDistance.formatted(.number.precision(.significantDigits(1...4))))
+                        LabeledContent("Voxel RMS", value: check.voxel.rmsRGBDistance.formatted(.number.precision(.significantDigits(1...4))))
+                    }.monospacedDigit()
+                    Text("Both errors use the same matched validation samples. Lighting.json includes the coverage and errors.")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }.font(.callout)
+    }
+
+    private func compare(_ url: URL) {
+        guard worker == nil, let current = result else { return }
+        issue = nil
+        saved = nil
+        worker = Task {
+            defer { worker = nil }
+            do {
+                let task = Task.detached(priority: .userInitiated) {
+                    let accessed = url.startAccessingSecurityScopedResource()
+                    defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                    return try current.comparing(to: url)
+                }
+                let checked = try await withTaskCancellationHandler {
+                    try await task.value
+                } onCancel: { task.cancel() }
+                try Task.checkCancellation()
+                result = checked
+                referenceName = url.lastPathComponent
+            } catch {
+                if !Task.isCancelled { issue = error.localizedDescription }
+            }
         }
     }
 
@@ -132,6 +192,7 @@ struct IrradianceSheet: View {
 
     private func sample(_ url: URL?) {
         guard worker == nil else { return }
+        referenceMode = false
         invalidate()
         if url != nil {
             field = nil

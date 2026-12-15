@@ -55,7 +55,7 @@ public enum Engine {
       svo-bake inspect <log.svoedits> [--json]
       svo-bake bake <scene.gltf|scene.obj|source.svoproject> [--cell-cm 2] [--fit] --out file.svo
       svo-bake inspect <file.svo> [--json]
-      svo-bake irradiance <file.svo|source.svoproject> --field <file.nlight> [--gains 1,0.5,...] --out <new-folder> [--json]
+      svo-bake irradiance <file.svo|source.svoproject> --field <file.nlight> [--gains 1,0.5,...] [--reference samples.f32] --out <new-folder> [--json]
       svo-bake compare [scene.obj|scene.gltf|sample.svoproject] [--cell-cm 2] [--fit] [--width 128] [--refine] [--json]
       Compare views: repeat --view +x, -x, +y, -y, +z, -z, axes (all six), ortho:dx,dy,dz or
       persp:eyeX,eyeY,eyeZ,targetX,targetY,targetZ,fovDegrees in scaled world metres. Without --view,
