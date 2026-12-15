@@ -12,7 +12,8 @@ let package = Package(
         .executable(name: "svo-bake", targets: ["CommandLineTool"])
     ],
     targets: [
-        .target(name: "StudioKit", dependencies: ["CompanionFormat"], path: "Sources/Kit"),
+        .systemLibrary(name: "CNeuralLight", path: "Sources/CNeuralLight"),
+        .target(name: "StudioKit", dependencies: ["CompanionFormat", "CNeuralLight"], path: "Sources/Kit"),
         .executableTarget(name: "CommandLineTool", dependencies: ["StudioKit"], path: "Sources/CLI"),
         .testTarget(name: "KitTests", dependencies: ["StudioKit", "CompanionFormat"], path: "Tests/KitTests"),
         // The iPhone companions. CompanionFormat holds the capture bundle types and must not import StudioKit.

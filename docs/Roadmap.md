@@ -12,4 +12,4 @@ These are targets for continued development. A passing demo covers only the incl
 
 1. Done. The [triangle comparison](Engine.md#other-views) supports six axes, custom orthographic directions and perspective cameras, including partitioned meshes with CPU refinement.
 2. Done: the multi-subtree cache `svo::paged_tree` is measured against the single-subtree reader in the [engine guide](Engine.md#file-backed-runtime). It helps coherent rays, slab scans and surface walks; uniform random lookups gain only once the budget holds most of the scene. The table-driven CRC preserves the version 2 checksum. End-to-end timings on miss-heavy patterns remain to be repeated.
-3. Compare the [leaf compression experiments](Benchmarks.md#leaf-attributes-and-checksums) against a real scene and evaluate irradiance import.
+3. Compare the [leaf compression experiments](Benchmarks.md#leaf-attributes-and-checksums) against a real scene. [Irradiance export](Irradiance.md) supports a static field. Validate it on a shared scene against traced lighting before adding animated states.

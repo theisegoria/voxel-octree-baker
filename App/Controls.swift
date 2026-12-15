@@ -12,6 +12,7 @@ struct Controls: View {
     let exportPair: () -> Void
     let exportStream: () -> Void
     let exportRecipe: () -> Void
+    @State private var lighting = false
     @Environment(\.undoManager) private var undo
     var body: some View {
         VStack(spacing: 0) {
@@ -72,6 +73,9 @@ struct Controls: View {
                     Text("Writes the optional version 2 layout with a version for every chunk. Older readers need the normal export.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
+                    Button("Sample Light Field…", systemImage: "lightbulb") { lighting = true }
+                        .disabled(!canExport)
+                        .sheet(isPresented: $lighting) { IrradianceSheet(project: document.project) }
                     Label("." + Engine.outputExtension, systemImage: "doc").font(.system(.caption, design: .monospaced))
                 }.padding(18)
             }

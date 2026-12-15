@@ -19,9 +19,11 @@ fileGroups:
   - App/Info.plist
   - Resources/IconArtwork/README.md
   - Tests/Runtime
+  - Sources/CNeuralLight
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    SWIFT_INCLUDE_PATHS: '"$(SRCROOT)/Sources/CNeuralLight"'
     ARCHS: arm64
     MACOSX_DEPLOYMENT_TARGET: "27.0"
     CODE_SIGN_IDENTITY: "-"

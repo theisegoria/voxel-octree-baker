@@ -140,6 +140,25 @@ struct Octree: Sendable {
         self.cell = cell
     }
 
+    /// Walk each occupied cell exactly once, carrying the physical attribute
+    /// index through chunk boundaries. A validated tree is at most ten levels deep.
+    func visitLeaves(_ visit: (Int, Int) throws -> Void) rethrows {
+        try bytes.withUnsafeBytes { raw in
+            func walk(_ node: Int, _ prefix: Int, _ level: Int) throws {
+                let offset = 128 + node * 8
+                let mask = raw[offset]
+                var index = Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset + 4, as: UInt32.self)))
+                for child in 0..<8 where mask & (1 << child) != 0 {
+                    let key = (prefix << 3) | child
+                    if level == depth - 1 { try visit(key, index) }
+                    else { try walk(index, key, level + 1) }
+                    index += 1
+                }
+            }
+            try walk(0, 0, 0)
+        }
+    }
+
     /// Pass just the leaf byte span. The node and chunk tables are immutable.
     func copyingAttributes(_ update: (UnsafeMutableRawBufferPointer) throws -> Void) rethrows -> Self {
         var copy = self
@@ -199,22 +218,32 @@ struct Octree: Sendable {
         return nil
     }
 
-    func render(width: Int) -> Data {
-        var data = Data("P6\n\(width) \(width)\n255\n".utf8)
+    /// The regular render and lighting diagnostic use identical camera rays.
+    func traceImage(width: Int, row: () throws -> Void,
+                    pixel: (Int, Int, (offset: Int, distance: Float)?) -> Void) rethrows {
         let side = Float(1 << depth)
         let forward = simd_normalize(V3(-0.45,-0.34,-1))
         let right = simd_normalize(simd_cross(forward,V3(0,1,0)))
         let up = simd_cross(right,forward)
         for y in 0..<width {
+            try row()
             for x in 0..<width {
                 let u = (Float(x) + 0.5) / Float(width) - 0.5
                 let v = 0.5 - (Float(y) + 0.5) / Float(width)
                 let origin = V3(repeating: side * 0.5) + (right * u + up * v) * (1.58 * side) - forward * (2 * side)
-                if let hit = cast(from: origin, direction: forward) {
-                    let shade = min(1, max(0.35, 1.48 - hit.distance / (3.5 * side)))
-                    for k in 0..<3 { data.append(UInt8(Float(bytes[hit.offset + k]) * shade)) }
-                } else { data.append(contentsOf: [22,29,40]) }
+                pixel(x,y,cast(from: origin, direction: forward))
             }
+        }
+    }
+
+    func render(width: Int) -> Data {
+        var data = Data("P6\n\(width) \(width)\n255\n".utf8)
+        let side = Float(1 << depth)
+        traceImage(width: width, row: {}) { _,_,hit in
+            if let hit {
+                let shade = min(1, max(0.35, 1.48 - hit.distance / (3.5 * side)))
+                for k in 0..<3 { data.append(UInt8(Float(bytes[hit.offset + k]) * shade)) }
+            } else { data.append(contentsOf: [22,29,40]) }
         }
         return data
     }

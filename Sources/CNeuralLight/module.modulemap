@@ -1,0 +1,4 @@
+module CNeuralLight {
+    header "nlight_decoder.h"
+    export *
+}

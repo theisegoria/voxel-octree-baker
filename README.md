@@ -20,6 +20,10 @@ Choose **Inspector → Compare Views…** to [compare triangle and voxel hits](d
 
 For a portable mesh recipe, choose **File → Import Portable Recipe…** and try [Cube.svobake](Examples/Cube.svobake). Save the new editable project, enable **Partitioned bake**, then use **Inspector → Export Portable Recipe…** with the original [Cube.obj](Examples/Cube.obj). Keep the recipe and mesh together when moving them. [Recipe guide](docs/SVO_FORMAT.md#portable-scene-recipes)
 
+## Light a voxel scene
+
+Choose **Inspector → Sample Light Field…** to preview a [Neural Light field](docs/Irradiance.md) on occupied voxels, change layer gains and save a paired tree and HDR light file. The C++ reader uses the same attribute index as ray hits.
+
 ## Solid interiors and edits
 
 Open [StrokeReview.svoproject](Examples/StrokeReview.svoproject) and choose **Inspector → Review Solid Edits…**. The first cut removes 624 cells. An identical second cut removes none. Move the addition between them to see the second cut remove the restored material. **Apply** records one undo step. **Save JSON…** writes the [per-stroke report](docs/SVO_FORMAT.md#review-solid-edits) for the current draft.

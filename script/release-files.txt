@@ -41,14 +41,17 @@ Runtime/studiolink.h
 Runtime/svo.hpp
 Runtime/svo_cast.metal
 Runtime/svo_chunks.hpp
+Runtime/svo_irradiance.hpp
 Runtime/svo_refine.hpp
 Runtime/svo_removed.hpp
 Runtime/svo_stream.hpp
+Sources/CNeuralLight/nlight_decoder.h
 THIRD_PARTY_NOTICES.md
 Tests/Runtime/check.cpp
 Tests/Runtime/check_removed.sh
 Tests/Runtime/chunks.cpp
 Tests/Runtime/crc.cpp
+Tests/Runtime/irradiance.cpp
 Tests/Runtime/leaves.cpp
 Tests/Runtime/paged.cpp
 Tests/Runtime/refine.cpp
@@ -57,6 +60,7 @@ Tests/Runtime/solid.cpp
 Tests/Runtime/stream.cpp
 docs/Benchmarks.md
 docs/Engine.md
+docs/Irradiance.md
 docs/Release.md
 docs/Roadmap.md
 docs/STUDIOLINK.md
