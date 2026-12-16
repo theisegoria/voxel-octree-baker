@@ -61,7 +61,7 @@ public struct RefinedScene: Sendable {
             vertices.reserveCapacity(faces.count*9)
             for triangle in faces {
                 for point in [triangle.a,triangle.b,triangle.c] {
-                    let v = (point*scale-origin)/cell
+                    let v = V3(GridFrame.point(point,scale:scale,origin:origin,cell:cell))
                     vertices.append(v.x.bitPattern)
                     vertices.append(v.y.bitPattern)
                     vertices.append(v.z.bitPattern)

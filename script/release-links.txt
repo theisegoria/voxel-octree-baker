@@ -3,6 +3,7 @@ README.md VoxelOctreeBaker.xcodeproj
 THIRD_PARTY_NOTICES.md Resources/IconArtwork/README.md
 docs/Benchmarks.md Sources/Kit/BenchMeasurements.swift
 docs/Benchmarks.md Sources/Kit/StudioBench.swift
+docs/Benchmarks.md script/test_geometry.py
 docs/Engine.md Tests/KitTests/PartitionedTests.swift
 docs/Engine.md Tests/KitTests/RefinementTests.swift
 docs/Engine.md Tests/KitTests/ViewComparisonTests.swift

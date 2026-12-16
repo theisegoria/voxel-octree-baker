@@ -32,6 +32,7 @@ Examples/Hollow.terrainproject
 Examples/Knob.i16
 Examples/Sample.svoproject
 Examples/StrokeReview.svoproject
+Examples/Weave.gltf
 Examples/receiver.c
 LICENSE
 NOTICE

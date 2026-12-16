@@ -13,6 +13,7 @@ struct Controls: View {
     let exportStream: () -> Void
     let exportRecipe: () -> Void
     @State private var lighting = false
+    @State private var coverage = false
     @Environment(\.undoManager) private var undo
     var body: some View {
         VStack(spacing: 0) {
@@ -56,6 +57,16 @@ struct Controls: View {
                         .disabled(!canExport)
                     Text("Check the six axes and camera angle against the original triangles.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    Button("Inspect Surface Coverage…",systemImage:"viewfinder",action:{ coverage = true })
+                        .disabled(!canExport || document.project.solid == true || document.project.edits?.isEmpty == false)
+                        .sheet(isPresented:$coverage) { SurfaceCoverageSheet(project:document.project) }
+                    Group {
+                        if document.project.solid == true || document.project.edits?.isEmpty == false {
+                            Text("Use the original mesh with solid interiors off and no volume edits.")
+                        } else {
+                            Text("Check every cell against the source mesh, including hidden surfaces.")
+                        }
+                    }.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     Divider()
                     Text("Export").font(.headline)
                     if Engine.recipeMeshExtension(document.project) != nil {

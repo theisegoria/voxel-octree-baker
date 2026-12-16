@@ -61,30 +61,34 @@ struct DepthComparison {
         return result
     }
 
-    /// The original comparison: a square grid of +Z rays against a projected Float32 triangle raster.
+    /// A square grid of +Z rays against an independently projected triangle
+    /// raster. Keep the projection in Double through the barycentric test.
     private static func positiveZ(tree: Octree, source: [Triangle], scale: Float, width: Int,
                                   precise: RefinedScene?) throws -> [String:Any] {
-        let side = Float(1 << tree.depth)
-        let step = side / Float(width)
-        var reference = [Float](repeating:.infinity,count:width * width)
-        func projected(_ p: V3) -> V3 {
-            let q = (p * scale - tree.origin) / tree.cell
-            return V3(q.x / step - 0.5,q.y / step - 0.5,q.z)
+        typealias D = SIMD3<Double>
+        let side = Double(1 << tree.depth)
+        let step = side / Double(width)
+        var reference = [Double](repeating:.infinity,count:width * width)
+        func projected(_ p: V3) -> D {
+            let q = GridFrame.point(p,scale:scale,origin:tree.origin,cell:tree.cell)
+            return D(q.x / step - 0.5,q.y / step - 0.5,q.z)
         }
         for face in source {
             let a = projected(face.a), b = projected(face.b), c = projected(face.c)
             let ab = b - a, ac = c - a
             let det = ab.x * ac.y - ab.y * ac.x
-            guard abs(det) > 1e-10 else { continue }
-            let minX = max(0,Int(ceil(min(a.x,b.x,c.x)))), maxX = min(width-1,Int(floor(max(a.x,b.x,c.x))))
-            let minY = max(0,Int(ceil(min(a.y,b.y,c.y)))), maxY = min(width-1,Int(floor(max(a.y,b.y,c.y))))
+            let ulen = sqrt(ab.x*ab.x+ab.y*ab.y+(ab.z/step)*(ab.z/step))
+            let vlen = sqrt(ac.x*ac.x+ac.y*ac.y+(ac.z/step)*(ac.z/step))
+            guard abs(det) > 1e-12 * ulen * vlen else { continue }
+            let minX = max(0,Int(floor(min(a.x,b.x,c.x)))), maxX = min(width-1,Int(ceil(max(a.x,b.x,c.x))))
+            let minY = max(0,Int(floor(min(a.y,b.y,c.y)))), maxY = min(width-1,Int(ceil(max(a.y,b.y,c.y))))
             guard minX <= maxX && minY <= maxY else { continue }
             for y in minY...maxY {
                 for x in minX...maxX {
-                    let dx = Float(x) - a.x, dy = Float(y) - a.y
+                    let dx = Double(x) - a.x, dy = Double(y) - a.y
                     let u = (dx * ac.y - dy * ac.x) / det
                     let v = (dy * ab.x - dx * ab.y) / det
-                    if u >= -1e-6, v >= -1e-6, u + v <= 1.000001 {
+                    if u >= -1e-9, u <= 1+1e-9, v >= -1e-9, u + v <= 1+1e-9 {
                         let i = y * width + x
                         reference[i] = min(reference[i],a.z + ab.z*u + ac.z*v)
                     }
@@ -96,16 +100,16 @@ struct DepthComparison {
         for y in 0..<width {
             try Task.checkCancellation()
             for x in 0..<width {
-                let p = V3((Float(x)+0.5)*step,(Float(y)+0.5)*step,-1)
+                let p = D((Double(x)+0.5)*step,(Double(y)+0.5)*step,-1)
                 let depth = reference[y * width + x]
-                if let hit = tree.cast(from:p,direction:V3(0,0,1)) {
+                if let hit = tree.cast(from:V3(p),direction:V3(0,0,1)) {
                     if depth.isFinite {
                         common += 1
-                        errors.append(abs(hit.distance - 1 - depth) * tree.cell)
+                        errors.append(Float(abs(Double(hit.distance)-1-depth) * Double(tree.cell)))
                     } else { extra += 1 }
                 } else if depth.isFinite { misses += 1 }
                 if let precise {
-                    if let hit = precise.trace(SIMD3<Double>(p),[0,0,1]) {
+                    if let hit = precise.trace(p,[0,0,1]) {
                         if depth.isFinite {
                             let referenceMeters = (Double(depth)+1)*Double(tree.cell)
                             surfaceErrors.append(abs(hit.distanceMeters-referenceMeters))

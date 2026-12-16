@@ -65,6 +65,8 @@ public enum Engine {
       svo-bake inspect <log.svoedits> [--json]
       svo-bake bake <scene.gltf|scene.obj|source.svoproject> [--cell-cm 2] [--fit] --out file.svo
       svo-bake inspect <file.svo> [--json]
+      svo-bake coverage <scene.obj|scene.gltf|source.svoproject> [--cell-cm 2] [--scale N] [--fit]
+                        [--against file.svo | --partitioned --cpu|--gpu] [--json] [--require-pass]
       svo-bake irradiance <file.svo|source.svoproject> --field <file.nlight> [--gains 1,0.5,...] [--reference samples.f32] --out <new-folder> [--json]
       svo-bake compare [scene.obj|scene.gltf|sample.svoproject] [--cell-cm 2] [--fit] [--width 128] [--refine] [--json]
       Compare views: repeat --view +x, -x, +y, -y, +z, -z, axes (all six), ortho:dx,dy,dz or
@@ -588,6 +590,36 @@ public enum Engine {
             guard let count, (1...101).contains(count) else { throw StudioError("Use 1–101 warm samples.") }
             return try format(MetalVoxelizer.profile(arguments.contains("--source") ? .source:.automatic,
                                                      samples:count))
+        case "coverage":
+            try validateFlags(after:2,values:["--against","--cell-cm","--scale"],
+                              switches:["--fit","--cpu","--gpu","--partitioned","--json","--require-pass"])
+            var project = try load(URL(fileURLWithPath:arguments[1]))
+            try applyGridOptions(&project)
+            var snapshot: URL?
+            if arguments.contains("--against") {
+                guard !arguments.contains("--cpu"), !arguments.contains("--gpu"), !arguments.contains("--partitioned") else {
+                    throw StudioError("Choose a saved snapshot or a bake backend for the coverage check.")
+                }
+                snapshot = URL(fileURLWithPath:try value("--against"))
+            }
+            let inspection = try SurfaceCoverage.inspect(project,against:snapshot)
+            let report = inspection.report
+            let json = arguments.contains("--json") ? String(decoding:try inspection.encoded(),as:UTF8.self) : nil
+            if arguments.contains("--require-pass"), !report.passed {
+                throw StudioError("Surface coverage failed. Missing cells: \(report.missingCells). Outside tolerance: \(report.outsideCells).",
+                                  report:json)
+            }
+            if let json { return json }
+            return [
+                "Surface coverage\t\(report.passed ? "PASS" : "FAIL")",
+                "Source triangles\t\(report.triangles)",
+                "Degenerate triangles\t\(report.degenerateTriangles)",
+                "Baked cells\t\(report.bakedCells)",
+                "Matched cells\t\(report.matchedCells)",
+                "Boundary extras\t\(report.boundaryCells)",
+                "Missing cells\t\(report.missingCells)",
+                "Outside tolerance\t\(report.outsideCells)"
+            ].joined(separator:"\n")
         case "refine":
             try validateFlags(after:2,values:["--out","--cell-cm","--scale"],switches:["--fit","--cpu","--partitioned"])
             var project = try load(URL(fileURLWithPath:arguments[1]))

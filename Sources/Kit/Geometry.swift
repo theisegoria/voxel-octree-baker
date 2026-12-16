@@ -63,27 +63,33 @@ struct Triangle {
 /// The three box axes are tested by the candidate bounds. Precompute the
 /// remaining separating-axis intervals once per triangle, in cell coordinates.
 struct BoxTest {
+    typealias D = SIMD3<Double>
     struct Interval {
-        let axis: V3
-        let low: Float
-        let high: Float
+        let axis: D
+        let low, high: Double
     }
     let intervals: [Interval]
-    init(_ a: V3, _ b: V3, _ c: V3) {
-        var axes = [simd_cross(b-a,c-a)]
-        for edge in [b-a,c-b,a-c] {
-            axes += [V3(0,edge.z,-edge.y), V3(-edge.z,0,edge.x), V3(edge.y,-edge.x,0)]
-        }
-        intervals = axes.compactMap { axis in
-            if simd_length_squared(axis) == 0 { return nil }
+    init(_ a: D, _ b: D, _ c: D) {
+        var planes = [Interval]()
+        planes.reserveCapacity(10)
+        func add(_ axis: D) {
+            if simd_length_squared(axis) == 0 { return }
             let radius = (abs(axis.x) + abs(axis.y) + abs(axis.z)) * 0.50005
             let u = simd_dot(axis,a), v = simd_dot(axis,b), w = simd_dot(axis,c)
-            return Interval(axis: axis, low: min(u,v,w) - radius, high: max(u,v,w) + radius)
+            planes.append(Interval(axis:axis,low:min(u,v,w)-radius,high:max(u,v,w)+radius))
         }
+        add(simd_cross(b-a,c-a))
+        for edge in [b-a,c-b,a-c] {
+            add(D(0,edge.z,-edge.y))
+            add(D(-edge.z,0,edge.x))
+            add(D(edge.y,-edge.x,0))
+        }
+        intervals = planes
     }
     func intersects(_ center: V3) -> Bool {
+        let point = D(center)
         for test in intervals {
-            let p = simd_dot(center, test.axis)
+            let p = simd_dot(point,test.axis)
             if p < test.low || p > test.high { return false }
         }
         return true
@@ -111,6 +117,12 @@ struct Surface {
 /// Grid placement and per-triangle candidate bounds. The single-pass and
 /// partitioned bakers share this arithmetic so their cells agree bit for bit.
 struct GridFrame {
+    typealias D = SIMD3<Double>
+    struct Footprint {
+        let xs, ys, zs: ClosedRange<Int>
+        let a, b, c, normal: D
+        var count: Int { xs.count * ys.count * zs.count }
+    }
     struct Candidate {
         let xs: ClosedRange<Int>
         let ys: ClosedRange<Int>
@@ -150,22 +162,35 @@ struct GridFrame {
         self.scale = scale
     }
 
-    /// Nil for a degenerate triangle, which contributes no cells and no budget.
-    func candidate(_ tri: Triangle) -> Candidate? {
+    /// Work relative to the actual serialized grid. At the far end of a
+    /// 1,024-cell grid, a Float projection error can exceed the conservative
+    /// padding. Promote *before* applying scale and subtracting the origin.
+    static func point(_ p: V3, scale: Float, origin: V3, cell: Float) -> D {
+        (D(p)*Double(scale)-D(origin))/Double(cell)
+    }
+
+    /// The two partition binning passes need no plane arrays or materials.
+    /// A degenerate triangle contributes neither cells nor candidate budget.
+    func footprint(_ tri: Triangle) -> Footprint? {
         let maxCoord = maxCoord
-        let a = (tri.a * scale - base) / cell
-        let b = (tri.b * scale - base) / cell
-        let c = (tri.c * scale - base) / cell
+        let a = Self.point(tri.a,scale:scale,origin:base,cell:cell)
+        let b = Self.point(tri.b,scale:scale,origin:base,cell:cell)
+        let c = Self.point(tri.c,scale:scale,origin:base,cell:cell)
         let n = simd_cross(b-a,c-a)
         if simd_length_squared(n) < 1e-16 { return nil }
-        let minCorner = simd_min(a,simd_min(b,c)) - V3(repeating: 0.00005)
-        let maxCorner = simd_max(a,simd_max(b,c)) + V3(repeating: 0.00005)
+        let minCorner = simd_min(a,simd_min(b,c)) - D(repeating:0.00005)
+        let maxCorner = simd_max(a,simd_max(b,c)) + D(repeating:0.00005)
         func bounds(_ k: Int) -> ClosedRange<Int> {
             let l = min(maxCoord,max(0,Int(floor(minCorner[k]))))
             return l...min(maxCoord,max(l,Int(floor(maxCorner[k]))))
         }
-        return Candidate(xs: bounds(0), ys: bounds(1), zs: bounds(2), test: BoxTest(a,b,c),
-                         sample: Surface(color: tri.color, normal: simd_normalize(n)))
+        return Footprint(xs:bounds(0),ys:bounds(1),zs:bounds(2),a:a,b:b,c:c,normal:n)
+    }
+
+    func candidate(_ tri: Triangle) -> Candidate? {
+        guard let f = footprint(tri) else { return nil }
+        return Candidate(xs:f.xs,ys:f.ys,zs:f.zs,test:BoxTest(f.a,f.b,f.c),
+                         sample:Surface(color:tri.color,normal:V3(simd_normalize(f.normal))))
     }
 }
 

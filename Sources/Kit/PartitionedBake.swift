@@ -465,7 +465,7 @@ enum PartitionedBake {
         var candidates = 0, references = 0
         for (index, tri) in source.enumerated() {
             if index % 256 == 0 { try Task.checkCancellation() }
-            guard let item = frame.candidate(tri) else { continue }
+            guard let item = frame.footprint(tri) else { continue }
             candidates += item.count
             guard candidates <= candidateLimit else {
                 throw StudioError("Triangle bounds exceed the partitioned bake budget. Use larger cells or split the scene.")
@@ -482,7 +482,7 @@ enum PartitionedBake {
         var bins = [UInt32](repeating: 0, count: references), cursor = starts
         for (index, tri) in source.enumerated() {
             if index % 256 == 0 { try Task.checkCancellation() }
-            guard let item = frame.candidate(tri) else { continue }
+            guard let item = frame.footprint(tri) else { continue }
             for z in blocks(item.zs) { for y in blocks(item.ys) { for x in blocks(item.xs) {
                 let block = Grid.morton(x, y, z)
                 bins[cursor[block]] = UInt32(index)

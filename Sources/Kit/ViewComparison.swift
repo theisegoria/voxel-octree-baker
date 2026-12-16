@@ -176,7 +176,7 @@ enum ViewComparison {
                     precise: RefinedScene?) throws -> [String:Any] {
         // Grid coordinates use the same Float arithmetic as the original comparison.
         let faces = source.map { face -> (D3, D3, D3) in
-            func grid(_ p: V3) -> D3 { D3((p * scale - tree.origin) / tree.cell) }
+            func grid(_ p: V3) -> D3 { GridFrame.point(p,scale:scale,origin:tree.origin,cell:tree.cell) }
             let a = grid(face.a)
             return (a, grid(face.b) - a, grid(face.c) - a)
         }

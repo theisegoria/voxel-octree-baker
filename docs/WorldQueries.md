@@ -83,7 +83,7 @@ build/world scene.svo scene-v2.svo --stress
 
 ### Additional local geometry
 
-The following meshes were checked locally. They are separate from the bundled fixtures. The S-11 tests used rest geometry by [FaceNinja](https://faceninja.net/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), scaled 10× with skinning, textures and blend shapes omitted.
+The following local snapshots predate the [surface precision update](Benchmarks.md#complex-surface-coverage). Their occupied counts identify the exact inputs to this query study. The S-11 tests used rest geometry by [FaceNinja](https://faceninja.net/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), scaled 10× with skinning, textures and blend shapes omitted.
 
 | Mesh | Cell edge (cm) | Occupied boxes | Hits | Isolated thin probes |
 |---|---:|---:|---:|---:|

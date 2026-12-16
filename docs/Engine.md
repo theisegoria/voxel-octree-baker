@@ -113,6 +113,32 @@ Coherent rays, scans and walks gain the most. Camera rays on the shell took 38 t
 
 Empty-space skipping on the shell cut 14,777,367 ray lookups to 389,392. Camera rays took 17 ms instead of 40 ms, and scattered rays took 38 ms instead of 100 ms. On the solid, lookups fell from 314,275 to 148,407. The grid step count is unchanged.
 
+## Surface coverage
+
+Use **Inspector → Inspect Surface Coverage…** with an editable source mesh. The inspector checks the full-resolution surface, including enclosed sheets and the backs of folds. **Check Octree…** compares the original mesh with a saved v1 or v2 file. **Current Bake** returns to the current settings. Change projection to look along X, Y or Z. Click to pin a column, move with the arrow keys or step through suspect columns with **Previous defect** and **Next defect**. The inspector reports a grid address and the centre in metres.
+
+```sh
+mkdir -p build
+svo-bake bake Examples/Cube.obj --cell-cm 1 --partitioned --out build/cube.svo
+svo-bake coverage Examples/Cube.obj --cell-cm 1 --against build/cube.svo --json --require-pass
+svo-bake coverage Examples/Cube.obj --cell-cm 1 --partitioned --gpu
+```
+
+Use the same scale, cell size and Fit setting that produced the saved file. The check rejects a different origin, cell size or tree depth. The grid alone cannot identify the mesh. Two meshes can occupy the same bounds, which makes it possible to compare an earlier bake to a revised source. Leave solid interiors and volume edits off. A filled interior would count as additional surface cells.
+
+The baker tests separating axes. The coverage check instead clips each triangle into slabs and marks every intersected cell, including shared boundaries. Both use the source positions and the grid stored in the file. A tolerance of 10⁻⁹ cells settles rounding at exact contacts. Degenerate triangles are counted and skipped. Each nonempty cell belongs to one category.
+
+| Category | Meaning |
+|---|---|
+| Matched | Both the reference and the bake include this cell. |
+| Missing | The triangle touches the cell and the bake omits it. |
+| Boundary extra | Only the bake includes the cell. Expanding each side of the reference box by 0.00025 cell widths reaches a triangle. |
+| Outside tolerance | The baked cell misses even the expanded reference. |
+
+The report counts every cell once. A projection shows one cell per column, prioritising missing cells, then outside cells, boundary extras and matches. Ties select the highest coordinate on the viewing axis. One visible marker can represent several defects. JSON includes up to 16 example addresses for each failing category. With `--require-pass`, any missing or outside cell makes the command exit unsuccessfully. Combine it with `--json` to keep the report on standard output. A bad input produces a diagnostic on standard error.
+
+The reference processes up to 32 Z layers at a time. For a 1024³ grid the bit masks take 16 MiB and the three projections take 6 MiB. Source triangles, layer ranges and the validated tree need separate storage. A v2 check expands the file in memory. This is a geometry check. It does not verify materials, normals or watertightness.
+
 ## Reference depth comparison
 
 `svo-bake compare` traces a square grid of positive-Z rays through the baked tree and separately projects the source triangles onto the same sample positions. Include a source OBJ, embedded glTF or project path to replace the default scene. Use the same `--cell-cm` and `--fit` options as the bake, or pass a saved project to reproduce its grid settings. The 64 × 64 aqueduct run matched 1,152 occupied samples, missed zero triangle samples and included 165 additional voxel hits. Those additional hits include the conservative shell. Mean absolute depth error on shared hits was 1.53 cm and the 95th percentile was 2.00 cm.
@@ -161,11 +187,13 @@ cmp build/reference.svo build/metal.svo
 SVO_EXTENDED_METAL=1 swift test -c release -j 3 --no-parallel --filter MetalBakeTests
 ```
 
-The CPU computes the triangle bounds and separating-axis intervals once. A Metal threadgroup examines up to 256 candidate centres. Each cell owns one output slot containing a Morton key, a rejection sentinel or a request to recheck a projection close to an interval limit. A batch holds at most 1,048,576 candidates and 8,192 triangle segments. CPU arbitration at the boundary avoids differences from dot-product contraction. The CPU assigns colours and normals in source order so the last overlapping triangle wins. Solid filling, edits, sorting and encoding still run on the CPU. Comparison JSON reports the path and candidate counts without changing canonical SVOB bytes.
+The CPU promotes source coordinates to double precision before applying scale, subtracting the stored origin and dividing by cell size. It computes bounds and separating-axis intervals with a conservative margin of 0.00005 cell widths. Earlier versions could round a triangle past this margin on a 1024³ grid. Rebuilding a mesh near such a boundary can change occupied cells or normal bytes. The file layout is unchanged.
+
+A Metal threadgroup examines up to 256 candidate centres against single-precision copies of the intervals. Each cell owns one output slot containing a Morton key, a rejection sentinel or a request to recheck a projection close to an interval limit. The CPU resolves those requests with the original double-precision intervals. A batch holds at most 1,048,576 candidates and 8,192 triangle segments. The CPU assigns colours and normals in source order so the last overlapping triangle wins. Solid filling, edits, sorting and encoding still run on the CPU.
 
 The Xcode kit build compiles the coverage kernel once and embeds the resulting Metal library into each binary. The app, its nested tool and a standalone copy of that tool all use the same code. No adjacent file is needed for coverage. The compiler uses `-fmetal-math-mode=safe`, matching the runtime source compiler's `.safe` option. Both keep the normal default single-precision math functions. SwiftPM compiles the same source on demand. See the [startup comparison](Benchmarks.md#first-use-of-metal) for the separate first-use cost. `compare --gpu --json` reports the selected path in `metal_library`.
 
-The extended Release test on an Apple M5 checked 1,000 seeded scenes with coincident and reversed faces. Across 3,057,564 candidates and 326,452 occupied cells, 27 candidates required a CPU recheck. Every occupied key and every output byte matched. A separate test crosses a batch boundary inside a single large triangle.
+The extended Release test on an Apple M5 checked 1,000 seeded scenes with coincident and reversed faces. With the double-precision intervals, 27 of 3,057,564 candidates required a CPU recheck. All 326,451 occupied keys and every output byte matched. A separate test crosses a batch boundary inside a single large triangle.
 
 | Fixture | Occupied cells | CPU median | Metal median |
 | --- | ---: | ---: | ---: |
@@ -573,7 +601,7 @@ A separate local check used a 257 × 257 combined Terrain 1.3 scene after 24 wat
 "$out/check" "$out/Terrain/Scene.svo" "$out/Terrain/Scene.svorefine" camera
 ```
 
-The existing projected Float32 triangle raster remains the reference for both sets of +Z depths. The original comparison fields still report raw voxel results. The additional fields begin with `refined_`. The p95 rank is floor(0.95 × (matched count − 1)), with absolute depth errors in metres. Neither path missed a reference hit on these grids.
+The +Z reference projects triangles in double precision for both sets of depths. The original comparison fields still report raw voxel results. The additional fields begin with `refined_`. The p95 rank is floor(0.95 × (matched count − 1)), with absolute depth errors in metres. Neither path missed a reference hit on these grids.
 
 | Grid | Shared hits | Conservative extras | Conservative p95 | Refined extras | Refined p95 |
 |---|---:|---:|---:|---:|---:|

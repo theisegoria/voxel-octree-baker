@@ -52,6 +52,7 @@ func execute() throws -> String {
 
 do { print(try execute()) }
 catch {
+    if let report = (error as? StudioError)?.report { print(report) }
     FileHandle.standardError.write(Data(("\(Studio.cli): \(error.localizedDescription)\n").utf8))
     exit(1)
 }

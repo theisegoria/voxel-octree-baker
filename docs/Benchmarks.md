@@ -133,6 +133,34 @@ One Apple silicon Mac ran three pairs of Release CLI processes per mesh, alterna
 
 The S-11 measurement used a local adaptation of [FaceNinja](https://faceninja.net/) geometry under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The OBJ omitted textures, skinning and expressions. These six sources already contained triangles. Separate tests compare a concave outline with an independently triangulated reference across all starting vertices, windings and plane orientations.
 
+## Complex surface coverage
+
+Run the [geometry test](../script/test_geometry.py) from a source checkout with Python 3, a C++20 compiler and a Release CLI. The script generates original triangulated OBJ files in a temporary directory. The app and CLI require no Python setup.
+
+```sh
+swift build -j 3 -c release --product svo-bake
+python3 script/test_geometry.py --large --metal > geometry.json
+```
+
+Omit `--metal` to run just the CPU and two coverage checks. Omit `--large` to skip the high-resolution Weave. Each surface is baked to a v1 file. A stand-alone C++ program walks the node table, clips each source triangle to grid slabs and marks cells in sparse tiles. It uses neither the production reader nor the intersection code. The script compares the counts with the [native coverage check](Engine.md#surface-coverage) and fails on missing or out-of-tolerance cells. The Metal option also compares each complete file by SHA-256.
+
+| Mesh | Triangles | Cell edge (cm) | Reference cells | Missing before | Missing after | Boundary extras after |
+|---|---:|---:|---:|---:|---:|---:|
+| Corner, centroid on a grid vertex | 70,001 | 6.25 | 2,588,560 | 321 | 0 | 316 |
+| Near, one vertex nudged by 1/16,384 cell | 70,001 | 6.25 | 2,522,686 | 97 | 0 | 67,506 |
+| Mid, edge through a grid vertex | 70,001 | 6.25 | 2,993,838 | 309 | 0 | 246 |
+| Needles, skew triangles with thin tips | 34,001 | 6.25 | 604,017 | 0 | 0 | 104 |
+| Layers, five sheets 7 mm apart | 166,400 | 1 | 1,381,480 | 0 | 0 | 48 |
+| Trefoil, corrugated tube | 46,080 | 1 | 907,482 | 0 | 0 | 103 |
+| Pair, shells 3.1 mm apart | 184,320 | 1 | 2,094,148 | 0 | 0 | 185 |
+| Weave, three corrugated knots | 995,328 | 1 | 2,763,984 | 0 | 0 | 265 |
+| S-11, coarse | 62,498 | 1 | 365,501 | 0 | 0 | 38 |
+| S-11, fine | 62,498 | 0.5 | 1,471,854 | 0 | 0 | 121 |
+
+These local measurements cover 17,693,550 reference cells. No updated cell was outside tolerance. A second C++ pass shrank each cell by 10⁻⁸ cell widths on each side. It confirmed that all 97 earlier Near omissions penetrated the cell interior. Most of Near's extra cells are expected because the imposed shift is comparable to the baker's padding. Extra cells near a boundary can bridge a subcell gap. Choose smaller cells when the gap must stay open.
+
+The two S-11 checks used the same local geometry as the import measurements and are separate from the eight generated scenes. The small [editor sample](../Examples/Weave.gltf) has 18,432 triangles and three embedded materials. A 2 cm bake covered 634,904 reference cells and added 76 boundary cells.
+
 ## Source and scope
 
 The CLI uses the same `studio.bench` schema 1 implementation in each independent repository. [StudioBench.swift](../Sources/Kit/StudioBench.swift) has SHA-256 `56038f34a992d909c4a6649537c5965c0761642c1e3f64079c0c1d63de462507`. [BenchMeasurements.swift](../Sources/Kit/BenchMeasurements.swift) contains the tool-specific fixture and metric list. Tests cover threshold direction, machine separation, clean-history selection, duplicates, missing and renamed metrics, deterministic reporting and malformed input. Longer validation suites remain separate from these quick runs.

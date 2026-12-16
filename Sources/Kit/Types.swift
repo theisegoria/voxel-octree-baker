@@ -3,7 +3,10 @@ import simd
 
 public struct StudioError: LocalizedError, Sendable {
     public let message: String
-    public init(_ message: String) { self.message = message }
+    /// A completed machine-readable check may fail a requested quality gate.
+    public let report: String?
+    public init(_ message: String) { self.message = message; report = nil }
+    init(_ message: String, report: String?) { self.message = message; self.report = report }
     public var errorDescription: String? { message }
 }
 

@@ -20,6 +20,10 @@ For accurate mesh picking, choose **Inspector → Export Precise Ray Pair…**. 
 
 Choose **Inspector → Compare Views…** to [compare triangle and voxel hits](docs/Engine.md#other-views) from all six axes and the current camera. Switch to **Precise hits** on a CPU surface bake and use **Save JSON…** to retain the results. The camera entry can be replayed with `svo-bake compare --view`.
 
+Choose **Inspector → Inspect Surface Coverage…** to find missing or stray cells, including hidden surfaces. Check the current bake or a saved `.svo`, step between defects and save a report. The [coverage guide](docs/Engine.md#surface-coverage) includes a command-line check for automated builds.
+
+Try [Weave.gltf](Examples/Weave.gltf), three corrugated knots in different materials. Import the mesh at 2 cm for a single pass. At 1 cm enable **Partitioned bake**. The [geometry tests](docs/Benchmarks.md#complex-surface-coverage) include a much denser version.
+
 For a portable mesh recipe, choose **File → Import Portable Recipe…** and try [Cube.svobake](Examples/Cube.svobake). Save the new editable project, enable **Partitioned bake**, then use **Inspector → Export Portable Recipe…** with the original [Cube.obj](Examples/Cube.obj). Keep the recipe and mesh together when moving them. [Recipe guide](docs/SVO_FORMAT.md#portable-scene-recipes)
 
 ## Light a voxel scene

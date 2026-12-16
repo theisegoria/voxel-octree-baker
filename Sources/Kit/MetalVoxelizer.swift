@@ -144,8 +144,8 @@ final class MetalVoxelizer {
             let n = min(Self.batchSize - count, total - start)
             let offset = UInt32(planes.count)
             for p in test.intervals {
-                planes.append(SIMD4(p.axis, p.low))
-                planes.append(SIMD4(p.high, 0, 0, 0))
+                planes.append(SIMD4(V3(p.axis),Float(p.low)))
+                planes.append(SIMD4(Float(p.high),0,0,0))
             }
             segments.append(Segment(range: count..<(count+n), sample: sample, test: test, tag: tag))
             for i in stride(from: 0, to: n, by: Self.tileSize) {
@@ -242,8 +242,9 @@ final class MetalVoxelizer {
                 float4 axis = planes[list.x+2*j];
                 float hi = planes[list.x+2*j+1].x;
                 float value = dot(axis.xyz, p);
-                // Shared Float32 interval bounds. Near either end, the CPU
-                // adjudicates any last-bit difference in the dot product.
+                // The packed interval, axis and dot product each round to
+                // float. Return near-boundary candidates to the original
+                // double-precision CPU intervals before accepting a cell.
                 float slack = max(1.0f,dot(abs(axis.xyz),p))*1.907348633e-6f;
                 if (value < axis.w-slack || value > hi+slack) { hit = false; break; }
                 edge |= value <= axis.w+slack || value >= hi-slack;
