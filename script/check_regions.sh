@@ -42,3 +42,45 @@ if "$voxel" stream "$work/Edited.terrain" --region 19,35,64 --cell-cm 50 --previ
 fi
 grep -q 'grid changed' "$work/rejection"
 echo 'Water total, terrain identity, paired bakes and shifted-grid rejection passed.'
+
+# Resume at the exact snapshot tick. An ordinary point between two overlapping
+# brushes must drain standing water at most once per positive column change.
+sample="$terrain/Examples/Sample.terrainproject"
+"$generator" simulate "$sample" --ticks 4 --rain-mm 4 --save-session "$work/Wet.terrainsession" \
+    --out "$work/Wet.terrain" > "$work/start.json"
+map=("$work/Wet.terrain" --region 18,35,64 --cell-cm 50)
+edits=(--excavate 50,67,6,145,bowl --dig 50,67,70 --excavate 54,69,4,25,flat)
+"$voxel" recipe "${map[@]}" "${edits[@]}" --out "$work/Pit.svoproject" >/dev/null
+"$voxel" digs "$work/Pit.svoproject" --json > "$work/plan.json"
+"$voxel" digs "$work/Pit.svoproject" > "$work/cuts.txt"
+"$voxel" compare "$work/Pit.svoproject" --json > "$work/pit.json"
+"$voxel" bake "$work/Pit.svoproject" --out "$work/Pit.svo" >/dev/null
+"$voxel" bake "${map[@]}" "${edits[@]}" --partitioned --out "$work/Split.svo" >/dev/null
+cmp "$work/Pit.svo" "$work/Split.svo"
+
+cuts=()
+while read -r flag values; do
+    [[ "$flag" == --dig && "$values" =~ ^4,[0-9]+,[0-9]+,[0-9]+$ ]]
+    cuts+=("$flag" "$values")
+done < "$work/cuts.txt"
+[[ "${#cuts[@]}" == 326 ]]
+"$generator" simulate "$sample" --ticks 4 --resume "$work/Wet.terrainsession" "${cuts[@]}" \
+    --out "$work/Replay.terrain" > "$work/replay.json"
+read_value() { plutil -extract "$2" raw "$work/$1.json"; }
+[[ "$(read_value plan dig_count)" == "$(read_value replay digs)" ]]
+[[ "$(read_value plan removed_ground_litres)" == "$(read_value replay excavatedL)" ]]
+[[ "$(read_value plan drained_water_litres)" == "$(read_value replay drainedWaterL)" ]]
+[[ "$(read_value replay waterL)" == "$(( $(read_value start waterL) - $(read_value plan drained_water_litres) ))" ]]
+for key in changed_columns removed_ground_litres removed_sediment_litres removed_soil_litres \
+           removed_bedrock_litres drained_water_litres removed_cells; do
+    [[ "$(read_value plan "$key")" == "$(read_value pit "$key")" ]]
+done
+[[ "$(read_value pit remaining_water_litres)" == "$(( $(read_value pit initial_water_litres) - $(read_value replay drainedWaterL) ))" ]]
+printf 'After %s digs at tick 4, %s L ground and %s L water removed. ' \
+    "$(read_value replay digs)" "$(read_value replay excavatedL)" "$(read_value replay drainedWaterL)"
+"$work/check" "$work/Replay.terrain" "$work/Pit.svo" 257 18 35 64 50
+"$voxel" bake "$work/Replay.terrain" --region 18,35,64 --cell-cm 50 --out "$work/Replay.svo" >/dev/null
+# The 128-byte headers name distinct source manifests. Every payload byte
+# (topology, leaves and chunk directory) must match.
+cmp "$work/Pit.svo" "$work/Replay.svo" 128 128
+echo 'Terrain session replay and voxel payload match.'

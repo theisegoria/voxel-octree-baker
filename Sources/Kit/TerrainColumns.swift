@@ -13,6 +13,7 @@ struct TerrainColumns {
     static func quantise(_ cm: Int, edge: Int) -> Int { (cm*2+edge)/(2*edge) }
     static let cellSizes = [100,50,25,20,10,5,4,2,1]
     let source: TerrainSource
+    let ledger: TerrainDigLedger
     let sub, depth, side, leafCount: Int
     let digs, removedCM, removedVoxels, maximumErrorCM: Int
     let columns: [Column]
@@ -25,30 +26,26 @@ struct TerrainColumns {
             throw StudioError("Terrain cell size must be 100, 50, 25, 20, 10, 5, 4, 2 or 1 cm.")
         }
         let cuts = project.terrainDigs ?? []
-        try source.validateDigs(cuts)
+        let ledger = try TerrainDigLedger(source: source, edge: edge, digs: cuts)
+        // A deep cut may leave a shallow grid that fits even when its original
+        // column did not. TRN1 still has only 32 bits for all removed cells.
+        guard UInt32(exactly: ledger.totals.removedVoxels) != nil else {
+            throw StudioError("Too many removed voxels for terrain metadata. Increase cell size or select a smaller area.")
+        }
         let sub = 100/edge, width = source.width
         guard width*sub <= 1024 else { throw StudioError("Terrain exceeds 1024 cells per axis. Increase cell size.") }
-        var changes = [Int:Int]()
-        for cut in cuts {
-            guard let index = source.bounds.index(x: cut.x,z: cut.z) else {
-                throw StudioError("Dig is outside the selected region.")
-            }
-            changes[index,default:0] += cut.depthCM
-        }
         func quantise(_ cm: Int) -> Int { Self.quantise(cm,edge:edge) }
         var columns = [Column]()
         columns.reserveCapacity(width*width)
-        var leaves = 0, removedCM = 0, removed = 0, worst = 0, extent = width*sub
+        var leaves = 0, worst = 0, extent = width*sub
         for i in 0..<(width*width) {
             if i%4096 == 0 { try Task.checkCancellation() }
             let ground = source.value(source.height,i)
-            let cut = min(ground,changes[i] ?? 0)
+            let cut = ledger.lowered[i] ?? 0
             let top = quantise(ground-cut)
             let rock = source.value(source.bedrock,i)
             let soil = rock+source.value(source.soil,i)
             columns.append(Column(rock:quantise(rock),soil:quantise(soil),top:top))
-            removedCM += cut
-            removed += (quantise(ground)-top)*sub*sub
             worst = max(worst,abs(top*edge-(ground-cut)))
             extent = max(extent,top)
             leaves += top*sub*sub
@@ -79,14 +76,15 @@ struct TerrainColumns {
             n /= 2
         }
         self.source = source
+        self.ledger = ledger
         self.columns = columns
         self.mip = mip
         self.depth = depth
         self.sub = sub
         self.side = side
         self.digs = cuts.count
-        self.removedCM = removedCM
-        self.removedVoxels = removed
+        self.removedCM = ledger.totals.groundL / 10
+        self.removedVoxels = ledger.totals.removedVoxels
         self.maximumErrorCM = worst
         self.leafCount = leaves
     }
@@ -244,6 +242,7 @@ struct TerrainColumns {
                 peak = max(peak,depth)
             }
             result["initial_water_litres"] = litres
+            result["remaining_water_litres"] = litres - (ledger.totals.drainedL ?? 0)
             result["wet_columns"] = wet
             result["max_initial_depth_mm"] = peak
         }
@@ -253,7 +252,8 @@ struct TerrainColumns {
         result["soil_cells"] = counts[1]
         result["sediment_cells"] = counts[2]
         result["max_height_error_cm"] = maximumErrorCM
-        result["removed_ground_litres"] = removedCM*10
+        result.merge(ledger.totals.report) { value, _ in value }
+        result["changed_columns"] = ledger.lowered.count
         result["removed_voxel_litres"] = Double(removedVoxels)*1000/Double(sub*sub*sub)
         if let report {
             result["partitions"] = report.partitions

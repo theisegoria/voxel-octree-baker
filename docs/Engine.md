@@ -309,7 +309,7 @@ The synthetic room replay imported at 2 cm, baked 165,645 occupied cells into 1,
 
 ## Direct terrain columns
 
-Choose **Import** and select a `.terrain` folder. Choose the area and voxel size, then click **Import Region** to open the octree viewer. You can change the voxel size in the inspector. Enter integer X and Z sample coordinates and a positive depth in centimetres, then choose **Dig**. The inspector shows cumulative removed ground in litres and the corresponding removed voxel count. **Undo last dig** removes the most recent cut. Save a project to embed the source rasters and dig sequence. Export writes a read-only SVOB snapshot with [terrain provenance](SVO_FORMAT.md#optional-terrain-provenance). Importing `scene.gltf` still uses the existing triangle pipeline.
+Choose **Import** and select a `.terrain` folder. Choose the area and voxel size, then click **Import Region** to open the octree viewer. You can change the voxel size in the inspector. Enter integer X and Z sample coordinates and a positive depth in centimetres, then choose **Dig**. The inspector shows cumulative removed ground in litres and the corresponding removed voxel count. **Remove Last Point** removes one column cut. Use **Edit → Undo** to reverse a whole brush stroke. Save a project to embed the source rasters and dig sequence. Export writes a read-only SVOB snapshot with [terrain provenance](SVO_FORMAT.md#optional-terrain-provenance). Importing `scene.gltf` still uses the existing triangle pipeline.
 
 ```sh
 swift build -j 3
@@ -323,13 +323,34 @@ cli="$(swift build --show-bin-path)/svo-bake"
 
 `bake`, `recipe` and `compare` accept a bundle or a saved project. Repeat `--dig x,z,cm` for up to 512 cuts. The encoder stops above eight million leaves. Add [`--partitioned`](#partitioned-terrain-columns-and-distance-bricks) for larger terrains. Terrain comparison walks the serialized octree and checks occupancy, per-depth material codes and maximum height error against the source columns. The original positive-Z triangle comparison remains available for mesh inputs.
 
+### Excavate an area
+
+Choose **Excavate Area…** on a Terrain 1.0–1.2 height map. Place the centre by clicking or dragging, or type X and Z in original map coordinates. Choose **Zoom to brush** on a large selection to see a 35 × 35 m detail. The preview highlights the affected one-metre columns from yellow for a shallow cut to orange for the requested depth. It shows the actual depth range and separate counts for protected, empty and out-of-region samples. The ring marks the brush. Only highlighted cells will change.
+
+Choose **Even depth** to lower every eligible column by the same amount or **Bowl** for a depression deepest at the centre. Dig depth is measured from the current ground at each sample. **Apply Dig** saves the entire area as one undoable change. Digs remain individual points inside the existing project format so the CLI, older readers and the game host can replay them. The source bundle stays unchanged.
+
+```sh
+svo-bake recipe Examples/Crater.terrain --cell-cm 25 --excavate 1,1,2,100,bowl --out bowl.svoproject
+svo-bake digs bowl.svoproject --json
+svo-bake compare bowl.svoproject --json
+svo-bake digs bowl.svoproject --tick 4
+```
+
+Here the disc contains 13 sample centres. Two fall outside the map, one is protected and one is already empty. The nine cuts remove 1,800 L of sediment, 2,100 L of soil and 1,900 L of bedrock. Rounding the heights at a 25 cm edge removes 352 cells or 5,500 L. The exact ground volume is 5,800 L. Small changes to ground can leave the voxel count unchanged.
+
+Use `--excavate x,z,radius,cm,flat|bowl` on `bake`, `recipe`, `compare`, `stream` or `digs`. The centre must lie inside the selected region. Use a whole radius of 1–12 m and depth of 1–65,535 cm. At squared distance d² ≤ r², bowl depth in centimetres is the nearest integer to `cm × (r² + 1 − d²) / (r² + 1)`, rounded upward on a tie and at least 1 cm. The cut stops at the base of the column. The preview and CLI visit rows in increasing Z and columns in increasing X. Each successive `--dig` or `--excavate` sees all earlier cuts. A point dig on protected ground fails. An area skips protected ground and must remove some material. A brush that would exceed 512 saved digs is rejected in full.
+
+**Replay in Terrain Studio.** Set **Terrain tick** and choose **Copy Terrain Digs** to copy the complete list as arguments to `terrain-studio simulate`. The equivalent `svo-bake digs` prints one `--dig tick,x,z,cm` pair per line. The default tick comes from the source water snapshot, falling back to zero. Pass `--tick 0` through `--tick 120` to change the replay time. The tick specifies when the host receives the commands. It does not run a water simulation. Use the matching Terrain project and saved session to reproduce the same starting ground and water. Replaying on a different state can produce different volumes. The JSON form gives the source manifest SHA-256, region origin, each requested depth, before and after heights, strata removed, voxel count and drainage when known.
+
+The [handoff test](#reproduce-the-handoff) resumes the example valley at tick 4 and applies a 6 m bowl, one point dig and a 4 m even-depth cut. Both programs measured 96,960 L excavated and 2,124 L drained across 163 operations on 129 distinct columns. The 64 × 64 m region retained 69,101 L of water. The C++ reader compared all 1,511,584 occupied voxels with the replayed strata at a 50 cm edge. The largest height discrepancy was 25 cm. Reimporting the replayed bundle produced an identical octree payload from byte 128 onward. The two headers refer to different source manifests.
+
 ### Choose a region
 
 The terrain picker shades the original height map and tints water blue. To centre the square, click or drag on the image. Use **Start X**, **Start Z** and **Width (m)** to enter a precise area. The top left is (0, 0). X increases rightward and Z increases downward. The preview image may be reduced for display. The baker uses every original sample inside the selected square. The original map may be 2 to 4,097 samples wide.
 
 **Voxel edge** offers whole-centimetre sizes that divide a metre and fit the horizontal extent. Before import the app counts the initial occupied voxels at that exact resolution, reports the elevation range and protected area, and enables partitioned baking above eight million cells. Vertical extent must fit 1,024 cells as well. The estimate counts leaves. The final file also needs nodes and a directory, so a very large selection can still exceed the 4 GiB file limit.
 
-Pass `--region x,z,width` to `recipe`, `bake`, `stream` or `compare` when the input is a Terrain 1.0–1.2 bundle. A saved project already contains the selected area. To change the footprint, import the original folder again. Digs use original sample coordinates. For example, the following takes the last 128 columns in each direction from a 2,049-sample map, then cuts 85 cm at (2000, 2000).
+Pass `--region x,z,width` to `recipe`, `bake`, `stream`, `digs` or `compare` when the input is a Terrain 1.0–1.2 bundle. A saved project already contains the selected area. To change the footprint, import the original folder again. Digs use original sample coordinates. For example, the following takes the last 128 columns in each direction from a 2,049-sample map, then cuts 85 cm at (2000, 2000).
 
 ~~~sh
 work=$(mktemp -d)
@@ -342,7 +363,7 @@ svo-bake compare "$work/Edge.svoproject" --json
 
 The source manifest digest stays the same across regions. Identify each tile by its width and origin too. The last sample of an area starting at X = 1921 with width 128 is X = 2048. Adjacent tiles start one sample past the last included coordinate. Changing the origin requires a new stream.
 
-When a declared `water_depth.u16` is present the importer validates the full byte count and CRC before selecting the region. Its millimetre depths stay in the editable project with a local checksum. The inspector displays the initial depth and current ground height for the selected dig coordinate. A missing water raster leaves the ground-only path available, including for older projects. Comparison JSON includes the initial litres, maximum depth and wet column count when available. A dig changes only ground. To update water after deformation, run the simulation in Terrain Studio and import the new snapshot. Volumetric terrain uses the separate cave paths below.
+When a declared `water_depth.u16` is present the importer validates the full byte count and CRC before selecting the region. Its millimetre depths stay in the editable project with a local checksum. The inspector displays the initial depth and current ground height for the selected dig coordinate. A missing water raster leaves the ground-only path available, including for older projects. Comparison JSON includes the initial litres, maximum depth and initial wet column count when available. Each first positive cut drains all standing water at that sample. Later cuts there drain zero until the host advances the water. One millimetre on the square metre equals one litre. The report gives both drained and remaining litres within the selected region. Without a recorded water snapshot these values are omitted. To update water after deformation, run the simulation in Terrain Studio and import the new snapshot. Volumetric terrain uses the separate cave paths below.
 
 #### Reproduce the handoff
 
@@ -429,9 +450,9 @@ These are single Release runs on an Apple M5 with macOS 27.2.1 while other build
 
 ### Inputs and unit conversion
 
-The column importer accepts terrain major version 1 with minor 0, 1 or 2. It requires a square grid, one-metre spacing, 2–1024 samples per side, little-endian centimetres and X-fastest row layout. The exact manifest bytes are hashed with SHA-256. The digest identifies the manifest only. The source format has no cryptographic hashes for the four ground arrays. Each sample must satisfy height = bedrock + soil + sediment. The protection byte must be 0 or 255. Missing, linked or incorrectly sized ground members are rejected.
+The column importer accepts terrain major version 1 with minor 0, 1 or 2. It requires a square grid, one-metre spacing, 2–4,097 samples per side, little-endian centimetres and X-fastest row layout. Select at most 1,024 samples per side for one bake. The exact manifest bytes are hashed with SHA-256. The digest identifies the manifest only. The source format has no cryptographic hashes for the four ground arrays. Each sample must satisfy height = bedrock + soil + sediment. The protection byte must be 0 or 255. Missing, linked or incorrectly sized ground members are rejected.
 
-The direct importer uses `height.u16`, `bedrock.u16`, `soil.u16`, `sediment.u16` and `protected.u8`. Water and scatter metadata are checked for compatibility. Their optional payloads are outside the ground import, including their CRC verification. A dig changes only solid cells. Apply the same cut to a host’s water and instance systems if needed. The column importer has no opening beneath overhangs and no custom material-index support. For terrain, the CPU generates occupied octants directly from a maximum-height pyramid. Metal still displays the finished octree. Triangle-only settings such as GPU surface generation, source scaling, Fit and solid shape editing are unavailable.
+The direct importer uses `height.u16`, `bedrock.u16`, `soil.u16`, `sediment.u16` and `protected.u8`. The importer validates a declared water raster when present. Scatter metadata is checked for compatibility. Instance files stay with Terrain Studio. The exported SVOB contains solid ground only. Apply matching cuts to the host’s water and instance systems using the [ordered dig arguments](#excavate-an-area). The column importer has no opening beneath overhangs and no custom material-index support. For terrain, the CPU generates occupied octants directly from a maximum-height pyramid. Metal still displays the finished octree. Triangle-only settings such as GPU surface generation, source scaling, Fit and solid shape editing are unavailable.
 
 Each support sample covers 1 m². Its vertical column starts at zero. Quantise the top to the nearest voxel edge, with half steps rounding upward. A dig removes up to the available height, cutting sediment first, then soil, then bedrock. Protected samples reject the operation. One centimetre removed from one sample equals ten litres. The reported voxel volume can differ by at most one horizontal layer per affected column due to independent rounding of the starting and ending heights.
 

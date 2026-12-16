@@ -56,6 +56,8 @@
 		794021A5156ED0D4B242CD23 /* CommandTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38704E78E81001B67A926ECD /* CommandTests.swift */; };
 		7B0B8F051178EABC09CE8E9B /* PartitionedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D7C54E82C5978709D8ECC1B /* PartitionedTests.swift */; };
 		7B51F1907AE3861E4B46F0B3 /* TerrainColumns.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43348133A0BF21DB4A372E3C /* TerrainColumns.swift */; };
+		7C591C84D726231D6C9541D9 /* TerrainExcavationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81E482A61B71B524BBC9C924 /* TerrainExcavationSheet.swift */; };
+		7FA5A05A3FC12F8DF7CA5E74 /* TerrainExcavationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDA8BFDAE5EB8556BCCD8EB2 /* TerrainExcavationTests.swift */; };
 		801B749061A4C3E202861294 /* ScanImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34509C169926BD3364F483E4 /* ScanImportTests.swift */; };
 		80DEE2C51A18D0EF13B39A7F /* RemovedCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FA9DB30101A9C201D6E530 /* RemovedCells.swift */; };
 		81EDF16D0C13B9431B28500C /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 95853CA0E77B6C9855FAED92 /* Localizable.xcstrings */; };
@@ -76,6 +78,7 @@
 		99F6B95E9103B15A83A8651B /* Editor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 900466304DF3096BC2E712BA /* Editor.swift */; };
 		9FB41648AD6372E5557F76F8 /* svo-bake in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 3C838AB55D1BDF62F9602AEB /* svo-bake */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A0555245DF1DF05682246101 /* ReplayScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA3FF9C711DE86ECAC737833 /* ReplayScene.swift */; };
+		A38074BB4731B011E4787426 /* TerrainExcavation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 891A09EC1E6A97F459088941 /* TerrainExcavation.swift */; };
 		A3C0833BB6733BB5D6021A17 /* TerrainControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DC1AFE82F18F9164D51F538 /* TerrainControls.swift */; };
 		A60A593C8675D9C5DA64CD33 /* TerrainRegion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EA6E1B3B07CADDFE4358CFE /* TerrainRegion.swift */; };
 		A6B5D386DF0A8A2B3CAE0A4B /* libVoxelOctreeBakerKit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = E848256F1CA0217D652F7CBC /* libVoxelOctreeBakerKit.a */; };
@@ -342,6 +345,7 @@
 		7DC1AFE82F18F9164D51F538 /* TerrainControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerrainControls.swift; sourceTree = "<group>"; };
 		7E16046314FA07A63E80F5A9 /* Hollow.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Hollow.json; sourceTree = "<group>"; };
 		7F47EC131573514B2A8B2ED6 /* TerrainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerrainTests.swift; sourceTree = "<group>"; };
+		81E482A61B71B524BBC9C924 /* TerrainExcavationSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerrainExcavationSheet.swift; sourceTree = "<group>"; };
 		820575EAD4C30097B2150BFC /* SolidTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SolidTests.swift; sourceTree = "<group>"; };
 		82C3AA37CEBB7CCA4B08632E /* build_and_run.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = build_and_run.sh; sourceTree = "<group>"; };
 		8347F9B6A6C086DB3093E04D /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
@@ -350,6 +354,7 @@
 		863878757937D64B94E31BF5 /* GLTF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GLTF.swift; sourceTree = "<group>"; };
 		8698ACFD475C2D54EB29D95D /* measure_startup.py */ = {isa = PBXFileReference; lastKnownFileType = text.script.python; path = measure_startup.py; sourceTree = "<group>"; };
 		86C4F94BEA7A075107F6E84D /* RefinementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefinementTests.swift; sourceTree = "<group>"; };
+		891A09EC1E6A97F459088941 /* TerrainExcavation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerrainExcavation.swift; sourceTree = "<group>"; };
 		893CBAA211D014733783A0BC /* StudioBench.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudioBench.swift; sourceTree = "<group>"; };
 		8B9B9F6394E839D27A587219 /* Scene.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Scene.metal; sourceTree = "<group>"; };
 		8C55E05AD01EA8E25741D5F0 /* release-xcode.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "release-xcode.sh"; sourceTree = "<group>"; };
@@ -403,6 +408,7 @@
 		D0E454A701829DF515E0E6CD /* stream.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = stream.cpp; sourceTree = "<group>"; };
 		D0EFC0ABF56D34C0EA8AC1A3 /* VoxelIrradiance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelIrradiance.swift; sourceTree = "<group>"; };
 		D142B641E6A4C74B82F04201 /* VolumeCuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeCuts.swift; sourceTree = "<group>"; };
+		D429566FC83BB019EAED9987 /* release-links.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "release-links.txt"; sourceTree = "<group>"; };
 		D6000249515C70C8CD59CC7B /* embed-coverage.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "embed-coverage.sh"; sourceTree = "<group>"; };
 		D84A8595D26895BD6C8E2077 /* CaptureBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureBundle.swift; sourceTree = "<group>"; };
 		D85D084DC6A2B4DE79FFE75B /* VoxelScan.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelScan.swift; sourceTree = "<group>"; };
@@ -410,6 +416,7 @@
 		DB5929E243C0F33CEAE144BC /* VolumeField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VolumeField.swift; sourceTree = "<group>"; };
 		DB932304CC187DA0249443FD /* CONTRIBUTING.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CONTRIBUTING.md; sourceTree = "<group>"; };
 		DCB916FF14C80C721AC22E8D /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = manifest.json; sourceTree = "<group>"; };
+		DDA8BFDAE5EB8556BCCD8EB2 /* TerrainExcavationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerrainExcavationTests.swift; sourceTree = "<group>"; };
 		E0A309DEDE74391D7D77265A /* EditImpactTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditImpactTests.swift; sourceTree = "<group>"; };
 		E0FEF8D8084DED8C3CEDEA6D /* SolidPaint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SolidPaint.swift; sourceTree = "<group>"; };
 		E4B7554384D2C99BEF231A20 /* OctreeFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OctreeFile.swift; sourceTree = "<group>"; };
@@ -544,6 +551,7 @@
 				9EA941CB4911FCE84875D4F1 /* StudioDocument.swift */,
 				3FABC6379594A08EBB90CE66 /* StudioHistoryUI.swift */,
 				7DC1AFE82F18F9164D51F538 /* TerrainControls.swift */,
+				81E482A61B71B524BBC9C924 /* TerrainExcavationSheet.swift */,
 				C7FA119C2C2A6EA2464C3EEB /* TerrainRegionSheet.swift */,
 				713E2BC0609B4EF447E89288 /* Theme.swift */,
 				3C5755F8FB2A7B4DCD4A8233 /* Viewport.swift */,
@@ -607,6 +615,7 @@
 				6FA475E18A9402FBA78584FD /* measure_partitioned.sh */,
 				8698ACFD475C2D54EB29D95D /* measure_startup.py */,
 				4AEB2C1746ACECE001410FC2 /* release-files.txt */,
+				D429566FC83BB019EAED9987 /* release-links.txt */,
 				5B3F94305E5AC6822D617C15 /* release-payload.sh */,
 				8C55E05AD01EA8E25741D5F0 /* release-xcode.sh */,
 				B7AEACDFA30F8FC50BC0EDCB /* release.sh */,
@@ -666,6 +675,7 @@
 				34509C169926BD3364F483E4 /* ScanImportTests.swift */,
 				820575EAD4C30097B2150BFC /* SolidTests.swift */,
 				4C7DEC8DB6DB3D11396260EC /* StreamTests.swift */,
+				DDA8BFDAE5EB8556BCCD8EB2 /* TerrainExcavationTests.swift */,
 				7F47EC131573514B2A8B2ED6 /* TerrainTests.swift */,
 				6F77C29DE5E2069052392179 /* ThemeTests.swift */,
 				70D1F855984D3A086BD65457 /* ViewComparisonTests.swift */,
@@ -838,6 +848,7 @@
 				49886D981D8958FFC9913022 /* StudioLink.swift */,
 				9B8B882D46071E435385BD55 /* StudioPalette.swift */,
 				43348133A0BF21DB4A372E3C /* TerrainColumns.swift */,
+				891A09EC1E6A97F459088941 /* TerrainExcavation.swift */,
 				2EA6E1B3B07CADDFE4358CFE /* TerrainRegion.swift */,
 				B3D2B78EAA4198078DBD694B /* TerrainSource.swift */,
 				1D363C8B97D0690E120D3783 /* Types.swift */,
@@ -1129,6 +1140,7 @@
 				EE2F810E64635DB9CA18D370 /* StudioDocument.swift in Sources */,
 				3972FF359162FD50BC7249D8 /* StudioHistoryUI.swift in Sources */,
 				A3C0833BB6733BB5D6021A17 /* TerrainControls.swift in Sources */,
+				7C591C84D726231D6C9541D9 /* TerrainExcavationSheet.swift in Sources */,
 				15B1199AD8EABA8009E3F199 /* TerrainRegionSheet.swift in Sources */,
 				5DD104510632472395D3E4E0 /* Theme.swift in Sources */,
 				30FCCD2EB9629B41195CD69E /* Viewport.swift in Sources */,
@@ -1163,6 +1175,7 @@
 				801B749061A4C3E202861294 /* ScanImportTests.swift in Sources */,
 				D476150EBA9505CAA24EBB51 /* SolidTests.swift in Sources */,
 				3A6A35F9B6C909EFECA8DDD0 /* StreamTests.swift in Sources */,
+				7FA5A05A3FC12F8DF7CA5E74 /* TerrainExcavationTests.swift in Sources */,
 				FA4B3B62A48C39F0EDF52CF6 /* TerrainTests.swift in Sources */,
 				A879C835539BA1F8305D89FF /* ThemeTests.swift in Sources */,
 				CA9E852EF87130282A921017 /* ViewComparisonTests.swift in Sources */,
@@ -1204,6 +1217,7 @@
 				85DEBAB576DA221FF435A2C3 /* StudioLink.swift in Sources */,
 				2A42DE45E704A09AA014445A /* StudioPalette.swift in Sources */,
 				7B51F1907AE3861E4B46F0B3 /* TerrainColumns.swift in Sources */,
+				A38074BB4731B011E4787426 /* TerrainExcavation.swift in Sources */,
 				A60A593C8675D9C5DA64CD33 /* TerrainRegion.swift in Sources */,
 				6C66601674933D16DEA7F979 /* TerrainSource.swift in Sources */,
 				0115F81B505416529C6D5E8B /* Types.swift in Sources */,

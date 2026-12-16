@@ -69,6 +69,14 @@ swift run svo-bake inspect crater.svo --json
 ./script/test_terrain.sh
 ```
 
+Choose **Excavate Area…** to preview a bowl or an even-depth cut. The [excavation preview](docs/Engine.md#excavate-an-area) shows the actual depth, material volumes, protected columns and standing water that will drain. Apply the whole area in one undo step. **Copy Terrain Digs** sends the ordered arguments to the clipboard for Terrain Studio.
+
+```sh
+swift run svo-bake recipe Examples/Crater.terrain --cell-cm 25 --excavate 1,1,2,100,bowl --out bowl.svoproject
+swift run svo-bake digs bowl.svoproject --json
+swift run svo-bake bake bowl.svoproject --out bowl.svo
+```
+
 Terrain 1.3 bundles with caves and overhangs import as [combined surfaces](docs/Engine.md#caves-and-overhangs). The viewer keeps the mesh in the document and uses the standard mesh tools. Column digs are unavailable on this surface.
 
 For a solid volume [straight from the distance bricks](docs/Engine.md#direct-distance-bricks), choose **Read Distance Bricks** on import or add `--sdf`. Choose **New Cut…** to carve a sphere, box or tunnel. A horizontal slice shows the exact cells that will disappear. Save a project to adjust or remove the cuts later. The source bundle stays intact.

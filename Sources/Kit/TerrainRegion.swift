@@ -37,7 +37,7 @@ public extension Project {
     var terrainRegion: TerrainRegion? { terrain?.region }
     var terrainMapWidth: Int { terrain?.mapWidth ?? terrainWidth }
 
-    /// The initial water depth at this source coordinate. Dig edits are ground-only.
+    /// The original snapshot. Use terrainRemainingWaterMM for post-dig water.
     func terrainWaterMM(x: Int, z: Int) -> Int? {
         guard let source = terrain, let water = source.water,
               let i = source.bounds.index(x: x, z: z) else { return nil }
@@ -130,13 +130,22 @@ public struct TerrainColumnMap: Sendable {
     /// shallow water so that a film of rain still shows the ground below.
     /// Sampling is for the picker only. A bake copies the exact raster bytes.
     public func overviewRGBA(side: Int) throws -> Data {
+        try source.overviewRGBA(side: side)
+    }
+}
+
+extension TerrainSource {
+    func overviewRGBA(side: Int, lowered: [Int: Int] = [:], markProtected: Bool = false) throws -> Data {
         guard (1...1024).contains(side) else { throw StudioError("Choose a preview size up to 1024 pixels.") }
         let n = width
+        func elevation(_ i: Int) -> Int {
+            value(height, i) - (lowered.isEmpty ? 0 : lowered[i] ?? 0)
+        }
         var low = 65535, high = 0
         for z in 0..<n {
             if z.isMultiple(of: 64) { try Task.checkCancellation() }
             for x in 0..<n {
-                let h = source.value(source.height, z*n+x)
+                let h = elevation(z*n+x)
                 low = min(low,h)
                 high = max(high,h)
             }
@@ -148,14 +157,18 @@ public struct TerrainColumnMap: Sendable {
             let z = min(n-1,(2*v+1)*n/(2*side))
             for u in 0..<side {
                 let x = min(n-1,(2*u+1)*n/(2*side))
-                let i = z*n+x, h = source.value(source.height,i)
-                let depth = source.water.map { source.value($0,i) } ?? 0
+                let i = z*n+x, h = elevation(i)
+                if markProtected && protected[i] != 0 {
+                    pixels.append(contentsOf:[155,99,173,255])
+                    continue
+                }
+                let depth = water.map { lowered[i] == nil ? value($0,i) : 0 } ?? 0
                 // Use the source gradient even on a downsampled map. A
                 // north-west light makes ridges readable in the shaded margin.
-                let west = source.value(source.height,i-(x > 0 ? 1:0))
-                let east = source.value(source.height,i+(x+1 < n ? 1:0))
-                let north = source.value(source.height,i-(z > 0 ? n:0))
-                let south = source.value(source.height,i+(z+1 < n ? n:0))
+                let west = elevation(i-(x > 0 ? 1:0))
+                let east = elevation(i+(x+1 < n ? 1:0))
+                let north = elevation(i-(z > 0 ? n:0))
+                let south = elevation(i+(z+1 < n ? n:0))
                 let dx = Double(east-west)/100, dz = Double(south-north)/100
                 let light = (0.71 + dx*0.5 + dz*0.5) / sqrt(1+dx*dx+dz*dz)
                 let shade = Int(80 * (light - 0.54))

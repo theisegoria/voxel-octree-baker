@@ -24,10 +24,15 @@ public extension Project {
     var terrainCellSizes: [Int] { TerrainColumns.cellSizes.filter { terrainWidth*(100/$0) <= 1024 } }
     var terrainWidth: Int { terrain?.width ?? volume?.width ?? 0 }
     var terrainManifestHash: String? { (terrain?.digest ?? volume?.digest)?.map { String(format:"%02x",$0) }.joined() }
+    /// Apply saved cuts at the tick represented by the original snapshot.
+    var terrainSnapshotTick: Int {
+        guard terrain != nil, let input else { return 0 }
+        return TerrainSource.snapshotTick(input)
+    }
     func canDig(_ dig: TerrainDig) -> Bool {
-        guard let terrain, let index = terrain.bounds.index(x: dig.x, z: dig.z),
-              (1...65535).contains(dig.depthCM), (terrainDigs?.count ?? 0) < 512 else { return false }
-        return terrain.protected[index] == 0
+        guard let terrain, (terrainDigs?.count ?? 0) < TerrainDigLedger.limit,
+              (try? terrain.digIndex(dig)) != nil else { return false }
+        return (terrainHeightCM(x: dig.x, z: dig.z) ?? 0) > 0
     }
 }
 
@@ -86,6 +91,10 @@ struct TerrainSource: Codable, Equatable, Sendable {
             throw StudioError("Volume bricks and custom terrain material indices are unsupported.")
         }
         return m
+    }
+
+    static func snapshotTick(_ manifest: Data) -> Int {
+        (try? readManifest(manifest).water_ticks) ?? 0
     }
 
     private static func checkFolder(_ folder: URL) throws {
@@ -211,14 +220,17 @@ struct TerrainSource: Codable, Equatable, Sendable {
     }
 
     func validateDigs(_ digs: [TerrainDig]) throws {
-        guard digs.count <= 512 else { throw StudioError("Use up to 512 terrain digs.") }
-        for dig in digs {
-            guard let index = bounds.index(x: dig.x,z: dig.z),
-                  (1...65535).contains(dig.depthCM) else {
-                throw StudioError("Dig coordinates must be inside the terrain and depth must be 1–65535 cm.")
-            }
-            guard protected[index] == 0 else { throw StudioError("Cannot dig a protected terrain sample.") }
+        guard digs.count <= TerrainDigLedger.limit else { throw StudioError("Use up to 512 terrain digs.") }
+        for dig in digs { _ = try digIndex(dig) }
+    }
+
+    func digIndex(_ dig: TerrainDig) throws -> Int {
+        guard let index = bounds.index(x: dig.x,z: dig.z),
+              (1...65535).contains(dig.depthCM) else {
+            throw StudioError("Dig coordinates must be inside the terrain and depth must be 1–65535 cm.")
         }
+        guard protected[index] == 0 else { throw StudioError("Cannot dig a protected terrain sample.") }
+        return index
     }
 }
 

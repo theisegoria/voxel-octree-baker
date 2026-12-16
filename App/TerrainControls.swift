@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import StudioKit
 
@@ -7,9 +8,17 @@ struct TerrainControls: View {
     @State private var x = 0
     @State private var z = 0
     @State private var depthCM = 100
+    @State private var request: Request?
+    @State private var tick = 0
+    @State private var copied: Bool?
     private var project: Project { document.project }
     private var digs: [TerrainDig] { project.terrainDigs ?? [] }
     private var dig: TerrainDig { TerrainDig(x:x,z:z,depthCM:depthCM) }
+
+    private struct Request: Identifiable {
+        let id = UUID()
+        let source: Project
+    }
 
     private func commit(_ changes: [TerrainDig], _ label: String) {
         var updated = project
@@ -39,6 +48,9 @@ struct TerrainControls: View {
                 .font(.caption).foregroundStyle(.secondary)
             Divider()
             Text("Top-down dig").font(.headline)
+            Button("Excavate Area…", systemImage: "circle.dotted") {
+                request = Request(source: project)
+            }.disabled(digs.count >= 512)
             HStack {
                 Text("X")
                 TextField("X",value:$x,format:.number).textFieldStyle(.roundedBorder)
@@ -49,6 +61,9 @@ struct TerrainControls: View {
                 LabeledContent("Ground height",value:"\(height.formatted()) cm")
                 if let water = project.terrainWaterMM(x:x,z:z) {
                     LabeledContent("Initial depth",value:"\(water.formatted()) mm")
+                    if let after = project.terrainRemainingWaterMM(x: x, z: z), after != water {
+                        LabeledContent("After digging", value: "\(after.formatted()) mm")
+                    }
                 }
             }
             LabeledContent("Dig depth (cm)") {
@@ -57,12 +72,25 @@ struct TerrainControls: View {
             }
             HStack {
                 Button("Dig") { commit(digs+[dig],"Dig") }.disabled(!project.canDig(dig))
-                Button("Undo last dig") { commit(Array(digs.dropLast()),"Undo last dig") }.disabled(digs.isEmpty)
+                Button("Remove Last Point") { commit(Array(digs.dropLast()),"Remove Last Point") }.disabled(digs.isEmpty)
             }
             if !project.canDig(dig) {
-                Text("Invalid depth, protected cell or dig limit reached.").font(.caption).foregroundStyle(.secondary)
+                Text("Choose unprotected ground and a valid depth. Limit of 512 digs.").font(.caption).foregroundStyle(.secondary)
             }
             LabeledContent("Saved digs",value:String(digs.count))
+            if !digs.isEmpty {
+                Stepper("Terrain tick \(tick)", value: $tick, in: 0...120)
+                Button("Copy Terrain Digs", systemImage: "doc.on.doc") {
+                    guard let lines = try? project.terrainDigArguments(tick: tick) else { copied = false; return }
+                    let board = NSPasteboard.general
+                    board.clearContents()
+                    copied = board.setString(lines.joined(separator: " "), forType: .string)
+                }.help("Copy all cuts as --dig arguments for Terrain Studio’s simulate command.")
+                if let copied {
+                    if copied { Text("Terrain arguments copied.").font(.caption).foregroundStyle(.secondary) }
+                    else { Text("Could not copy the cuts.").font(.caption).foregroundStyle(.red) }
+                }
+            }
             if let hash = project.terrainManifestHash {
                 Text("Manifest SHA-256").font(.caption.bold())
                 Text(verbatim:hash).font(.system(.caption2,design:.monospaced))
@@ -72,6 +100,17 @@ struct TerrainControls: View {
         .onChange(of: project.terrainRegion, initial: true) { _, region in
             x = region?.x ?? 0
             z = region?.z ?? 0
+        }
+        .onChange(of: digs) { copied = nil }
+        .onChange(of: tick) { copied = nil }
+        .onChange(of: project.terrainManifestHash, initial: true) { tick = project.terrainSnapshotTick }
+        .sheet(item: $request) { input in
+            TerrainExcavationSheet(source: input.source) { additions in
+                guard project == input.source else {
+                    throw StudioError(String(localized: "The project changed. Close this review and reopen it."))
+                }
+                commit(digs + additions, "Excavate Area")
+            }
         }
     }
 }

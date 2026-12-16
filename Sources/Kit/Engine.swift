@@ -19,7 +19,11 @@ public enum Engine {
       svo-bake bake <folder.terrain> [--cell-cm 100] [--dig x,z,cm] --out ground.svo
       svo-bake recipe <folder.terrain> [--dig x,z,cm] --out ground.svoproject
       svo-bake compare <folder.terrain|ground.svoproject> [--dig x,z,cm] [--json]
-      For bake, recipe, compare and stream, add --region x,z,width to select a square of 1–1024
+      svo-bake digs <folder.terrain|ground.svoproject> [--tick N] [--json]
+      Print Terrain Studio --dig arguments at tick 0–120 (default: snapshot tick or 0), or --json for the cut ledger.
+      For bake, recipe, compare, stream and digs, repeat --excavate x,z,radius,cm,flat|bowl
+      to lower a disc of radius 1–12 m. Protected, empty and out-of-region samples are skipped.
+      Add --region x,z,width to select a square of 1–1024
       columns from a .terrain height map. Digs and placement use the original sample coordinates.
       Terrain 1.0–1.2 uses height columns and repeatable digs. Terrain 1.3 uses its combined cave mesh.
       svo-bake bake <caves.terrain> --sdf [--cell-cm N] --out caves.svo
@@ -301,7 +305,7 @@ public enum Engine {
             var seen = Set<String>(), i = start
             while i < arguments.count {
                 let key = arguments[i]
-                guard key == "--edit" || key == "--dig" || key == "--view" || seen.insert(key).inserted else { throw StudioError("Duplicate option " + key) }
+                guard key == "--edit" || key == "--dig" || key == "--excavate" || key == "--view" || seen.insert(key).inserted else { throw StudioError("Duplicate option " + key) }
                 if values.contains(key) {
                     guard i + 1 < arguments.count, !arguments[i+1].hasPrefix("--") else { throw StudioError(help) }
                     i += 2
@@ -327,23 +331,17 @@ public enum Engine {
             }
             let gpu = arguments.contains("--gpu"), cpu = arguments.contains("--cpu")
             guard !(gpu && cpu) else { throw StudioError("Choose either --gpu or --cpu.") }
+            let hasDigs = arguments.contains("--dig") || arguments.contains("--excavate")
             if project.isTerrain {
                 guard !gpu, !arguments.contains("--fit"), !arguments.contains("--brick"),
                       project.isVolume || !arguments.contains("--edit"),
                       !arguments.contains("--solid"), !arguments.contains("--width"), !arguments.contains("--scale") else {
                     throw StudioError("Terrain columns use the CPU. Choose --cell-cm or --dig instead of mesh controls.")
                 }
-                guard !project.isVolume || !arguments.contains("--dig") else {
+                guard !project.isVolume || !hasDigs else {
                     throw StudioError("Digs apply to height columns. Use --edit cut, cut-box or cut-capsule on distance bricks.")
                 }
-                var digs = project.terrainDigs ?? []
-                for index in arguments.indices where arguments[index] == "--dig" {
-                    guard index+1 < arguments.count else { throw StudioError(help) }
-                    digs.append(try TerrainDig.parse(arguments[index+1]))
-                }
-                try project.terrain?.validateDigs(digs)
-                project.terrainDigs = digs.isEmpty ? nil : digs
-            } else if arguments.contains("--dig") {
+            } else if hasDigs {
                 throw StudioError("Digs require a terrain bundle or an imported terrain project.")
             }
             if gpu || cpu {
@@ -365,6 +363,17 @@ public enum Engine {
             if arguments.contains("--cell-cm") {
                 guard let cm = Double(try value("--cell-cm")), (0.5...100).contains(cm) else { throw StudioError(help) }
                 project["cell"] = cm
+            }
+            if hasDigs, let terrain = project.terrain {
+                guard let edge = Int(exactly: project["cell"]) else { throw StudioError("Use a whole-centimetre voxel edge for terrain columns.") }
+                var ledger = try TerrainDigLedger(source: terrain, edge: edge, digs: project.terrainDigs ?? [])
+                for index in arguments.indices where arguments[index] == "--dig" || arguments[index] == "--excavate" {
+                    guard index + 1 < arguments.count else { throw StudioError(help) }
+                    let text = arguments[index+1]
+                    if arguments[index] == "--dig" { try ledger.record(TerrainDig.parse(text)) }
+                    else { try ledger.record(TerrainExcavation.parse(text)) }
+                }
+                project.terrainDigs = ledger.effects.map(\.dig)
             }
             if arguments.contains("--fit") { project["fit"] = 1 }
             let edits = try parsedEdits()
@@ -598,6 +607,17 @@ public enum Engine {
             return try format(["hit":true,"distance_m":hit.distanceMeters,"triangle":hit.triangle,
                                "barycentric":[hit.barycentric.x,hit.barycentric.y,hit.barycentric.z],
                                "attribute":hit.attribute])
+        case "digs":
+            try validateFlags(after: 2, values: ["--tick","--dig","--excavate","--region","--cell-cm"], switches: ["--json"])
+            var project = try load(URL(fileURLWithPath: arguments[1]))
+            try applyGridOptions(&project)
+            let tick = arguments.contains("--tick") ? Int(try value("--tick")) : project.terrainSnapshotTick
+            guard let tick, (0...120).contains(tick), project.terrain != nil else {
+                throw StudioError("Choose a terrain height map and a tick from 0 to 120.")
+            }
+            let columns = try TerrainColumns(project, leafLimit: .max)
+            if arguments.contains("--json") { return try format(columns.ledger.report(tick: tick)) }
+            return try project.terrainDigArguments(tick: tick).joined(separator: "\n")
         case "compare":
             var project = Project()
             if arguments.count > 1 && !arguments[1].hasPrefix("--") {
@@ -605,7 +625,7 @@ public enum Engine {
                 project = try load(url)
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width","--edit","--brick","--dig","--region","--scale","--view"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine","--partitioned","--sdf"])
+                              values:["--cell-cm","--width","--edit","--brick","--dig","--excavate","--region","--scale","--view"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine","--partitioned","--sdf"])
             try applyGridOptions(&project)
             let refine = arguments.contains("--refine")
             if refine && project.isTerrain { throw StudioError("Use a triangle mesh for refinement, not terrain columns.") }
@@ -625,7 +645,7 @@ public enum Engine {
                 let input = URL(fileURLWithPath: arguments[1])
                 project = try load(input)
             }
-            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--brick","--dig","--region","--scale"],switches:["--fit","--solid","--gpu","--cpu","--partitioned","--sdf"])
+            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--brick","--dig","--excavate","--region","--scale"],switches:["--fit","--solid","--gpu","--cpu","--partitioned","--sdf"])
             try applyGridOptions(&project)
             let out = try destination()
             let url = URL(fileURLWithPath: out)
@@ -655,7 +675,7 @@ public enum Engine {
             }
             return out
         case "stream":
-            try validateFlags(after:2,values:["--out","--previous","--cell-cm","--edit","--brick","--dig","--region","--scale"],
+            try validateFlags(after:2,values:["--out","--previous","--cell-cm","--edit","--brick","--dig","--excavate","--region","--scale"],
                               switches:["--fit","--solid","--gpu","--cpu","--partitioned","--json","--sdf"])
             var project = try load(URL(fileURLWithPath:arguments[1]))
             try applyGridOptions(&project)
