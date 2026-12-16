@@ -50,6 +50,8 @@ public enum Engine {
       Portable recipes also work with compare, edit-log, append and replay.
       svo-bake recipe <scene.obj|scene.gltf|source.svoproject> --solid [--edit cut,x,y,z,r] --out edited.svoproject
       Solid options for bake, demo, compare and recipe: --solid, repeatable --edit op,x,y,z,r in metres.
+      --shell-parity leaves nested cavities open and cancels overlaps. --shell-union restores the default.
+      Either option enables solid fill. Exporting a parity recipe requires a reader that supports project v2.
       Operations: cut, add, paint or roughness. Append -box for a cube with half-extent r.
       For -capsule use op,x,y,z,endX,endY,endZ,r. Coordinates are in scaled world metres.
       Append ,amber (default), ,slate or ,chalk for additions or colour paint. Roughness requires ,0 to ,255.
@@ -79,14 +81,15 @@ public enum Engine {
       svo-bake stream <any bake input|file.svo> [bake options] [--previous old.svo] [--json] --out next.svo
       svo-bake flatten <stream.svo> --out version1.svo
       Stream writes the optional SVOB version 2 layout with per-chunk versions. With --previous,
-      unchanged chunks keep their bytes and version. Every other command still writes version 1.
+      unchanged chunks keep their bytes and version. Ordinary octree exports keep SVOB version 1.
     """
 
     static func grid(_ project: Project, preview: Bool, library: MetalVoxelizer.Library = .automatic,
                      collecting: RemovalCollector? = nil) throws -> Grid {
         try Grid(Triangle.scene(project), size: Float(project["cell"]) / 100,
                  limit: preview ? 40 : 1024, scale: Float(project["scale"]), fit: preview || project["fit"] > 0.5,
-                 solid: project.solid == true, edits: project.edits ?? [], metal: project.metal == true,library:library, collecting:collecting)
+                 solid: project.solid == true, shellParity: project.shellParity == true,
+                 edits: project.edits ?? [], metal: project.metal == true,library:library, collecting:collecting)
     }
 
     /// Fail unless the recipe bakes to an occupied tree. A partitioned recipe
@@ -330,6 +333,15 @@ public enum Engine {
             return list
         }
         func applyGridOptions(_ project: inout Project) throws {
+            let parity = arguments.contains("--shell-parity"), union = arguments.contains("--shell-union")
+            if parity || union {
+                guard parity != union else { throw StudioError("Choose one solid fill rule.") }
+                guard !project.isTerrain && !project.isOctree else {
+                    throw StudioError("Shell fill rules require a triangle mesh.")
+                }
+                project.solid = true
+                project.setShellParity(parity)
+            }
             guard !arguments.contains("--region") || project.terrain != nil else {
                 throw StudioError("Choose a .terrain height map to import a region.")
             }
@@ -439,7 +451,7 @@ public enum Engine {
             return project
         }
         if command == "import-scan" {
-            try validateFlags(after:2,values:["--out","--cell-cm"],switches:["--solid","--partitioned"])
+            try validateFlags(after:2,values:["--out","--cell-cm"],switches:["--solid","--partitioned","--shell-parity"])
             let out = try value("--out")
             var cell: Double?
             if arguments.contains("--cell-cm") {
@@ -449,7 +461,8 @@ public enum Engine {
                 cell = number
             }
             try importScan(URL(fileURLWithPath:arguments[1]).absoluteURL,to:URL(fileURLWithPath:out).absoluteURL,cellCM:cell,
-                           solid:arguments.contains("--solid"),partitioned:arguments.contains("--partitioned"))
+                           solid:arguments.contains("--solid"),partitioned:arguments.contains("--partitioned"),
+                           shellParity:arguments.contains("--shell-parity"))
             return out
         }
         let portableOutput = command == "recipe" && arguments.firstIndex(of:"--out").map {
@@ -460,7 +473,7 @@ public enum Engine {
             let embedded = input.pathExtension.lowercased() == Studio.projectExtension
             var values: Set<String> = ["--out","--cell-cm","--scale","--edit","--brick"]
             if embedded { values.insert("--scene") }
-            try validateFlags(after:2,values:values,switches:["--solid","--fit","--cpu","--gpu","--partitioned"])
+            try validateFlags(after:2,values:values,switches:["--solid","--shell-parity","--shell-union","--fit","--cpu","--gpu","--partitioned"])
             let scene = try embedded ? PortableRecipe.location(value("--scene")) : input
             var settings = try embedded ? load(input) : Project()
             try applyGridOptions(&settings)
@@ -475,7 +488,7 @@ public enum Engine {
         switch command {
         case "removed-cells":
             try validateFlags(after:2,values:["--cell-cm","--scale","--edit","--brick","--step","--out"],
-                              switches:["--solid","--fit","--gpu","--cpu","--partitioned","--json"])
+                              switches:["--solid","--shell-parity","--shell-union","--fit","--gpu","--cpu","--partitioned","--json"])
             guard let step = Int(try value("--step")), step > 0 else { throw StudioError("Use --step with a positive cut number.") }
             let destination = URL(fileURLWithPath:try value("--out"))
             var project = try load(URL(fileURLWithPath:arguments[1]))
@@ -486,7 +499,7 @@ public enum Engine {
                                "volume_m3":points.volumeM3,"bytes":points.ply.count])
         case "edit-impact":
             try validateFlags(after:2,values:["--cell-cm","--scale","--edit","--brick"],
-                              switches:["--solid","--fit","--gpu","--cpu","--partitioned","--json"])
+                              switches:["--solid","--shell-parity","--shell-union","--fit","--gpu","--cpu","--partitioned","--json"])
             var project = try load(URL(fileURLWithPath:arguments[1]))
             try applyGridOptions(&project)
             let report = try editImpact(project)
@@ -676,7 +689,7 @@ public enum Engine {
                 project = try load(url)
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width","--edit","--brick","--dig","--excavate","--region","--scale","--view"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine","--partitioned","--sdf"])
+                              values:["--cell-cm","--width","--edit","--brick","--dig","--excavate","--region","--scale","--view"],switches:["--fit","--json","--solid","--shell-parity","--shell-union","--gpu","--cpu","--refine","--partitioned","--sdf"])
             try applyGridOptions(&project)
             let refine = arguments.contains("--refine")
             if refine && project.isTerrain { throw StudioError("Use a triangle mesh for refinement, not terrain columns.") }
@@ -696,7 +709,7 @@ public enum Engine {
                 let input = URL(fileURLWithPath: arguments[1])
                 project = try load(input)
             }
-            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--brick","--dig","--excavate","--region","--scale"],switches:["--fit","--solid","--gpu","--cpu","--partitioned","--sdf"])
+            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--brick","--dig","--excavate","--region","--scale"],switches:["--fit","--solid","--shell-parity","--shell-union","--gpu","--cpu","--partitioned","--sdf"])
             try applyGridOptions(&project)
             let out = try destination()
             let url = URL(fileURLWithPath: out)
@@ -718,6 +731,7 @@ public enum Engine {
                 let split = project.partitioned == true
                 if project.isVolume { _ = try VolumeField(project,partitioned:split) }
                 else if project.isTerrain { _ = try TerrainColumns(project,leafLimit:split ? .max : 8_000_000) }
+                else if project.shellParity == true { try checkBake(project) }
                 else if project.partitioned == true { _ = try GridFrame(Triangle.scene(project),size:Float(project["cell"])/100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5) }
                 else { _ = try grid(project, preview:false) }
                 try project.encoded().write(to:url, options:.atomic)
@@ -727,7 +741,7 @@ public enum Engine {
             return out
         case "stream":
             try validateFlags(after:2,values:["--out","--previous","--cell-cm","--edit","--brick","--dig","--excavate","--region","--scale"],
-                              switches:["--fit","--solid","--gpu","--cpu","--partitioned","--json","--sdf"])
+                              switches:["--fit","--solid","--shell-parity","--shell-union","--gpu","--cpu","--partitioned","--json","--sdf"])
             var project = try load(URL(fileURLWithPath:arguments[1]))
             try applyGridOptions(&project)
             let out = try value("--out")

@@ -91,6 +91,33 @@ cli="$(swift build --show-bin-path)/svo-bake"
 
 The `recipe` command saves a normal source project with embedded mesh bytes. Append more edits by passing the saved project as input and a new project as output. The same `--solid` and repeatable `--edit` options work with `bake`, `demo` and `compare`. An edit enables solid mode. Each argument has the form `operation,x,y,z,radius`. For additions or colour painting you can append `,amber`, `,slate` or `,chalk`. Comparison uses the original triangles as its depth reference. A deliberate opening can produce missed triangle hits. The report separates surface cells, cells filled before edits, counts removed, added and painted across operations, and final occupancy.
 
+## Nested shells and cavities
+
+Choose **Solid interiors → Shell fill** in the inspector. **Union** fills every shell independently and remains the default. Use it for overlapping masonry. **Even–odd** leaves a cavity inside the second shell, fills an island inside the third and continues alternating. Winding direction does not change the filled region. Two intersecting shells leave the interior of their overlap empty under this rule. Original surface cells and their attributes survive either choice. A gap narrower than the voxel size can close.
+
+Try [Nested.obj](../Examples/Nested.obj). It has a one-metre block, an inner boundary from 0.25 to 0.75 m and a central insert from 0.4 to 0.6 m on each axis. In **Mesh** mode set **Cutaway depth** near one half. The ray viewer still shows the outer surface at export resolution.
+
+```sh
+mkdir -p build
+work="$(mktemp -d "$PWD/build/shells.XXXXXXXX")"
+svo-bake inspect Examples/Nested.svobake --json
+svo-bake bake Examples/Nested.svobake --out "$work/hollow.svo"
+svo-bake bake Examples/Nested.svobake --shell-union --out "$work/union.svo"
+svo-bake recipe Examples/Nested.obj --shell-parity --cell-cm 2 --out "$work/insert.svoproject"
+svo-bake bake "$work/insert.svoproject" --partitioned --out "$work/packed.svo"
+cmp "$work/hollow.svo" "$work/packed.svo"
+```
+
+Either shell option enables solid fill for meshes. `--shell-parity` selects even–odd and `--shell-union` restores union. They cannot be combined. At 2 cm, the fixture has 132,651 occupied cells with union and 121,815 with even–odd. Conservative triangle coverage keeps a 23 × 23 × 23 air region around an 11 × 11 × 11 solid insert. Replaying a log after changing fill rules requires an identical unedited SVOB base.
+
+Each component must have even crossing counts independently. Even–odd then pairs the combined crossings in height order within each column. The single-pass limit is four million combined crossings for this rule. Partitioning uses the same order and splits busy column windows. A point shared by disconnected triangle fans, duplicate coincident faces, a face that collapses at bake precision or a lost grid margin causes the strict even–odd check to fail. Separate touching shells or recenter distant coordinates. This check cannot prove that arbitrary surfaces are free of self-intersections.
+
+The stored Float32 origin and edge define the grid. Even when the mesh coordinates themselves are exactly representable, moving a surface near a cell boundary can change coverage. In a two-shell control with 2 cm cells, translating the model by 1,000 m on every axis shifted the inner planes from about 13.0000003 and 38.0000008 to 13.0004886 and 38.0004891 cells. The open interior grew from 23³ to 24³ cells. Use local coordinates for a repeatable boundary placement.
+
+### Save and exchange
+
+Existing surface and union recipes remain version 1 with no `shellParity` field. A version 2 `.svoproject` requires both `solid: true` and `shellParity: true` on an editable mesh. Version 2 `.svobake` files set both fields under `options` and set `suite.toolFormatVersion` to 2. Older readers reject the new recipe instead of silently filling its cavities. Switching back to union, or turning off **Solid interiors**, returns to a version 1 recipe. History keeps each choice. Ordinary SVOB snapshots and version 2 streams retain their existing binary formats.
+
 ## Capsule and attribute brushes
 
 Choose **Solid interiors** in the inspector and select a brush. Coordinates use the scaled world space of the baked scene, in metres. For a capsule supply both endpoints and the radius. Identical endpoints give a sphere. Use the **Roughness** ray display to inspect the byte channel directly. Dark means smooth and light means rough. Switch back to **Shaded** for colours. Roughness is a diagnostic channel here. The preview does not simulate a physical surface finish.
@@ -196,10 +223,10 @@ The optional `partitioned` flag preserves a large mesh's bake path through packi
 
 | Field | Meaning |
 | --- | --- |
-| `format`, `version` | `io.github.theisegoria.voxeloctreebaker.recipe`, integer 1 |
-| `suite` | `studio.project` schema 1, UUID `projectId`, tool `svo-bake`, `toolFormatVersion` 1, `createdWith` version and one reference |
+| `format`, `version` | `io.github.theisegoria.voxeloctreebaker.recipe`, integer 1 for surface or union, 2 for even–odd |
+| `suite` | `studio.project` schema 1, UUID `projectId`, tool `svo-bake`, `toolFormatVersion` matching the recipe version, `createdWith` version and one reference |
 | `suite.references[0]` | Role `scene`, kind `obj` or `gltf`, relative path and lowercase SHA-256 of the source bytes |
-| `options` | `cellCM` in 0.5–100, `sourceScale` in 0.001–4, Boolean `fit` and `solid`, optional Boolean `partitioned`, `surface` set to `cpu` or `metal` and up to 128 ordered `edits` with the editor's operation and material semantics |
+| `options` | `cellCM` in 0.5–100, `sourceScale` in 0.001–4, Boolean `fit` and `solid`, required `shellParity: true` in version 2 only, optional Boolean `partitioned`, `surface` set to `cpu` or `metal` and up to 128 ordered `edits` with the editor's operation and material semantics |
 
 Recipes are limited to 512 KiB and scenes to 256 MiB. Use local regular files. Absolute stored paths, parent traversal, links, hidden files and credential paths are rejected. Only the selected mesh is referenced. Embedded glTF buffers are required. OBJ sidecars, terrain folders, procedural demos and baked SVOB files cannot act as portable scene sources. Viewer settings are omitted. Choosing a Metal surface still leaves solid filling and edits on the CPU.
 
@@ -277,11 +304,15 @@ Centres are finite and limited to ±4 × 10¹² metres per axis. Size must be po
 ## Rules and limits
 
 - Use a triangulated, watertight mesh with exactly two incident triangles per undirected edge. Vertex positions are welded by exact coordinate equality after import. Open, non-manifold and degenerate inputs fail explicit solid requests. Disable **Solid interiors** to bake a surface. Edge pairing alone cannot detect every self-intersection or a non-manifold vertex.
-- A positive-Z scan through XY cell centres pairs crossings within each edge-connected shell. Half-open projected triangle edges assign a shared diagonal to one face. Independent shells combine by union. A separate nested shell will not create a cavity. Original surface attributes win. Interiors take 62% of the entry face’s base colour and a placeholder negative-Z normal. Cut faces use the shape’s inward normal.
+- A positive-Z scan through XY cell centres pairs crossings within each edge-connected shell by default. Half-open projected triangle edges assign a shared diagonal to one face. Independent shells combine by union unless [even–odd fill](#nested-shells-and-cavities) is selected. Original surface attributes win. Interiors take 62% of the entry face’s base colour and a placeholder negative-Z normal. Cut faces use the shape’s inward normal.
 - Sphere, capsule and axis-aligned cube operations touch cells whose boxes overlap the primitive, including tangencies. Cuts only remove occupied cells, additions populate empty cells with the selected material, and painting affects only existing cells. Operations outside the power-of-two root have no effect. The preview uses its own coarser grid, so inspect the full ray view before export. An entirely empty result is rejected.
 - The baker limits total occupancy to two million leaves, projected crossings to four million per component and combined fill spans and edit candidates to 75 million. It still applies the original triangle test budget. Raise cell size, split large scenes or add `--partitioned`. The [partitioned baker](Engine.md#partitioned-solids-and-edit-logs) fills and edits one block at a time, writes the same bytes and raises these limits to the 4 GiB file, 256 million crossings and 4.8 billion span and edit cells. GPU fill, custom material definitions and incremental topology rebuilds remain open. A host can pick up changed chunks from a [version 2 stream](#svob-version-2-streaming-layout), which is still published from a full rebuild.
 
 ## Reference checks
+
+The [nested-shell tests](../Tests/KitTests/SolidTests.swift) compare every cell in the example, reverse the winding, check overlapping blocks and compare packed output with the single pass under forced column splits. A second fixture uses two concentric torus skins. It checks the analytic inner void and wall outside a 3 cm band covering voxel and tessellation error.
+
+Three additional local 1 cm CPU bakes tested curved surfaces at depth ten. A pair of corrugated tubular knots with 184,320 triangles and 3.1 mm between skins held 9,549,086 cells with union and 2,094,333 with even–odd. The 4,096 sampled positions along the two centrelines were all occupied under union and all empty under even–odd. At this resolution the conservative surfaces cover the thin wall. A single trefoil with 4,774,467 cells and three interwoven knots with 14,546,426 cells produced identical bytes under both rules. These are procedural mesh checks on a local Apple silicon build.
 
 `script/test_solids.sh` compares a saved project replay against direct export, then tests the portable C++ reader on the one-metre cube with 2 cm cells. The 20 cm cavity removed 5,233 of 132,651 cells. All 100,000 directions from its centre reached solid material. The maximum absolute hit error was 3.1941 cm, below the 3.4641 cm voxel diagonal. These results cover this particular cavity.
 

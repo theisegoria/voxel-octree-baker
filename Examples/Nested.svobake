@@ -1,0 +1,31 @@
+{
+  "format" : "io.github.theisegoria.voxeloctreebaker.recipe",
+  "options" : {
+    "cellCM" : 2,
+    "edits" : [
+
+    ],
+    "fit" : false,
+    "shellParity" : true,
+    "solid" : true,
+    "sourceScale" : 1,
+    "surface" : "cpu"
+  },
+  "suite" : {
+    "createdWith" : "0.1.0",
+    "format" : "studio.project",
+    "projectId" : "DBC19FD6-6E32-4C6B-B754-329E2D2C31BF",
+    "references" : [
+      {
+        "kind" : "obj",
+        "path" : "Nested.obj",
+        "role" : "scene",
+        "sha256" : "a0f50cdfd8408d701478edf3b867dc1f6529bfdbbf3171ab7656310330ebed86"
+      }
+    ],
+    "schemaVersion" : 1,
+    "tool" : "svo-bake",
+    "toolFormatVersion" : 2
+  },
+  "version" : 2
+}

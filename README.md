@@ -38,6 +38,8 @@ Select the first cut and choose **Save Removed Cells…** to export a coloured P
 
 Try **Inspector → Solid interiors** on the aqueduct, then **Cut sphere → Apply edit**. The default centre passes through the front of the left pier. **Mesh** and **Cutaway depth** show a coarse cross-section. Return to the ray view for the actual export resolution and edit counts. Save a project to keep the source and edits. Export creates a read-only SVOB v1 snapshot.
 
+For a hollow model, import [Nested.obj](Examples/Nested.obj), enable **Solid interiors** and switch **Shell fill** between **Union** and **Even–odd**. Set **Cutaway depth** near halfway to see the centre insert inside the cavity. The [fill guide](docs/SVO_FORMAT.md#nested-shells-and-cavities) covers overlapping meshes and the portable [Nested.svobake](Examples/Nested.svobake) recipe.
+
 Choose **Cut capsule** to carve between two endpoints. Try **Paint capsule** to colour a strip, then **Roughness capsule** to change the finish without touching colour or normals. Select **Roughness** above the ray view to inspect the result. The [brush guide](docs/SVO_FORMAT.md#capsule-and-attribute-brushes) covers coordinates, the `repaint` command and local updates.
 
 Use **Save Log** to write ordered edits separately and **Replay Log** to apply them to the original solid recipe. The [binary edit log guide](docs/SVO_FORMAT.md#binary-edit-logs) includes CLI append, base verification and a byte-for-byte replay check.

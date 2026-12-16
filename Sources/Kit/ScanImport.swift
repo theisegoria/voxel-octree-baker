@@ -8,7 +8,7 @@ extension Engine {
     /// Write a new source document with a relative manifest pin. The embedded
     /// glTF keeps the project usable if its capture is archived or moved later.
     public static func importScan(_ bundle: URL, to destination: URL, cellCM: Double? = nil,
-                                  solid: Bool = false, partitioned: Bool = false) throws {
+                                  solid: Bool = false, partitioned: Bool = false, shellParity: Bool = false) throws {
         guard bundle.isFileURL, bundle.pathExtension.lowercased() == VoxelScan.fileExtension,
               destination.isFileURL, destination.pathExtension.lowercased() == Studio.projectExtension else {
             throw StudioError("Choose a .voxelscan capture and a new .svoproject document.")
@@ -22,7 +22,7 @@ extension Engine {
         let reference = try HistoryReference.make(file:bundle,relativeTo:destination,kind:"capture",role:"scan")
         let capture = try VoxelScan.read(bundle)
         let studio = capture.manifest.studio
-        guard !solid || studio.closed else {
+        guard !(solid || shellParity) || studio.closed else {
             throw StudioError("This scan has open edges. Import a surface instead of a solid.")
         }
         // Recheck the exact bytes being embedded, including when a capture was
@@ -36,7 +36,8 @@ extension Engine {
         project["cell"] = cellCM ?? Double(studio.suggestedCellCm)
         project.partitioned = partitioned ? true : nil
         project.solid = solid ? true : nil
-        if solid { try checkBake(project) }
+        if shellParity { project.setShellParity(true) }
+        if project.solid == true { try checkBake(project) }
         var history = try HistoryTimeline(data:project.encoded(),tool:Studio.cli)
         history.enable()
         try history.link(reference)

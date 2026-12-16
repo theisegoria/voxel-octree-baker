@@ -150,6 +150,27 @@ private struct ParameterRow: View {
     }
 }
 
+struct ShellFillPicker: View {
+    @Binding var parity: Bool
+
+    var body: some View {
+        VStack(alignment:.leading,spacing:5) {
+            Text("Shell fill").font(.subheadline.weight(.medium))
+            Picker("Shell fill",selection:$parity) {
+                Text("Union").tag(false)
+                Text("Even–odd").tag(true)
+            }.pickerStyle(.segmented).labelsHidden()
+            Group {
+                if parity {
+                    Text("Nested shells form cavities. Overlapping interiors cancel in pairs. Saves a version 2 recipe.")
+                } else {
+                    Text("Fill every closed shell, including overlaps and nested interiors.")
+                }
+            }.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+        }
+    }
+}
+
 struct SolidControls: View {
     @State private var reviewing = false
     let preview: StudioKit.Preview?
@@ -216,6 +237,9 @@ struct SolidControls: View {
             }))
             if document.project.solid == true {
                 Text("Closed meshes only. Edits use scaled world metres.").font(.caption).foregroundStyle(.secondary)
+                ShellFillPicker(parity:Binding(get:{ document.project.shellParity == true },set:{ enabled in
+                    update("Shell fill") { $0.setShellParity(enabled) }
+                }))
                 Picker("Shape",selection:$operation) {
                     ForEach(VolumeEdit.Operation.allCases,id:\.self) { op in Text(Self.label(op)).tag(op) }
                 }

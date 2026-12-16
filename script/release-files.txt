@@ -30,6 +30,8 @@ Examples/Hollow.terrain/volume/sdf.i16
 Examples/Hollow.terrain/wetness.u8
 Examples/Hollow.terrainproject
 Examples/Knob.i16
+Examples/Nested.obj
+Examples/Nested.svobake
 Examples/Sample.svoproject
 Examples/StrokeReview.svoproject
 Examples/Weave.gltf

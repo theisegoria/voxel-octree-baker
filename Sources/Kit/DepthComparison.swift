@@ -16,7 +16,8 @@ struct DepthComparison {
         let builder = project.partitioned == true && refine ? RefinedScene.Builder() : nil
         let partitioned = project.partitioned == true ? try MappedBake.project(project, faces:builder) : nil
         let grid = partitioned == nil ? try Grid(source,size:Float(project["cell"]) / 100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5,
-                            solid:project.solid == true, edits:project.edits ?? [], metal:project.metal == true,
+                            solid:project.solid == true, shellParity:project.shellParity == true,
+                            edits:project.edits ?? [], metal:project.metal == true,
                             retainFaces:refine) : nil
         let tree = try partitioned?.0 ?? Octree(data:grid.map(Octree.encode) ?? Data())
         let scale = Float(project["scale"])
@@ -29,6 +30,7 @@ struct DepthComparison {
             ? try positiveZ(tree:tree,source:source,scale:scale,width:width,precise:precise)
             : try ViewComparison.run(tree:tree,source:source,scale:scale,width:width,views:selected,precise:precise)
         result["cell_m"] = tree.cell
+        if project.shellParity == true { result["shell_parity"] = true }
         let rechecks = partitioned?.1.gpuRechecks ?? grid?.gpuRechecks
         result["surface_path"] = (rechecks == nil ? "cpu" : "metal") + (partitioned == nil ? "" : "-partitioned")
         result["surface_candidates"] = partitioned?.1.candidates ?? grid?.candidates ?? 0

@@ -14,5 +14,6 @@ docs/Irradiance.md script/check_irradiance.sh
 docs/Release.md script/release-files.txt
 docs/SVO_FORMAT.md Tests/KitTests/BrickBrushTests.swift
 docs/SVO_FORMAT.md Tests/KitTests/EditLogTests.swift
+docs/SVO_FORMAT.md Tests/KitTests/SolidTests.swift
 docs/SVO_FORMAT.md Tests/KitTests/StreamTests.swift
 docs/Version-0.2.md script/studio-link-1.0.sha256

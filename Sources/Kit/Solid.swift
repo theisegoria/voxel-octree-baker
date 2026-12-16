@@ -129,12 +129,79 @@ enum Solid {
         let index: Int
     }
 
+    /// Two faces per edge still allow two disconnected fans at one welded
+    /// point. Pair the corners of adjacent faces to test each vertex link.
+    /// Allocate these extra links only for an explicit even–odd request.
+    private struct VertexFans {
+        private var parent: [Int]
+        init(count: Int) { parent = Array(0..<(count*3)) }
+
+        private mutating func root(_ index: Int) -> Int {
+            var i = index
+            while parent[i] != i {
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            }
+            return i
+        }
+
+        mutating func connect(_ a: Int, _ b: Int, along edge: Edge, in source: [Triangle]) {
+            func corner(_ tri: Int, _ v: V3) -> Int {
+                3*tri + (source[tri].a == v ? 0 : (source[tri].b == v ? 1 : 2))
+            }
+            for v in [edge.a, edge.b] {
+                let first = root(corner(a,v)), second = root(corner(b,v))
+                parent[max(first,second)] = min(first,second)
+            }
+        }
+
+        mutating func validate(_ source: [Triangle], scan: Scan) throws {
+            // Use the very same transformed corners as the surface bake.
+            // When distinct original vertices become one point, the requested
+            // closed topology is no longer representable on this grid.
+            let precision = StudioError("Even–odd fill lost mesh detail at this scale. Recenter the mesh or adjust the cell size.")
+            var seen = [SIMD3<Double>:(root: Int, degree: Int)]()
+            for (index, t) in source.enumerated() {
+                if index % 512 == 0 { try Task.checkCancellation() }
+                let a = scan.point(t.a), b = scan.point(t.b), c = scan.point(t.c)
+                // Match the degeneracy threshold in GridFrame.footprint.
+                guard simd_length_squared(simd_cross(b-a,c-a)) >= 1e-16 else { throw precision }
+                for (offset, p) in [a,b,c].enumerated() {
+                    guard simd_reduce_min(p) > 0, simd_reduce_max(p) < Double(scan.side) else { throw precision }
+                    let fan = root(index*3+offset)
+                    if let old = seen[p] {
+                        guard old.root == fan else {
+                            let other = source[old.root/3]
+                            guard [other.a,other.b,other.c][old.root%3] == [t.a,t.b,t.c][offset] else { throw precision }
+                            throw StudioError("Non-manifold vertex. Separate shells that meet only at a point before using even–odd fill.")
+                        }
+                        seen[p] = (fan, old.degree+1)
+                    } else { seen[p] = (fan,1) }
+                }
+            }
+            guard seen.values.allSatisfy({ $0.degree >= 3 }) else {
+                throw StudioError("Coincident faces cannot enclose a solid. Remove duplicate faces before using even–odd fill.")
+            }
+        }
+    }
+
+    /// A merged even count can hide two odd counts on separate shells.
+    /// Check every original component before pairing across components.
+    static func validateParity<S: Sequence>(_ shells: S) throws where S.Element == Int {
+        var odd = Set<Int>()
+        for shell in shells {
+            if !odd.insert(shell).inserted { odd.remove(shell) }
+        }
+        guard odd.isEmpty else { throw StudioError("Ambiguous solid crossing. Repair the mesh or use surface mode.") }
+    }
+
     /// Weld coincident positions, then group by paired edges. Independent shells
     /// are unioned so intersecting masonry blocks cannot cancel one another.
     /// Returns the lowest triangle index of each triangle's closed shell.
-    static func roots(_ source: [Triangle]) throws -> [Int] {
+    static func roots(_ source: [Triangle], validating scan: Scan? = nil) throws -> [Int] {
         var parent = Array(source.indices)
         var owner = [Edge: Int]()
+        var fans = scan.map { _ in VertexFans(count:source.count) }
         func root(_ index: Int) -> Int {
             var i = index
             while parent[i] != i {
@@ -145,7 +212,8 @@ enum Solid {
         }
         for (i,t) in source.enumerated() {
             if i % 512 == 0 { try Task.checkCancellation() }
-            guard simd_length_squared(simd_cross(t.b-t.a, t.c-t.a)) > 0 else {
+            let a = SIMD3<Double>(t.a)
+            guard simd_length_squared(simd_cross(SIMD3<Double>(t.b)-a, SIMD3<Double>(t.c)-a)) > 0 else {
                 throw StudioError("Solid fill requires nondegenerate triangles. Repair the mesh or use surface mode.")
             }
             for edge in [Edge(t.a,t.b), Edge(t.b,t.c), Edge(t.c,t.a)] {
@@ -153,12 +221,17 @@ enum Solid {
                     guard previous >= 0 else { throw StudioError("Non-manifold edge. Repair the mesh or use surface mode.") }
                     let a = root(i), b = root(previous)
                     parent[max(a,b)] = min(a,b)
+                    fans?.connect(i,previous,along:edge,in:source)
                     owner[edge] = -1
                 } else { owner[edge] = i }
             }
         }
         guard !owner.values.contains(where: { $0 >= 0 }) else {
             throw StudioError("Open mesh. Solid fill requires two faces per edge. Disable Solid interiors to bake the surface.")
+        }
+        if let scan {
+            owner.removeAll(keepingCapacity:false)
+            try fans?.validate(source,scan:scan)
         }
         return source.indices.map { root($0) }
     }
@@ -179,7 +252,7 @@ enum Solid {
         let cell: Float
         let side: Int
 
-        func point(_ p: V3) -> D { D((p*scale-origin)/cell) }
+        func point(_ p: V3) -> D { GridFrame.point(p,scale:scale,origin:origin,cell:cell) }
         func clip(_ v: Double) -> Int { Int(max(0, min(Double(side-1), floor(v)))) }
         // Orient every projected triangle counter-clockwise. Half-open edges
         // assign a shared diagonal to exactly one triangle.
@@ -232,7 +305,7 @@ enum Solid {
         }
     }
 
-    static func fill(_ source: [Triangle], scale: Float, origin: V3, cell: Float, side: Int,
+    static func fill(_ source: [Triangle], scale: Float, origin: V3, cell: Float, parity: Bool = false, side: Int,
                      cells: inout [Int:Surface], edits: [VolumeEdit], collecting: RemovalCollector? = nil) throws -> SolidStats {
         collecting?.origin = origin
         collecting?.cell = cell
@@ -242,7 +315,9 @@ enum Solid {
         let scan = Scan(scale:scale,origin:origin,cell:cell,side:side)
         let limit = 2_000_000
         var budget = 75_000_000
-        for group in try components(source) {
+        let shells = parity ? try roots(source,validating:scan) : []
+        let groups = parity ? [Array(source.indices)] : try components(source)
+        for group in groups {
             var columns = [Int:[Crossing]]()
             var count = 0
             for i in group {
@@ -256,6 +331,7 @@ enum Solid {
                 if key % 128 == 0 { try Task.checkCancellation() }
                 let hits = columns[key]!.sorted { $0.z == $1.z ? $0.index < $1.index : $0.z < $1.z }
                 guard hits.count.isMultiple(of: 2) else { throw StudioError("Ambiguous solid crossing. Repair the mesh or use surface mode.") }
+                if parity { try validateParity(hits.lazy.map { shells[$0.index] }) }
                 for j in stride(from: 0, to: hits.count, by: 2) {
                     let low = scan.clip(hits[j].z), high = scan.clip(hits[j+1].z)
                     budget -= high-low+1

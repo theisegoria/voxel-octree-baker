@@ -28,10 +28,20 @@ public struct Control: Sendable, Identifiable {
 
 public struct Project: Codable, Sendable, Equatable {
     public let format: String
-    public let version: Int
+    public private(set) var version: Int
     public var name: String
     public var values: [String: Double]
-    public var solid: Bool?
+    public var solid: Bool? {
+        didSet { if solid != true && shellParity == true { setShellParity(false) } }
+    }
+    /// Version 2 opts into even–odd fill. An absent field preserves v1 union semantics.
+    public private(set) var shellParity: Bool?
+
+    public mutating func setShellParity(_ enabled: Bool) {
+        if enabled { solid = true }
+        shellParity = enabled ? true : nil
+        version = enabled ? 2 : 1
+    }
     public var metal: Bool?
     /// Bake the source in spatial partitions. Absent keeps the single-pass baker.
     public var partitioned: Bool?
@@ -54,11 +64,17 @@ public struct Project: Codable, Sendable, Equatable {
         set { values[key] = newValue }
     }
 
-    public static func read(_ data: Data) throws -> Project {
-        let project = try JSONDecoder().decode(Self.self, from: data)
-        guard project.format == Studio.identifier, project.version == 1 else {
+    private func validateFormat() throws {
+        let union = version == 1 && shellParity == nil
+        let parity = version == 2 && shellParity == true && solid == true && !isOctree && !isTerrain
+        guard format == Studio.identifier && (union || parity) else {
             throw StudioError("This file is for another tool or project version.")
         }
+    }
+
+    public static func read(_ data: Data) throws -> Project {
+        let project = try JSONDecoder().decode(Self.self, from: data)
+        try project.validateFormat()
         for control in Engine.controls where !control.range.contains(project[control.key]) {
             throw StudioError("Out of range: \(control.title)")
         }
@@ -78,6 +94,7 @@ public struct Project: Codable, Sendable, Equatable {
     }
 
     public func encoded() throws -> Data {
+        try validateFormat()
         if isVolume { try VolumeSource.validateCuts(edits ?? []) }
         else { try VolumeEdit.validate(edits ?? []) }
         let encoder = JSONEncoder()

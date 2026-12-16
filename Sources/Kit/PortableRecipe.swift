@@ -51,6 +51,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
         enum Surface: String, Codable, Sendable { case cpu, metal }
         let cellCM, sourceScale: Double
         let fit, solid: Bool
+        let shellParity: Bool?
         let surface: Surface
         let partitioned: Bool?
         let edits: [VolumeEdit]
@@ -60,6 +61,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
             sourceScale = project["scale"]
             fit = project["fit"] > 0.5
             solid = project.solid == true
+            shellParity = project.shellParity
             surface = project.metal == true ? .metal : .cpu
             partitioned = project.partitioned == true ? true : nil
             edits = project.edits ?? []
@@ -75,6 +77,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
             p["scale"] = sourceScale
             p["fit"] = fit ? 1 : 0
             p.solid = solid ? true : nil
+            if shellParity == true { p.setShellParity(true) }
             p.metal = surface == .metal ? true : nil
             p.partitioned = partitioned
             p.edits = edits.isEmpty ? nil : edits
@@ -143,8 +146,8 @@ struct PortableRecipe: Codable, Equatable, Sendable {
               let refs = envelope["references"] as? [[String:Any]], refs.count == 1,
               Set(refs[0].keys) == ["kind","role","path","sha256"],
               let options = object["options"] as? [String:Any],
-              Set(options.keys).subtracting(["partitioned"]) == ["cellCM","sourceScale","fit","solid","surface","edits"],
-              !(options["partitioned"] is NSNull),
+              Set(options.keys).subtracting(["partitioned","shellParity"]) == ["cellCM","sourceScale","fit","solid","surface","edits"],
+              !(options["partitioned"] is NSNull), !(options["shellParity"] is NSNull),
               let edits = options["edits"] as? [[String:Any]], edits.count <= 128,
               edits.allSatisfy({ Set($0.keys).isSubset(of:["operation","center","radius","material","end","roughness","brick"]) }) else {
             throw StudioError("Unsupported portable recipe layout. Expected one scene and no journal.")
@@ -155,7 +158,9 @@ struct PortableRecipe: Codable, Equatable, Sendable {
     }
 
     private func validate() throws {
-        guard format == Self.fileType, version == 1, suite.format == "studio.project",
+        let union = version == 1 && options.shellParity == nil
+        let parity = version == 2 && options.shellParity == true && options.solid
+        guard format == Self.fileType, union || parity, suite.format == "studio.project",
               suite.schemaVersion == 1, suite.tool == Studio.cli, suite.toolFormatVersion == version,
               (1...32).contains(suite.createdWith.utf8.count),
               suite.createdWith.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }),
@@ -214,8 +219,8 @@ struct PortableRecipe: Codable, Equatable, Sendable {
         }
         let sceneRef = try HistoryReference.make(file:scene,relativeTo:output,kind:kind,role:"scene")
         let envelope = Envelope(format:"studio.project",schemaVersion:1,projectId:UUID(),tool:Studio.cli,
-                                toolFormatVersion:1,createdWith:"0.1.0",references:[sceneRef])
-        let recipe = Self(format:fileType,version:1,suite:envelope,options:Options(settings))
+                                toolFormatVersion:settings.version,createdWith:"0.1.0",references:[sceneRef])
+        let recipe = Self(format:fileType,version:settings.version,suite:envelope,options:Options(settings))
         try recipe.publish(to:output,matching:matchingEmbedded ? settings : nil)
     }
 
@@ -238,6 +243,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
                 "source_scale":options.sourceScale,"fit":options.fit,"solid":options.solid,
                 "surface":options.surface.rawValue,"edit_count":options.edits.count]
         if let partitioned = options.partitioned { summary["partitioned"] = partitioned }
+        if options.shellParity == true { summary["shell_parity"] = true }
         return summary
     }
 }

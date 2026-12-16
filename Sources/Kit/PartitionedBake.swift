@@ -71,7 +71,8 @@ enum PartitionedBake {
         }
         let solid = project.solid == true
         return try run(Triangle.scene(project), size: Float(project["cell"]) / 100, scale: Float(project["scale"]),
-                       fit: project["fit"] > 0.5, solid: solid, edits: solid ? project.edits ?? [] : [],
+                       fit: project["fit"] > 0.5, solid: solid, shellParity: project.shellParity == true,
+                       edits: solid ? project.edits ?? [] : [],
                        spools: spools, leafLimit: leafLimit, dry: dry, faces: faces,
                        metal: project.metal == true ? .automatic : nil, collecting: collecting, emit: emit)
     }
@@ -84,11 +85,12 @@ enum PartitionedBake {
     }
 
     static func data(_ source: [Triangle], size: Float, scale: Float = 1, fit: Bool = false,
-                     solid: Bool = false, edits: [VolumeEdit] = [],
+                     solid: Bool = false, shellParity: Bool = false, edits: [VolumeEdit] = [],
                      batch: Int = crossingBatch, faces: RefinedScene.Builder? = nil,
                      metal: MetalVoxelizer.Library? = nil) throws -> (Data, PartitionedReport) {
         var bytes = Data()
-        let report = try run(source, size: size, scale: scale, fit: fit, solid: solid, edits: edits, spools: nil,
+        let report = try run(source, size: size, scale: scale, fit: fit, solid: solid, shellParity: shellParity,
+                             edits: edits, spools: nil,
                              leafLimit: residentLeafLimit, dry: false, batch: batch, faces: faces,
                              metal: metal) { bytes.append($0) }
         return (bytes, report)
@@ -416,7 +418,8 @@ enum PartitionedBake {
         let index, column: UInt32
     }
 
-    private static func run(_ source: [Triangle], size: Float, scale: Float, fit: Bool, solid: Bool, edits: [VolumeEdit],
+    private static func run(_ source: [Triangle], size: Float, scale: Float, fit: Bool, solid: Bool,
+                            shellParity: Bool, edits: [VolumeEdit],
                             spools: URL?, leafLimit: Int?, dry: Bool, batch: Int = crossingBatch,
                             faces: RefinedScene.Builder? = nil, metal: MetalVoxelizer.Library? = nil,
                             collecting: RemovalCollector? = nil, emit: (Data) throws -> Void) throws -> PartitionedReport {
@@ -432,7 +435,8 @@ enum PartitionedBake {
         faces?.place(source, scale: scale, origin: frame.base, cell: frame.cell)
         guard depth > 6 else {
             // A tree this shallow is one resident chunk of at most 262,144 cells.
-            let grid = try Grid(source, size: size, limit: 1024, scale: scale, fit: fit, solid: solid, edits: edits,
+            let grid = try Grid(source, size: size, limit: 1024, scale: scale, fit: fit, solid: solid,
+                                shellParity: shellParity, edits: edits,
                                 metal: metal != nil, retainFaces: faces != nil, library: metal ?? .automatic, collecting: collecting)
             let bytes = Octree.encode(grid)
             let tree = try Octree(data: bytes)
@@ -498,7 +502,8 @@ enum PartitionedBake {
         var roots = [Int](), tiles = [Int](repeating: 0, count: 1025), tileBins = [UInt32]()
         var stats = SolidStats(impacts:Array(repeating:CellImpact(),count:solid ? edits.count : 0)), budget = solidBudget
         /// Fill spans of the columns in a window, per column in single-pass order:
-        /// shells by their lowest triangle, then upward. `slots` index `tileBins`.
+        /// Union sorts by shell first. Even–odd pairs all crossings by height.
+        /// `slots` index `tileBins`.
         func spans(_ slots: Range<Int>, _ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>,
                    _ body: (Int, Int, ClosedRange<Int>, Int) throws -> Void) throws {
             var hits = [Hit]()
@@ -523,17 +528,20 @@ enum PartitionedBake {
             }
             hits.sort { a, b in
                 if a.column != b.column { return a.column < b.column }
-                let first = roots[Int(a.index)], second = roots[Int(b.index)]
-                if first != second { return first < second }
+                if !shellParity {
+                    let first = roots[Int(a.index)], second = roots[Int(b.index)]
+                    if first != second { return first < second }
+                }
                 return a.z == b.z ? a.index < b.index : a.z < b.z
             }
             var at = 0
             while at < hits.count {
                 let first = at, column = hits[at].column, root = roots[Int(hits[at].index)]
-                repeat { at += 1 } while at < hits.count && hits[at].column == column && roots[Int(hits[at].index)] == root
+                repeat { at += 1 } while at < hits.count && hits[at].column == column && (shellParity || roots[Int(hits[at].index)] == root)
                 guard (at - first).isMultiple(of: 2) else {
                     throw StudioError("Ambiguous solid crossing. Repair the mesh or use surface mode.")
                 }
+                if shellParity { try Solid.validateParity(hits[first..<at].lazy.map { roots[Int($0.index)] }) }
                 let x = xs.lowerBound + Int(column) % xs.count, y = ys.lowerBound + Int(column) / xs.count
                 for j in stride(from: first, to: at, by: 2) {
                     try body(x, y, scan.clip(hits[j].z)...scan.clip(hits[j + 1].z), Int(hits[j].index))
@@ -541,7 +549,7 @@ enum PartitionedBake {
             }
         }
         if solid {
-            roots = try Solid.roots(source)
+            roots = try Solid.roots(source,validating:shellParity ? scan : nil)
             var tileReferences = 0
             for (index, tri) in source.enumerated() {
                 if index % 256 == 0 { try Task.checkCancellation() }
