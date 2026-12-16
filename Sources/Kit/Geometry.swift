@@ -25,30 +25,7 @@ struct Triangle {
     }
 
     static func obj(_ data: Data) throws -> [Triangle] {
-        guard let text = String(data: data, encoding: .utf8) else { throw StudioError("OBJ must use UTF-8 text.") }
-        var vertices = [V3](), triangles = [Triangle]()
-        for raw in text.split(whereSeparator: \.isNewline) {
-            let parts = raw.prefix(while: { $0 != "#" }).split(whereSeparator: \.isWhitespace)
-            switch parts.first {
-            case "v":
-                guard parts.count >= 4, let x = Float(parts[1]), let y = Float(parts[2]), let z = Float(parts[3]),
-                      x.isFinite, y.isFinite, z.isFinite else { throw StudioError("Invalid OBJ vertex.") }
-                vertices.append(V3(x, y, z))
-            case "f":
-                let points = try parts.dropFirst().map { part -> V3 in
-                    guard let v = Int(part.prefix(while: { $0 != "/" })), v != 0 else { throw StudioError("Invalid OBJ face.") }
-                    let i = v > 0 ? v - 1 : vertices.count + v
-                    guard vertices.indices.contains(i) else { throw StudioError("OBJ index is out of range.") }
-                    return vertices[i]
-                }
-                guard points.count >= 3, triangles.count + points.count <= 1_000_002 else { throw StudioError("Expected 3 or more vertices per face and at most one million triangles.") }
-                for i in 2..<points.count {
-                    triangles.append(Triangle(points[0], points[i-1], points[i], V3(0.57,0.76,0.72)))
-                }
-            default: break
-            }
-        }
-        return triangles
+        try OBJReader.read(data)
     }
 
     /// Procedural aqueduct with a vaulted passage and contrasting masonry.

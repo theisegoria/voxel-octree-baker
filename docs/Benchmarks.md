@@ -118,6 +118,21 @@ The palette cut simulated 4 MiB cache misses on the carved cube from 74,478 to 8
 
 The version 2 reader now computes the same CRC-32 eight bytes at a time. The C++20 check compared 32,812 slices at all eight alignments with a bitwise implementation, then checked three files and loaded 11,624 live subtrees. On a single 4 MiB buffer the table measured 2.14 GB/s and the bitwise loop 0.154 GB/s. That difference measures checksum computation alone. A complete paged-reader comparison also needs file reads and cache misses.
 
+## Wavefront import
+
+One Apple silicon Mac ran three pairs of Release CLI processes per mesh, alternating which reader ran first. Each process performed a complete partitioned CPU bake to a fresh file. These medians include parsing, voxelisation, validation and writing. The writer and intersection tests were held fixed for this comparison. All 18 output pairs had identical SHA-256 digests.
+
+| Input | Cell edge (cm) | Previous (ms) | New (ms) | Previous peak RSS (MiB) | New peak RSS (MiB) |
+|---|---:|---:|---:|---:|---:|
+| Trefoil | 1 | 289.22 | 199.44 | 27.75 | 26.14 |
+| Double shells | 1 | 1209.01 | 728.37 | 65.44 | 56.75 |
+| Layered sheets | 1 | 787.32 | 454.49 | 55.48 | 47.14 |
+| Needles | 6.25 | 445.69 | 228.26 | 40.78 | 31.33 |
+| Three woven knots, 995,328 triangles | 1 | 4784.79 | 1845.23 | 306.22 | 214.75 |
+| S-11 rest mesh at 10× scale | 0.5 | 490.43 | 322.34 | 36.27 | 32.12 |
+
+The S-11 measurement used a local adaptation of [FaceNinja](https://faceninja.net/) geometry under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The OBJ omitted textures, skinning and expressions. These six sources already contained triangles. Separate tests compare a concave outline with an independently triangulated reference across all starting vertices, windings and plane orientations.
+
 ## Source and scope
 
 The CLI uses the same `studio.bench` schema 1 implementation in each independent repository. [StudioBench.swift](../Sources/Kit/StudioBench.swift) has SHA-256 `56038f34a992d909c4a6649537c5965c0761642c1e3f64079c0c1d63de462507`. [BenchMeasurements.swift](../Sources/Kit/BenchMeasurements.swift) contains the tool-specific fixture and metric list. Tests cover threshold direction, machine separation, clean-history selection, duplicates, missing and renamed metrics, deterministic reporting and malformed input. Longer validation suites remain separate from these quick runs.

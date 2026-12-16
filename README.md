@@ -14,6 +14,8 @@ Orbit the aqueduct and switch diagnostic views. Export the tree and inspect its 
 
 Drag to orbit, use the zoom slider to inspect details, and double-click to reset the camera. Save the project to preserve the inputs. Export creates a separate runtime artifact.
 
+You can import a UTF-8 OBJ with concave outlines directly. A single U-shaped face keeps its notch open. Split polygons with holes or nonplanar faces into triangles in your modelling tool first.
+
 For accurate mesh picking, choose **Inspector → Export Precise Ray Pair…**. This writes the same conservative octree and a separate triangle index. Try the [grazing-ray example](docs/Engine.md#precise-ray-hits) with the CLI or the portable C++23 reader.
 
 Choose **Inspector → Compare Views…** to [compare triangle and voxel hits](docs/Engine.md#other-views) from all six axes and the current camera. Switch to **Precise hits** on a CPU surface bake and use **Save JSON…** to retain the results. The camera entry can be replayed with `svo-bake compare --view`.
