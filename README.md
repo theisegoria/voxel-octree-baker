@@ -12,6 +12,10 @@ Open `VoxelOctreeBaker.xcodeproj` with Xcode 27 and run the app, or use `./scrip
 
 Orbit the aqueduct and switch diagnostic views. Export the tree and inspect its chunk statistics from the command line.
 
+Switch to **Relief** to inspect the shape of overlapping shells. Light catches the stored normals and roughness, while nearby occupied cells darken creases.
+
+Choose **Measure** (⇧⌘M) to [inspect a baked cell or measure between two surfaces](docs/Engine.md#measure-the-baked-surface). Click two points or aim the crosshair and press Return. The ruler shows the hit cell, entry face, colour, roughness and distance in metres. **Copy JSON** gives you both world positions for a game-side check.
+
 Drag to orbit, use the zoom slider to inspect details, and double-click to reset the camera. Save the project to preserve the inputs. Export creates a separate runtime artifact.
 
 You can import a UTF-8 OBJ with concave outlines directly. A single U-shaped face keeps its notch open. Split polygons with holes or nonplanar faces into triangles in your modelling tool first.

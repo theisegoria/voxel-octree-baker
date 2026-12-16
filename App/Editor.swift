@@ -17,7 +17,7 @@ struct Editor: View {
     @State private var flight = false
     @State private var eye = SIMD3<Float>(0.5,0.5,1.9)
     @FocusState private var focused: Bool
-    private let displays = ["Shaded","Level","Normal","Chunks","Roughness"]
+    private let displays = ["Shaded","Level","Normal","Chunks","Roughness","Relief"]
     private var meshMode: Bool { mesh && !document.project.isOctree && !document.project.isTerrain }
     @State private var preview: StudioKit.Preview?
     @State private var revision = 0
@@ -25,6 +25,7 @@ struct Editor: View {
     @State private var playing = false
     @State private var camera = Camera()
     @State private var dragStart: Camera?
+    @State private var measure = SurfaceInstrument()
     @SceneStorage("showInspector") private var inspector = false
     @State private var importing = false
     @State private var readingTerrain = false
@@ -39,6 +40,10 @@ struct Editor: View {
     @AppStorage("hints") private var hints = true
 
     private var request: Request { Request(project: document.project, mode: meshMode ? 0 : 4, time: time) }
+    private var lens: ViewerLens {
+        ViewerLens(yaw: camera.yaw, pitch: camera.pitch, zoom: camera.zoom, eye: flight ? eye : nil)
+    }
+    private var measuredRevision: Int { measure.enabled && !meshMode && preview?.octree != nil ? revision : -1 }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -51,14 +56,18 @@ struct Editor: View {
                 if meshMode {
                     Text("Cutaway preview").font(.headline)
                 } else {
-                    Picker("Display",selection:$mode) {
-                        ForEach(displays,id:\.self) { title in
-                            Text(LocalizedStringKey(title)).tag(displays.firstIndex(of:title) ?? 0)
-                        }
-                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                    ViewThatFits(in: .horizontal) {
+                        displayPicker.pickerStyle(.segmented).fixedSize()
+                        displayPicker.pickerStyle(.menu).fixedSize()
+                    }
                 }
                 Spacer(minLength:0)
                 if !meshMode {
+                    Toggle("Measure", systemImage: "ruler", isOn: $measure.enabled)
+                        .toggleStyle(.button).labelStyle(.iconOnly)
+                        .keyboardShortcut("m", modifiers: [.command, .shift])
+                        .help("Measure two baked surfaces")
+                        .disabled(preview?.octree == nil || rendererFailure != nil)
                     Toggle("Fly",systemImage:"airplane",isOn:$flight)
                         .toggleStyle(.button).keyboardShortcut("f",modifiers:[.command,.option])
                 }
@@ -71,7 +80,20 @@ struct Editor: View {
                     if enabled { startFlight() }
                     focused = true
                 }
-                .onChange(of:mesh) { _,enabled in if enabled { flight = false; inspector = true } }
+                .onChange(of:mesh) { _,enabled in if enabled { measure.enabled = false; flight = false; inspector = true } }
+                .onChange(of: measure.enabled) { _, enabled in
+                    if enabled { focused = true }
+                }
+                .task(id: measuredRevision) {
+                    await measure.attach(measuredRevision >= 0 ? preview?.octree : nil, revision: measuredRevision)
+                }
+            if measuredRevision >= 0 {
+                SurfaceRuler(instrument: measure) {
+                    guard !busy else { return }
+                    focused = true
+                    measure.pick(SIMD2(repeating: 0.5), lens: lens, revision: revision)
+                }
+            }
             statusBar
         }
         .inspector(isPresented: $inspector) {
@@ -124,6 +146,13 @@ struct Editor: View {
         .task(id: request) { await refresh(request) }
         .tint(Theme.accent)
     }
+    private var displayPicker: some View {
+        Picker("Display", selection: $mode) {
+            ForEach(displays.indices, id: \.self) { index in
+                Text(LocalizedStringKey(displays[index])).tag(index)
+            }
+        }.labelsHidden()
+    }
     private var forward: SIMD3<Float> {
         let y = Float(camera.yaw), p = Float(camera.pitch)
         return SIMD3(sin(y)*cos(p), -sin(p), -cos(y)*cos(p))
@@ -132,6 +161,18 @@ struct Editor: View {
     private func reset() { camera = Camera(); startFlight() }
     private func navigate(_ press: KeyPress) -> KeyPress.Result {
         guard press.modifiers.intersection([.command,.control,.option]).isEmpty else { return .ignored }
+        if measure.enabled {
+            switch press.key {
+            case .escape: measure.enabled = false; return .handled
+            case .delete: measure.clear(); return .handled
+            case .return:
+                if press.phase == .down && !busy {
+                    measure.pick(SIMD2(repeating: 0.5), lens: lens, revision: revision)
+                }
+                return .handled
+            default: break
+            }
+        }
         switch press.key {
         case .leftArrow: camera.yaw -= 0.075
         case .rightArrow: camera.yaw += 0.075
@@ -159,7 +200,20 @@ struct Editor: View {
             if let preview {
                 Group {
                     if let tree = preview.octree {
-                        RayViewport(tree:tree,revision:revision,camera:camera,mode:mode,flight:flight,eye:eye) { rendererFailure = $0 }
+                        GeometryReader { geometry in
+                            RayViewport(tree: tree, revision: revision, lens: lens, mode: mode,
+                                        pick: measure.pending, instrument: measure) { rendererFailure = $0 }
+                                .contentShape(Rectangle())
+                                .simultaneousGesture(SpatialTapGesture().onEnded { event in
+                                    guard measure.enabled, !busy, geometry.size.width > 0, geometry.size.height > 0 else { return }
+                                    focused = true
+                                    measure.pick(SIMD2(event.location.x / geometry.size.width, event.location.y / geometry.size.height),
+                                                 lens: lens, revision: revision)
+                                })
+                                .overlay {
+                                    if measure.enabled { SurfaceOverlay(lens: lens, ruler: measure.ruler) }
+                                }
+                        }
                     } else {
                         Viewport(mesh:preview.mesh, revision:revision, camera:camera) { rendererFailure = $0 }
                     }
@@ -172,7 +226,7 @@ struct Editor: View {
                         camera.yaw = start.yaw + value.translation.width * 0.008
                         camera.pitch = max(-1.55, min(1.55, start.pitch + value.translation.height * 0.008))
                     }.onEnded { _ in dragStart = nil })
-                    .onTapGesture(count: 2) { reset() }
+                    .onTapGesture(count: 2) { if !measure.enabled { reset() } }
             }
             if let issue = rendererFailure ?? failure {
                 ContentUnavailableView("Preview unavailable", systemImage: "exclamationmark.triangle", description: Text(LocalizedStringKey(issue)))
@@ -192,7 +246,7 @@ struct Editor: View {
             }
         }
         .overlay(alignment:.bottomLeading) {
-            if hints, preview != nil, failure == nil {
+            if hints, preview != nil, failure == nil, !measure.enabled {
                 StudioHUD(text:flight ? String(localized:"WASD · Q/E height · Arrow keys to turn") : String(localized:"Drag to orbit · Double-click to reset"))
                     .padding(12).allowsHitTesting(false)
             }
@@ -350,10 +404,10 @@ struct Editor: View {
 private struct RayViewport: NSViewRepresentable {
     let tree: Data
     let revision: Int
-    let camera: Camera
+    let lens: ViewerLens
     let mode: Int
-    let flight: Bool
-    let eye: SIMD3<Float>
+    let pick: SurfacePick?
+    let instrument: SurfaceInstrument
     let onError: @MainActor (String) -> Void
 
     func makeCoordinator() -> RayRenderer { RayRenderer() }
@@ -381,10 +435,9 @@ private struct RayViewport: NSViewRepresentable {
             renderer.revision = revision
             if renderer.mapping == nil { Task { @MainActor in onError("Unable to allocate the octree buffer.") } }
         }
-        renderer.camera = camera
+        renderer.lens = lens
         renderer.mode = mode
-        renderer.flight = flight
-        renderer.eye = eye
+        if let pick, pick.revision == revision { renderer.sample(pick, in: view, instrument: instrument) }
         view.needsDisplay = true
     }
 }
@@ -392,8 +445,8 @@ private struct RayViewport: NSViewRepresentable {
 private final class RayView: MTKView {
     override func layout() {
         super.layout()
-        let scale = min(1, 860 / max(1,max(bounds.width,bounds.height)))
-        let size = CGSize(width:max(1,(bounds.width*scale).rounded()),height:max(1,(bounds.height*scale).rounded()))
+        let texture = ViewerLens.textureSize(width: bounds.width, height: bounds.height)
+        let size = CGSize(width: texture.x, height: texture.y)
         if drawableSize != size { drawableSize = size }
         needsDisplay = true
     }
@@ -401,11 +454,10 @@ private final class RayView: MTKView {
 
 @MainActor private final class RayRenderer: NSObject, MTKViewDelegate {
     var revision = -1
-    var camera = Camera()
+    var lens = ViewerLens(yaw: Studio.yaw, pitch: Studio.pitch, zoom: 1)
     var mode = 0
-    var flight = false
-    var eye = SIMD3<Float>.zero
     var mapping: MTLBuffer?
+    private var sampler: SurfaceSampler?
     private var queue: MTLCommandQueue?
     private var pipeline: MTLComputePipelineState?
 
@@ -415,16 +467,27 @@ private final class RayView: MTKView {
             throw StudioError("Metal ray casting is unavailable.")
         }
         pipeline = try gpu.makeComputePipelineState(function:shader)
+        sampler = SurfaceSampler(device: gpu)
         self.queue = queue
         view.device = gpu
         view.delegate = self
     }
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { view.needsDisplay = true }
+
+    func sample(_ pick: SurfacePick, in view: MTKView, instrument: SurfaceInstrument) {
+        guard let mapping, let sampler, let queue else {
+            Task { @MainActor in instrument.complete(pick.id, sample: nil, failed: true) }
+            return
+        }
+        sampler.sample(pick, size: SIMD2(Int(view.drawableSize.width), Int(view.drawableSize.height)),
+                       mapping: mapping, queue: queue, instrument: instrument)
+    }
+
     func draw(in view: MTKView) {
         guard let mapping, let pipeline, let drawable = view.currentDrawable,
               let command = queue?.makeCommandBuffer(), let encoder = command.makeComputeCommandEncoder() else { return }
-        var uniforms = SIMD4<Float>(Float(camera.yaw),Float(camera.pitch),Float(camera.zoom),Float(mode))
-        var position = SIMD4<Float>(eye,flight ? 1 : 0)
+        var uniforms = lens.uniforms(mode: mode)
+        var position = lens.position
         encoder.setComputePipelineState(pipeline)
         encoder.setBuffer(mapping,offset:0,index:0)
         encoder.setBytes(&uniforms,length:16,index:1)

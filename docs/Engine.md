@@ -16,9 +16,25 @@ Use a self-contained glTF 2.0 file or a UTF-8 Wavefront OBJ. The glTF reader app
 
 OBJ faces may use absolute or relative position indices, with optional texture and normal indices. The baker uses positions, assigns a common material and computes surface normals. Strictly convex faces retain their original triangle fan order. For a simple concave outline, the reader projects onto the dominant face plane and clips triangles inside the boundary. Shared collinear vertices stay on the boundary so neighbouring solid faces can still meet edge to edge. Crossing, repeated or collapsed polygon edges produce a line-numbered diagnostic. Triangulate nonplanar faces and polygons with interior holes before import. The limit is one million triangles after triangulation.
 
-Coordinates are in metres with Y up. The **Shaded** view shows surface colors. **Level** shows discrete near-to-far distance bands calibrated to the tree depth. All leaves in this file version have the same depth. **Normal** decodes the octahedral surface normals. **Chunks** assigns colors to the depth-five Morton prefixes, with a single cyan color for a root-only file. The GPU renderer keeps all chunks resident.
+Coordinates are in metres with Y up. The **Shaded** view shows surface colors. **Level** shows discrete near-to-far distance bands calibrated to the tree depth. All leaves in this file version have the same depth. **Normal** decodes the octahedral surface normals. **Chunks** assigns colors to the depth-five Morton prefixes, with a single cyan color for a root-only file. **Roughness** displays the stored byte as greyscale. The GPU renderer keeps all chunks resident.
+
+Use **Relief** to inspect curved shells, close sheets and concavities. The preview combines the entry face with the stored normal and lights the albedo, roughness, metalness and emission. Eight occupancy checks just outside the hit face darken nearby creases. These local cues move with the inspection light and leave the exported lighting and material bytes unchanged. In narrow windows the display control becomes a menu.
 
 Enable **Fly** to switch to a perspective camera. Drag or use the arrow keys to turn. W and S move along the view direction, A and D strafe, Q and E move vertically, and Shift increases the step size. Double-click to return to the initial view. Select **Mesh** to edit cutaway depth and cell separation, with a preview limited to 40 cells per axis. Cutaway and cell separation affect the preview only. Export uses the requested resolution. Fit allows a larger effective step for scenes exceeding 1024 cells per axis. A single-pass bake is bounded to two million occupied cells and 75 million candidate box tests. A [partitioned bake](#partitioned-bakes) lifts both limits for surface shells. For terrain from Terrain Studio, try 100 cm cells on a 65 × 65 or 257 × 257 map.
+
+### Measure the baked surface
+
+Open the aqueduct, a terrain project or an exported octree. Turn off **Mesh** if necessary. Choose the ruler icon or press ⇧⌘M to start **Measure**. Click the first visible surface to set A, then a second to set B. To pick without a mouse, focus the viewport, rotate with the arrow keys and press Return on the centre crosshair. In **Fly** mode, move with the usual camera keys between picks.
+
+Select A or B to inspect or replace that point. B remains selected for repeated measurements from a fixed A. **Distance** is the straight-line distance between the two hit positions. **B − A** is signed on each world axis, with Y up. A hit within an occupied cell has no entry face and reads **Inside**. Crossing a tied edge or corner reports every entered face. The colour swatch is the stored sRGB value before lighting. Roughness is an eight-bit value. A Terrain column with a known layer palette also reports bedrock, soil or sediment.
+
+The pins reproject as you rotate, zoom or fly. They stay visible through the model to show separation across an occluder. A point behind the camera or outside the view keeps its readout. A miss preserves the current pins. Use **Clear** or Delete to clear them, and Escape to exit. Rebuilding the preview or leaving measurement mode clears the selection. Measurements are temporary and leave the document unchanged.
+
+**Copy JSON** copies the selected leaf data, including grid coordinates, entry faces, world position, voxel edge, ray distance from the camera ray's origin, albedo, roughness, decoded material normal, metalness and emission. The normal belongs to the stored material and can differ from the axis-aligned entry face. The report includes the signed offset and distance when both pins are present. It contains no source paths.
+
+The Metal probe uses the displayed drawable's actual dimensions and the same orbit or perspective ray as the render kernel. Traversal returns the occupied cell index, grid coordinates and signed entry faces directly. A stationary axis belongs to its half-open cell. At an exact plane a moving ray chooses the cell ahead. Simultaneous plane crossings advance all tied axes. The portable reader checks the same ray in world space. If rounding at a grazing boundary selects a different cell or face, the panel flags it and the report sets `runtimeAgrees` to false while retaining the visible Metal hit.
+
+These are distances between baked occupancy surfaces. A conservative shell can extend beyond the triangles that produced it. Use the [precise ray pair](#precise-ray-hits) to query the original mesh.
 
 ## Optional solid authoring
 
@@ -52,7 +68,7 @@ The directory holds six u32 values per entry. These give the Morton prefix, pref
 
 `Runtime/svo.hpp` is a non-owning C++23 tree view over the mapped bytes. Keep them alive while looking up cells or casting rays. The Swift, C++ and Metal casters walk a uniform grid with a 3D DDA and use octree lookup per visited cell. Rays use grid coordinates. With a unit direction, the returned distance is in cells. To get a raster depth, transform the hit point by the same view-projection matrix used for triangle rendering and divide clip Z by W. The PPM renderer uses an orthographic camera and distance shading.
 
-`Runtime/svo_cast.metal` takes the validated SVOB bytes, two float4 values per ray (origin and direction), a float4 output buffer and a u32 ray count at indices 0 through 3. RGB is normalized sRGB. A negative W marks a miss, otherwise W is the ray parameter. The four diagnostic views share this traversal in a separate compute kernel. Mesh uses a triangle viewport.
+`Runtime/svo_cast.metal` takes the validated SVOB bytes, two float4 values per ray (origin and direction), a float4 output buffer and a u32 ray count at indices 0 through 3. RGB is normalized sRGB. A negative W marks a miss, otherwise W is the ray parameter. All diagnostic views and surface measurements share this traversal. Mesh uses a triangle viewport.
 
 ```sh
 swift test
