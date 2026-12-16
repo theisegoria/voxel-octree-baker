@@ -71,10 +71,12 @@ swift run svo-bake inspect crater.svo --json
 
 Terrain 1.3 bundles with caves and overhangs import as [combined surfaces](docs/Engine.md#caves-and-overhangs). The viewer keeps the mesh in the document and uses the standard mesh tools. Column digs are unavailable on this surface.
 
-The same bundle can instead bake as a solid volume [straight from its distance bricks](docs/Engine.md#direct-distance-bricks). Answer **Read Distance Bricks** on import, or add `--sdf`.
+For a solid volume [straight from the distance bricks](docs/Engine.md#direct-distance-bricks), choose **Read Distance Bricks** on import or add `--sdf`. Choose **New Cut…** to carve a sphere, box or tunnel. A horizontal slice shows the exact cells that will disappear. Save a project to adjust or remove the cuts later. The source bundle stays intact.
 
 ```sh
-swift run svo-bake bake Examples/Hollow.terrain --sdf --out hollow.svo
+swift run svo-bake recipe Examples/Hollow.terrain --sdf --edit cut,40,14,24,2 --out hollow.svoproject
+swift run svo-bake bake hollow.svoproject --out hollow.svo
+swift run svo-bake compare hollow.svoproject --json
 ```
 
 See [direct terrain columns](docs/Engine.md#direct-terrain-columns) for supported versions, material mapping and limits.

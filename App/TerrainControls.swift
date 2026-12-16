@@ -76,12 +76,27 @@ struct TerrainControls: View {
     }
 }
 
-/// A Terrain 1.3 bundle read from its signed distance bricks. Layers are
-/// edited in Terrain Studio, so only the voxel size changes here.
+/// Keep saved volume cuts separate from the authored Terrain layers.
 struct VolumeControls: View {
     let document: StudioDocument
     @Environment(\.undoManager) private var undo
+    @State private var request: Request?
+    @State private var selected = 1
     private var project: Project { document.project }
+    private var edits: [VolumeEdit] { project.edits ?? [] }
+
+    private struct Request: Identifiable {
+        let id = UUID()
+        let source: Project
+        let replacing: Int?
+    }
+
+    private func commit(_ next: [VolumeEdit]) {
+        var updated = project
+        updated.edits = next.isEmpty ? nil : next
+        document.change(updated,undo:undo,name:String(localized:"Change terrain cuts"))
+        selected = min(selected,max(1,next.count))
+    }
 
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
@@ -97,13 +112,57 @@ struct VolumeControls: View {
                     Text(verbatim:"\(edge.formatted()) cm").tag(edge)
                 }
             }
-            Text("A cell is solid where the signed field at its centre is zero or negative. Caves and overhangs come from the bricks, without a mesh. Edit the layers in Terrain Studio.")
+            Toggle("Partitioned bake",isOn:Binding(get:{ project.partitioned == true },set:{ enabled in
+                var updated = project
+                updated.partitioned = enabled ? true : nil
+                document.change(updated,undo:undo,name:String(localized:"Partitioned bake"))
+            }))
+            Divider()
+            Text("Terrain cuts").font(.headline)
+            Text("Carve the solid voxels without changing the source bricks. Cuts stay in world metres when you change resolution.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Button("New Cut…",systemImage:"minus.circle") {
+                request = Request(source:project,replacing:nil)
+            }.disabled(edits.count >= 128)
+            let saved = edits
+            if !saved.isEmpty {
+                // The selection identifies a numbered operation slot. Editing
+                // its position, radius or type keeps the same slot selected.
+                Picker("Saved cuts",selection:$selected) {
+                    ForEach(1...saved.count,id:\.self) { number in
+                        let op = saved[number-1].operation
+                        let title = op.isCapsule ? String(localized:"Tunnel") :
+                            op.isBox ? String(localized:"Box") : String(localized:"Sphere")
+                        Text(verbatim:"\(number) · \(title)").tag(number)
+                    }
+                }
+                HStack {
+                    Button("Edit Cut…") { request = Request(source:project,replacing:selected-1) }
+                    Button("Remove Cut") {
+                        guard edits.indices.contains(selected-1) else { return }
+                        var next = edits
+                        next.remove(at:selected-1)
+                        commit(next)
+                    }
+                }.disabled(!edits.indices.contains(selected-1))
+            }
             if let hash = project.terrainManifestHash {
                 Text("Manifest SHA-256").font(.caption.bold())
                 Text(verbatim:hash).font(.system(.caption2,design:.monospaced))
                     .textSelection(.enabled).foregroundStyle(.secondary)
             }
         }.font(.callout)
+        .onChange(of:edits.count) { _, count in selected = min(selected,max(count,1)) }
+        .sheet(item:$request) { input in
+            VolumeCutSheet(source:input.source,replacing:input.replacing) { edit in
+                guard project == input.source else {
+                    throw StudioError(String(localized:"The project changed. Close this review and reopen it."))
+                }
+                var next = edits
+                if let index = input.replacing { next[index] = edit }
+                else { next.append(edit); selected = next.count }
+                commit(next)
+            }
+        }
     }
 }

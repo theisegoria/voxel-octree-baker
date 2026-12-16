@@ -75,7 +75,8 @@ public struct Project: Codable, Sendable, Equatable {
     }
 
     public func encoded() throws -> Data {
-        try VolumeEdit.validate(edits ?? [])
+        if isVolume { try VolumeSource.validateCuts(edits ?? []) }
+        else { try VolumeEdit.validate(edits ?? []) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes]
         return try encoder.encode(self)

@@ -271,7 +271,7 @@ private func ballProject() throws -> Project {
     #expect(throws:StudioError.self) { try Project.read(JSONSerialization.data(withJSONObject:object)) }
     for change: (inout Project) -> Void in [{ $0.solid = true },{ $0.metal = true },
         { $0["scale"] = 2 },{ $0.terrainDigs = [TerrainDig(x:1,z:1,depthCM:5)] },
-        { $0.edits = [VolumeEdit(operation:.cut,center:.zero,radius:1)] },{ $0.inputName = "Ball.gltf" }] {
+        { $0.edits = [VolumeEdit(operation:.add,center:.zero,radius:1)] },{ $0.inputName = "Ball.gltf" }] {
         var bad = project
         change(&bad)
         #expect(throws:(any Error).self) { try Project.read(JSONEncoder().encode(bad)) }
@@ -433,4 +433,124 @@ private func ballProject() throws -> Project {
     #expect(throws:StudioError.self) { try Engine.run(["bake",path("crater.svo"),"--partitioned","--out",path("copy.svo")]) }
     #expect(throws:StudioError.self) { try Engine.run(["bake",crater,"--partitioned","--gpu","--out",path("gpu.svo")]) }
     #expect(try FileManager.default.contentsOfDirectory(atPath:folder.path).allSatisfy { !$0.hasPrefix(".") && $0 != "copy.svo" && $0 != "gpu.svo" })
+}
+
+@Test func distanceBrickCutsPreserveSurvivingMaterialsAndWorldCoordinates() throws {
+    var project = try Engine.importing(hollow,into:Project(),distanceBricks:true)
+    let sphere = VolumeEdit(operation:.cut,center:SIMD3(40,15,24),radius:2.25)
+    let box = VolumeEdit(operation:.cutBox,center:SIMD3(47,18,30),radius:1.5)
+    let tunnel = VolumeEdit(operation:.cutCapsule,center:SIMD3(32,12,28),radius:1.2,end:SIMD3(48,12,28))
+    let original = try project.encoded()
+    for cm in [100.0,50.0] {
+        project["cell"] = cm
+        project.edits = nil
+        let base = try Engine.baked(project)
+        project.edits = [sphere,box,tunnel,sphere]
+        let carved = try Engine.baked(project)
+        #expect(carved.origin == base.origin && carved.cell == base.cell)
+        #expect(carved.terrainMetadata["manifest_sha256"] as? String == project.terrainManifestHash)
+        #expect(carved.terrainMetadata["cut_count"] as? Int == 4)
+        let half = Double(base.cell)/2
+        var removed = 0, wrong = 0
+        base.visitLeaves { key,index in
+            let p = Grid.position(key)
+            let world = centre(base,p.x,p.y,p.z)
+            // Distance from a world-space point, box or horizontal segment
+            // to the voxel's closed AABB, independent of the edit mask.
+            func gap(_ offset: Double) -> Double { max(0,abs(offset)-half) }
+            let a = world-sphere.center, b = world-box.center
+            let ball = gap(a.x)*gap(a.x) + gap(a.y)*gap(a.y) + gap(a.z)*gap(a.z) <= 2.25*2.25
+            let cube = max(abs(b.x),abs(b.y),abs(b.z)) <= 1.5+half
+            let dx = gap(world.x-min(48,max(32,world.x)))
+            let dy = gap(world.y-12), dz = gap(world.z-28)
+            let corridor = dx*dx+dy*dy+dz*dz <= 1.2*1.2
+            if ball || cube || corridor {
+                removed += 1
+                if carved.attribute(key) != nil { wrong += 1 }
+            } else if let dst = carved.attribute(key) {
+                let src = base.attributeStart+8*index
+                if !base.bytes[src..<(src+4)].elementsEqual(carved.bytes[dst..<(dst+4)]) { wrong += 1 }
+            } else { wrong += 1 }
+        }
+        #expect(wrong == 0 && removed > 0 && removed == base.leaves-carved.leaves)
+        #expect(carved.terrainMetadata["removed_cells"] as? Int == removed)
+        #expect(try PartitionedBake.data(project).0 == carved.bytes)
+        #expect(try Project.read(project.encoded()) == project)
+    }
+    project.edits = nil
+    project["cell"] = 100
+    #expect(try project.encoded() == original)
+}
+
+@Test func distanceBrickCutsPreviewReplacementAndNewWallNormals() throws {
+    var project = try ballProject()
+    let cut = VolumeEdit(operation:.cutBox,center:SIMD3(27,27,27),radius:1)
+    let plan = try VolumeCutPlan(project:project)
+    let preview = try plan.preview(cut)
+    #expect(preview.removed == 27 && preview.highlighted == 9 && preview.canApply)
+    #expect(preview.rgba.count == plan.width*plan.width*4)
+    let middle = 4*(27*plan.width+27)
+    #expect(Array(preview.rgba[middle..<(middle+4)]) == [255,109,65,255])
+    let tunnel = VolumeEdit(operation:.cutCapsule,center:SIMD3(27,27,27),radius:1,end:SIMD3(27,45,27))
+    let start = try plan.preview(tunnel)
+    let end = try plan.preview(tunnel,throughEnd:true)
+    #expect(start.removed == end.removed && start.highlighted > 0 && end.highlighted == 0)
+    project.edits = [cut]
+    let tree = try Engine.baked(project)
+    #expect(tree.terrainMetadata["removed_cells"] as? Int == preview.removed)
+    let wall = try #require(tree.attribute(Grid.morton(25,27,27)))
+    #expect(Array(tree.bytes[wall..<(wall+3)]) == rgb(1))
+    #expect(Array(tree.bytes[(wall+4)..<(wall+6)]) == [255,128])
+    let same = try VolumeCutPlan(project:project).preview(cut)
+    #expect(!same.canApply && same.removed == 0)
+    let replace = try VolumeCutPlan(project:project,replacing:0)
+    #expect(replace.initial == cut)
+    #expect(try replace.preview(cut).rgba == preview.rgba)
+    let empty = VolumeEdit(operation:.cutBox,center:.zero,radius:200)
+    #expect(try plan.preview(empty).emptiesScene)
+    project.edits = [empty]
+    #expect(throws:StudioError.self) { try Engine.baked(project) }
+}
+
+@Test func distanceBrickCutsRejectInvalidArchivesAndCommands() throws {
+    let base = try Engine.importing(hollow,into:Project(),distanceBricks:true)
+    let cut = VolumeEdit(operation:.cut,center:.zero,radius:2)
+    for edits in [[VolumeEdit(operation:.paintBox,center:.zero,radius:1)],
+                  [VolumeEdit(operation:.cutCapsule,center:.zero,radius:1)],
+                  [VolumeEdit(operation:.cut,center:.zero,radius:0)],
+                  Array(repeating:cut,count:129)] {
+        var bad = base
+        bad.edits = edits
+        #expect(throws:StudioError.self) { try Project.read(JSONEncoder().encode(bad)) }
+        #expect(throws:StudioError.self) { try bad.encoded() }
+        #expect(throws:StudioError.self) { try Engine.baked(bad) }
+    }
+    for operation in ["add,1,2,3,2","paint,1,2,3,1","cut,0,0,0,-1","cut-box,nan,0,1,2"] {
+        #expect(throws:StudioError.self) { _ = try Engine.run(["compare",hollow.path,"--sdf","--edit",operation]) }
+    }
+    #expect(throws:StudioError.self) {
+        _ = try Engine.run(["compare",examples.appendingPathComponent("Crater.terrain").path,"--edit","cut,0,0,0,1"])
+    }
+}
+
+@Test func distanceBrickCutsTravelThroughRecipeAndStream() throws {
+    let folder = try scratch()
+    defer { try? FileManager.default.removeItem(at:folder) }
+    func path(_ name: String) -> String { folder.appendingPathComponent(name).path }
+    let edits = ["--edit","cut,40,14,24,2","--edit","cut-box,49,18,30,2",
+                 "--edit","cut-capsule,33,13,29,49,18,31,1.2"]
+    _ = try Engine.run(["recipe",hollow.path,"--sdf","--out",path("cut.svoproject")]+edits)
+    _ = try Engine.run(["bake",hollow.path,"--sdf","--out",path("cut.svo")]+edits)
+    _ = try Engine.run(["stream",path("cut.svoproject"),"--partitioned","--out",path("stream.svo")])
+    _ = try Engine.run(["flatten",path("stream.svo"),"--out",path("flat.svo")])
+    let direct = try Data(contentsOf:URL(fileURLWithPath:path("cut.svo")))
+    #expect(try Data(contentsOf:URL(fileURLWithPath:path("flat.svo"))) == direct)
+    let report = try Engine.run(["compare",path("cut.svoproject"),"--partitioned","--json"])
+    let metrics = try #require(JSONSerialization.jsonObject(with:Data(report.utf8)) as? [String:Any])
+    #expect(metrics["removed_cells"] as? Int == 295)
+    #expect(metrics["missing_cells"] as? Int == 0 && metrics["extra_cells"] as? Int == 0)
+    #expect(metrics["removed_cubic_metres"] as? Double == 295)
+    let project = try Project.read(Data(contentsOf:URL(fileURLWithPath:path("cut.svoproject"))))
+    #expect(project.isVolume && project.solid != true && project.edits?.count == 3)
+    #expect(try Engine.preview(project,mode:4,time:0).octree == direct)
 }

@@ -271,9 +271,14 @@ extension Octree {
         }
         let digest = bytes[64..<96].map { String(format:"%02x",$0) }.joined()
         if bytes[60..<64].elementsEqual("TRV1".utf8) {
-            return ["manifest_sha256":digest,"terrain_width":word(96),"subdivisions_per_volume_cell":word(100),
+            var metadata: [String:Any] = ["manifest_sha256":digest,"terrain_width":word(96),"subdivisions_per_volume_cell":word(100),
                     "terrain_minor":word(104),"volume_cell_mm":word(108),"brick_count":word(112),
                     "dense_brick_count":word(116)]
+            if word(120) != 0 {
+                metadata["cut_count"] = word(120)
+                metadata["removed_cells"] = word(124)
+            }
+            return metadata
         }
         guard bytes[60..<64].elementsEqual("TRN1".utf8) else { return [:] }
         var metadata: [String:Any] = ["manifest_sha256":digest,

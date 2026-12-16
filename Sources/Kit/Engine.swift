@@ -25,6 +25,8 @@ public enum Engine {
       svo-bake bake <caves.terrain> --sdf [--cell-cm N] --out caves.svo
       With --sdf, bake, recipe, compare and stream read the Terrain 1.3 distance bricks directly
       as a solid volume. The cell size is the volume cell divided by 1, 2, 4 or 8, up to 100 cm.
+      Repeat --edit cut,x,y,z,r or --edit cut-box,x,y,z,halfExtent in world metres.
+      For a tunnel use --edit cut-capsule,x,y,z,endX,endY,endZ,r.
       Surface path for bake, demo, compare, pack and recipe: --gpu or --cpu (default CPU).
       Large bakes: add --partitioned to bake, demo, pack, recipe, refine, compare or stream. It bakes one
       depth-five block at a time, streams the file and matches the single-pass bytes.
@@ -120,6 +122,9 @@ public enum Engine {
                 metrics.append(("Source width", String(project.terrainWidth)))
                 metrics.append(("Volume cell", String(format:"%g m",project.volumeCellM)))
                 metrics.append(("Distance bricks", String(tree.terrainMetadata["brick_count"] as? Int ?? 0)))
+                if let removed = tree.terrainMetadata["removed_cells"] as? Int {
+                    metrics.append(("Removed cells", String(removed)))
+                }
             } else if project.isTerrain {
                 metrics.append(("Source width", String(project.terrainWidth)))
                 metrics.append(("Removed ground", "\((tree.terrainMetadata["removed_ground_cm"] as? Int ?? 0)*10) L"))
@@ -323,12 +328,13 @@ public enum Engine {
             let gpu = arguments.contains("--gpu"), cpu = arguments.contains("--cpu")
             guard !(gpu && cpu) else { throw StudioError("Choose either --gpu or --cpu.") }
             if project.isTerrain {
-                guard !gpu, !arguments.contains("--fit"), !arguments.contains("--edit"),
+                guard !gpu, !arguments.contains("--fit"), !arguments.contains("--brick"),
+                      project.isVolume || !arguments.contains("--edit"),
                       !arguments.contains("--solid"), !arguments.contains("--width"), !arguments.contains("--scale") else {
                     throw StudioError("Terrain columns use the CPU. Choose --cell-cm or --dig instead of mesh controls.")
                 }
                 guard !project.isVolume || !arguments.contains("--dig") else {
-                    throw StudioError("Digs apply to height columns. Distance bricks are edited in Terrain Studio.")
+                    throw StudioError("Digs apply to height columns. Use --edit cut, cut-box or cut-capsule on distance bricks.")
                 }
                 var digs = project.terrainDigs ?? []
                 for index in arguments.indices where arguments[index] == "--dig" {
@@ -362,6 +368,11 @@ public enum Engine {
             }
             if arguments.contains("--fit") { project["fit"] = 1 }
             let edits = try parsedEdits()
+            if project.isVolume {
+                if !edits.isEmpty { project.edits = (project.edits ?? []) + edits }
+                try VolumeSource.validateCuts(project.edits ?? [])
+                return
+            }
             if arguments.contains("--solid") || !edits.isEmpty {
                 guard !project.isOctree else { throw StudioError("Use the original mesh to edit a read-only octree.") }
                 project.solid = true

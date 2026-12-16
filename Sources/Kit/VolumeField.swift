@@ -42,15 +42,23 @@ struct VolumeSource: Codable, Equatable, Sendable {
         return result
     }
 
+    static func validateCuts(_ edits: [VolumeEdit]) throws {
+        guard edits.allSatisfy({ [.cut,.cutBox,.cutCapsule].contains($0.operation) }) else {
+            throw StudioError("Distance bricks support sphere, box and capsule cuts only.")
+        }
+        try VolumeEdit.validate(edits)
+    }
+
     /// Repeat the bundle checks on the embedded copies. A saved project must
     /// not be able to pair one manifest with another bundle's bricks.
     func validate(_ project: Project) throws {
         guard let input = project.input, let name = project.inputName, name.lowercased().hasSuffix(".terrain"),
               project.terrain == nil, project.solid != true, project.metal != true,
-              (project.edits ?? []).isEmpty, (project.terrainDigs ?? []).isEmpty,
+              (project.terrainDigs ?? []).isEmpty,
               project["scale"] == 1, project["fit"] == 0 else {
             throw StudioError("Distance bricks use their own grid. Choose a cell size instead of solid, dig or mesh options.")
         }
+        try Self.validateCuts(project.edits ?? [])
         let invalid = StudioError("Terrain volume dimensions, manifest hash or checksums are inconsistent.")
         guard input.count <= 1_048_576,
               let m = try? JSONDecoder().decode(StudioLink.VolumeAssets.Manifest.self,from:input) else { throw invalid }
@@ -95,6 +103,7 @@ struct VolumeField {
     private let slots: [UInt8]
     private let ground: [Double]
     private let lookup: [I:StudioLink.VolumeAssets.Index.Brick]
+    private var cuts = VolumeCuts()
 
     var voxels: I { nodes &* sub }
     var cell: Float { Float(source.cellM/Double(sub)) }
@@ -103,6 +112,7 @@ struct VolumeField {
     /// A partitioned bake samples one block at a time, so only the lattice and the axes bound it.
     init(_ project: Project, partitioned: Bool = false) throws {
         guard let source = project.volume else { throw StudioError("A Terrain 1.3 bundle with distance bricks is required.") }
+        try VolumeSource.validateCuts(project.edits ?? [])
         let c = source.cellM, sizes = Self.cellSizes(c)
         guard let choice = sizes.firstIndex(of:project["cell"]) else {
             let list = sizes.map { String(format:"%g",$0) }.joined(separator:", ")
@@ -189,6 +199,19 @@ struct VolumeField {
         self.lookup = lookup
         brickCount = index.bricks.count
         denseCount = dense
+        if let edits = project.edits, !edits.isEmpty {
+            // Evaluate the shapes once, on the final voxel grid. Every path
+            // below reads the same mask without altering the source lattice.
+            var mask = VolumeCuts()
+            let w: Weights = (weights(nodes.x),weights(nodes.y),weights(nodes.z))
+            for edit in edits {
+                try mask.append(edit,field:self) { xs,y,z,visit in row(xs,y,z,w,visit) }
+            }
+            cuts = mask
+            guard try hasSolid(excluding:VolumeCuts()) else {
+                throw StudioError("The cuts remove every solid cell. Keep some terrain in the volume.")
+            }
+        }
     }
 
     private func at(_ p: I) -> Int { p.x+nodes.x*(p.y+nodes.y*p.z) }
@@ -207,34 +230,13 @@ struct VolumeField {
     func keys() throws -> [Int] {
         var keys = [Int]()
         let size = voxels
-        if sub == 1 {
-            for z in 0..<size.z {
-                if z%16 == 0 { try Task.checkCancellation() }
-                for y in 0..<size.y { for x in 0..<size.x where codes[x+size.x*(y+size.y*z)] <= 0 {
-                    keys.append(Grid.morton(x,y,z))
-                } }
-                guard keys.count <= Self.leafBudget else { throw Self.tooLarge }
+        let w: Weights = (weights(nodes.x),weights(nodes.y),weights(nodes.z))
+        for z in 0..<size.z {
+            if z%8 == 0 { try Task.checkCancellation() }
+            for y in 0..<size.y {
+                row(0..<size.x,y,z,w) { x in keys.append(Grid.morton(x,y,z)) }
             }
-        } else {
-            let wx = weights(nodes.x), wy = weights(nodes.y), wz = weights(nodes.z), full = 2*sub
-            for z in 0..<size.z {
-                if z%8 == 0 { try Task.checkCancellation() }
-                let (z0,fz) = wz[z]
-                for y in 0..<size.y {
-                    let (y0,fy) = wy[y]
-                    let row = [at(I(0,y0,z0)),at(I(0,y0+1,z0)),at(I(0,y0,z0+1)),at(I(0,y0+1,z0+1))]
-                    let scale = [(full-fy)*(full-fz),fy*(full-fz),(full-fy)*fz,fy*fz]
-                    for x in 0..<size.x {
-                        let (x0,fx) = wx[x]
-                        var sum = 0
-                        for k in 0..<4 where scale[k] != 0 {
-                            sum += scale[k]*((full-fx)*Int(codes[row[k]+x0])+fx*Int(codes[row[k]+x0+1]))
-                        }
-                        if sum <= 0 { keys.append(Grid.morton(x,y,z)) }
-                    }
-                }
-                guard keys.count <= Self.leafBudget else { throw Self.tooLarge }
-            }
+            guard keys.count <= Self.leafBudget else { throw Self.tooLarge }
         }
         guard !keys.isEmpty else { throw StudioError("The distance field has no solid cells.") }
         keys.sort()
@@ -245,7 +247,8 @@ struct VolumeField {
     /// Colour from the material slot of the voxel's own node. The normal is
     /// the field gradient there, by central differences over clamped neighbours.
     private func attribute(_ key: Int) -> UInt64 {
-        let p = Grid.position(key) / I(repeating:sub)
+        let voxel = Grid.position(key)
+        let p = voxel / I(repeating:sub)
         var gradient = V3.zero
         for k in 0..<3 {
             var low = p, high = p
@@ -253,6 +256,7 @@ struct VolumeField {
             high[k] = min(nodes[k]-1,p[k]+1)
             gradient[k] = Float(Int(codes[at(high)])-Int(codes[at(low)]))
         }
+        if cuts.removed > 0, let normal = cuts.wallNormal(voxel) { gradient = normal }
         let length = simd_length(gradient)
         let surface = Surface(color:Self.color(slots[at(p)]),normal:length > 0 ? gradient/length : V3(0,1,0))
         return surface.bytes.enumerated().reduce(UInt64(0)) { $0 | UInt64($1.element) << (8*UInt64($1.offset)) }
@@ -324,7 +328,7 @@ struct VolumeField {
         for v in [128,128+nodes*8,128+(nodes+leaves)*8,0] { append(v) }
         data.append(contentsOf:"TRV1".utf8)
         data.append(source.digest)
-        for v in [source.width,sub,3,Int(source.cellM*1000),brickCount,denseCount,0,0] { append(v) }
+        for v in [source.width,sub,3,Int(source.cellM*1000),brickCount,denseCount,cuts.shapes.count,cuts.removed] { append(v) }
         return data
     }
 
@@ -335,7 +339,7 @@ struct VolumeField {
         if sub == 1 {
             // One voxel per cell: the voxels are the lattice nodes.
             let base = nodes.x*(y+nodes.y*z)
-            for x in xs where codes[base+x] <= 0 { body(x) }
+            for x in xs where codes[base+x] <= 0 && !cuts.contains(I(x,y,z)) { body(x) }
             return
         }
         let full = 2*sub, (y0,fy) = w.y[y], (z0,fz) = w.z[z]
@@ -347,7 +351,7 @@ struct VolumeField {
             for k in 0..<4 where scale[k] != 0 {
                 sum += scale[k]*((full-fx)*Int(codes[rows[k]+x0])+fx*Int(codes[rows[k]+x0+1]))
             }
-            if sum <= 0 { body(x) }
+            if sum <= 0 && !cuts.contains(I(x,y,z)) { body(x) }
         }
     }
 
@@ -439,7 +443,7 @@ struct VolumeField {
             let weight = (0..<3).reduce(1.0) { $0*(step[$1] == 1 ? t[$1] : 1-t[$1]) }
             if weight != 0 { sum += weight*Double(stored(low &+ step).code) }
         }
-        return sum <= 0
+        return sum <= 0 && !cuts.reference(v)
     }
 
     /// Walk the serialized tree and test each leaf against the bundle members,
@@ -483,6 +487,7 @@ struct VolumeField {
         }
         var result = tree.terrainMetadata
         result["occupied_cells"] = tree.leaves
+        if !cuts.shapes.isEmpty { result["removed_cubic_metres"] = Double(cuts.removed) * pow(Double(cell),3) }
         result["ground_cells"] = ground
         result["layer_cells"] = layers
         result["extra_cells"] = surplus
@@ -497,5 +502,96 @@ struct VolumeField {
             result["largest_partition_cells"] = report.largestPartition
         }
         return result
+    }
+}
+
+/// A frozen copy of the source lattice and previous cuts. Used across drags
+/// so a preview never rebuilds a whole octree on the main thread.
+public struct VolumeCutPlan: Sendable {
+    private let field: VolumeField
+    public let initial: VolumeEdit
+
+    public init(project: Project, replacing: Int? = nil) throws {
+        var base = project
+        let prior: VolumeEdit?
+        var edits = project.edits ?? []
+        if let replacing {
+            guard edits.indices.contains(replacing) else { throw StudioError("Select an existing cut.") }
+            prior = edits.remove(at:replacing)
+        } else { prior = nil }
+        guard edits.count < 128 else { throw StudioError("Keep at most 128 cuts.") }
+        base.edits = edits.isEmpty ? nil : edits
+        field = try VolumeField(base,partitioned:base.partitioned == true)
+        initial = prior ?? field.defaultCut
+    }
+
+    public var edge: Double { Double(field.cell) }
+    public var lower: Double { Double(field.origin.x) }
+    public var width: Int { field.voxels.x }
+    public var levels: Int { field.voxels.y }
+
+    public struct Slice: Sendable {
+        public let rgba: Data
+        public let removed, highlighted: Int
+        public let emptiesScene: Bool
+        public var canApply: Bool { removed > 0 && !emptiesScene }
+    }
+
+    public func preview(_ edit: VolumeEdit, throughEnd: Bool = false) throws -> Slice {
+        try VolumeSource.validateCuts([edit])
+        return try field.slice(edit,throughEnd:throughEnd)
+    }
+}
+
+private extension VolumeField {
+    var defaultCut: VolumeEdit {
+        let mid = source.width/2
+        let i = 2*(mid*source.width+mid)
+        let h = Double(Int(source.height[i]) + Int(source.height[i+1])*256)/100
+        return VolumeEdit(operation:.cut,center:SIMD3(Double(mid),h,Double(mid)),radius:max(2,3*Double(cell)))
+    }
+
+    func hasSolid(excluding pending: VolumeCuts) throws -> Bool {
+        let size = voxels
+        let w: Weights = (weights(nodes.x),weights(nodes.y),weights(nodes.z))
+        for z in 0..<size.z {
+            try Task.checkCancellation()
+            for y in 0..<size.y {
+                var any = false
+                row(0..<size.x,y,z,w) { x in
+                    if !any && !pending.contains(I(x,y,z)) { any = true }
+                }
+                if any { return true }
+            }
+        }
+        return false
+    }
+
+    func slice(_ edit: VolumeEdit, throughEnd: Bool) throws -> VolumeCutPlan.Slice {
+        let size = voxels
+        let w: Weights = (weights(nodes.x),weights(nodes.y),weights(nodes.z))
+        var proposed = VolumeCuts()
+        try proposed.append(edit,field:self,priorCandidates:cuts.candidates) { xs,y,z,visit in
+            row(xs,y,z,w,visit)
+        }
+        let height = throughEnd ? edit.end?.y ?? edit.center.y : edit.center.y
+        let y = min(size.y-1,max(0,Int(floor((height-Double(origin.y))/Double(cell)))))
+        var pixels = [UInt32](repeating:0xff271c15,count:size.x*size.z)
+        var marked = 0
+        let colors: [UInt32] = [0xff8eb57e,0xff8da8cf,0xffb09785,0xff9fcde5]
+        for z in 0..<size.z {
+            try Task.checkCancellation()
+            row(0..<size.x,y,z,w) { x in
+                let p = I(x,y,z), atPixel = z*size.x+x
+                let slot = Int(slots[at(p / I(repeating:sub))])
+                if proposed.contains(p) {
+                    pixels[atPixel] = 0xff416dff
+                    marked += 1
+                } else { pixels[atPixel] = colors[slot == 0 ? 0 : 1+(slot-1)%3] }
+            }
+        }
+        let empty = try !hasSolid(excluding:proposed)
+        return .init(rgba:pixels.withUnsafeBytes { Data($0) },removed:proposed.removed,
+                     highlighted:marked,emptiesScene:empty)
     }
 }

@@ -41,6 +41,19 @@ cmp "$out/hollow.svo" "$out/hollow-replay.svo"
 [[ "$(plutil -extract missing_cells raw -o - "$out/hollow.json")" == 0 ]]
 [[ "$("$cli" compare "$caves" --sdf --cell-cm 50 --json | plutil -extract occupied_cells raw -o - -)" == 410111 ]]
 if "$cli" bake "$caves" --sdf --dig 1,1,5 --out "$out/rejected.svo" 2>/dev/null; then echo "Accepted a dig on distance bricks." >&2; exit 1; fi
+# Cut the original distance field, then replay the embedded project with partitioning.
+cuts=(--edit cut,40,14,24,2 --edit cut-box,49,18,30,2 --edit cut-capsule,33,13,29,49,18,31,1.2)
+"$cli" recipe "$caves" --sdf "${cuts[@]}" --out "$out/carved.svoproject"
+"$cli" bake "$caves" --sdf "${cuts[@]}" --out "$out/carved.svo"
+"$cli" bake "$out/carved.svoproject" --partitioned --out "$out/carved-replay.svo"
+cmp "$out/carved.svo" "$out/carved-replay.svo"
+"$cli" compare "$out/carved.svoproject" --json > "$out/carved.json"
+[[ "$(plutil -extract cut_count raw -o - "$out/carved.json")" == 3 ]]
+[[ "$(plutil -extract removed_cells raw -o - "$out/carved.json")" == 295 ]]
+[[ "$(plutil -extract occupied_cells raw -o - "$out/carved.json")" == 50960 ]]
+[[ "$(plutil -extract extra_cells raw -o - "$out/carved.json")" == 0 ]]
+[[ "$(plutil -extract missing_cells raw -o - "$out/carved.json")" == 0 ]]
+for check in check stream; do "$out/$check" "$out/carved.svo"; done
 # Partitioned columns and distance bricks write the one-pass bytes.
 "$cli" bake "$bundle" --cell-cm 2 --dig 3,2,100 --out "$out/fine.svo"
 "$cli" bake "$bundle" --cell-cm 2 --dig 3,2,100 --partitioned --out "$out/fine-partitioned.svo"
