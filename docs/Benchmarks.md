@@ -78,6 +78,30 @@ The extra column reports each repeat. Independent noise can cancel an isolated s
 - An exact-byte metric compares the full SHA-256 against the last clean result. A numeric threshold violation is flagged immediately. Other numeric checks compare against the median of five prior clean results. The noise estimate is the larger of 1.4826 times the median absolute deviation and 1% of the absolute median. Worsening by more than three noise units flags a regression. The command writes the report before returning nonzero when `--fail-on-regression` is set and a regression is found.
 - The [suite’s Swift reference experiment](https://github.com/theisegoria/studio-suite/blob/main/STUDIO_BENCH.md) uses seed 761 with a fixed generator and 100 histories of 50 observations. The initial rule flagged 13 of 4,500 steady samples at 1% variability and 339 at 5%. It detected all deterministic shifts of four estimated noise units. With measurement noise, it detected 69.78% and 80.02% of four-standard-deviation shifts. Confirm noisy alerts with four independent repeats against the original five-run baseline.
 
+## Partitioned file writer
+
+One Apple silicon Mac ran the Release CLI from `b09b2fa` and the packed writer in alternating order. Each number is the median of five separate processes. Wall time includes startup, import, baking, spooling, file synchronization, validation and publication. Maximum resident set size comes from `/usr/bin/time -l` and includes file-backed pages. The comparison read the file after timing. All 25 pairs matched in SHA-256, byte count and the full `inspect --json` result.
+
+| Scene | Occupied cells | Output bytes | Before (ms) | Packed (ms) | Before (MiB) | Packed (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Aqueduct | 307,056 | 3,232,464 | 62.12 | 31.39 | 20.5 | 14.4 |
+| Solid cube | 8,120,601 | 74,851,912 | 868.88 | 312.01 | 169.7 | 35.8 |
+| Carved tunnel | 3,278,901 | 30,104,816 | 422.44 | 214.53 | 77.9 | 22.5 |
+| River excavation | 1,511,584 | 13,912,088 | 99.82 | 26.01 | 43.8 | 18.3 |
+| Full valley | 22,752,544 | 208,339,040 | 1,849.46 | 355.59 | 446.2 | 74.2 |
+
+Run `svo-bake bake` with each argument list below, adding `--partitioned --out <new-file.svo>`. The first three inputs ship with the baker. For the last two run `terrain-studio simulate Examples/Sample.terrainproject --ticks 4 --rain-mm 4 --save-session Wet.terrainsession --out Wet.terrain` from Terrain Studio's project root and pass the resulting bundle by path.
+
+```text
+Examples/Sample.svoproject --cell-cm 0.5
+Examples/Cube.obj --solid --cell-cm 0.5
+Examples/Hollow.terrain --sdf --cell-cm 25 --edit cut,40,14,24,2
+Wet.terrain --cell-cm 50 --region 18,35,64 --excavate 50,67,6,145,bowl --dig 50,67,70 --excavate 54,69,4,25,flat
+Wet.terrain --cell-cm 50
+```
+
+The writer builds a compact tree of child masks for each block, reserves siblings together and emits eight-byte words. It fills whole blocks below the lowest surviving rock surface in one pass. Partial blocks and blocks with a deep cut retain per-cell material checks. The final file is verified directly on a read-only mapping before the destination changes. These figures describe v1 file exports. Interactive previews, comparison and v2 conversion have separate memory costs.
+
 ## Leaf attributes and checksums
 
 `script/test_stream.sh` checks two candidate encodings in memory. The public SVOB layouts are unchanged. A palette stores distinct eight-byte attributes per chunk and a packed index per leaf. The run variant stores the starts and packed indices of consecutive equal attributes. Either variant keeps raw attributes when compression would make the chunk larger.

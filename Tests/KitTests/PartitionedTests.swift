@@ -112,6 +112,9 @@ private func scratch() throws -> URL {
     var plain = Project()
     plain["cell"] = 0.5
     let reference = try Octree.encode(Engine.grid(plain,preview:false))
+    // Public demo at 5 mm, from the reference CPU encoder before packed blocks.
+    let hash = SHA256.hash(data:reference).map { String(format:"%02x",$0) }.joined()
+    #expect(hash == "980917c09f5578ba3340f48c0bf1ee61d7b4abc95e0a8e5389ad13d69c25337e")
     let out = folder.appendingPathComponent("aqueduct.svo")
     try Data("stale".utf8).write(to:out)
     let report = try PartitionedBake.write(project,to:out)
@@ -471,6 +474,84 @@ private func hills(_ x: Int, _ z: Int) -> Int {
     // A bare patch of zero height, so some columns and blocks are empty.
     if (50..<64).contains(x), (70..<90).contains(z) { return 0 }
     return 100+Int(80*sin(Double(x)*0.13)*cos(Double(z)*0.07))+(x*z)%7
+}
+
+/// Five voxels per metre puts source seams both inside and across blocks.
+/// The raised column sets the depth independently of the cropped footprint.
+@Test func partitionedPackedBlocksRespectCutsAndPartialEdges() throws {
+    for depth in 7...10 {
+        let edge = 1 << (depth-5)
+        let width = edge + 5
+        let height = (1 << (depth-1)) + 1
+        var project = try terrain(width:width) { x,z in
+            if x == width-1 && z == 0 { return 20 * height }
+            return 20 * (2*edge+2+(x+3*z)%5)
+        }
+        project["cell"] = 20
+        project.partitioned = true
+        // Cut below the original bedrock just inside a filled block. Its
+        // neighbours must remain filled and keep all three materials.
+        project.terrainDigs = [TerrainDig(x:1,z:1,depthCM:40*edge+100)]
+        let columns = try TerrainColumns(project)
+        let reference = try columns.encode()
+        let (bytes,report) = try PartitionedBake.data(project)
+        let measured = try Octree(data:bytes)
+        let dry = try PartitionedBake.validate(project)
+        #expect(bytes == reference)
+        #expect(report == dry)
+        #expect(report.depth == depth && report.largestPartition == edge*edge*edge)
+        #expect(columns.layout.bytes == report.bytes && columns.layout.chunks == report.chunks)
+        #expect(columns.layout.levels == measured.levelCounts)
+        #expect(columns.layout.residentNodes == measured.levelCounts.prefix(6).reduce(0,+))
+        #expect(columns.columns[width+1].top < columns.columns[width+1].rock)
+    }
+}
+
+@Test func partitionedTerrainPreflightIncludesNodesAndDirectory() throws {
+    var project = try terrain(width:50) { _,_ in 2400 }
+    project["cell"] = 5
+    let columns = try TerrainColumns(project,leafLimit:.max)
+    // A 1000 x 480 x 1000 slab fits if only 8-byte attributes are counted.
+    let plan = columns.layout
+    #expect(plan.leaves == 480_000_000)
+    #expect(8 * plan.leaves < Int(UInt32.max) && plan.bytes > Int(UInt32.max))
+    let expected = (1...10).reversed().map { level -> Int in
+        let edge = 1 << level
+        let w = (1000+edge-1)/edge, h = (480+edge-1)/edge
+        return w*w*h
+    }
+    #expect(plan.levels == expected && plan.chunks == 1 + 32*15*32)
+    let folder = try scratch()
+    defer { try? FileManager.default.removeItem(at:folder) }
+    // The parent of the spool deliberately doesn't exist. A file I/O error
+    // instead of the format error means we started writing too early.
+    let spool = folder.appendingPathComponent("absent/tree")
+    do {
+        _ = try columns.partitioned(spools:spool,leafLimit:nil,dry:false) { _ in Issue.record("Unexpected output") }
+        Issue.record("Oversized terrain accepted")
+    } catch let error as StudioError {
+        #expect(error.message == PartitionedBake.Assembler.tooLarge.message)
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath:folder.path).isEmpty)
+}
+
+@Test func partitionedCancellationDuringReplayStopsPublication() async throws {
+    var project = try terrain(width:32) { _,_ in 1800 }
+    project["cell"] = 20
+    let columns = try TerrainColumns(project)
+    let stopped = try await Task.detached {
+        var emissions = 0
+        do {
+            _ = try columns.partitioned(spools:nil,leafLimit:nil,dry:false) { _ in
+                emissions += 1
+                if emissions == 2 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+            return false
+        } catch is CancellationError {
+            return emissions == 2
+        }
+    }.value
+    #expect(stopped)
 }
 
 @Test func partitionedTerrainColumnsMatchSinglePassBytes() throws {

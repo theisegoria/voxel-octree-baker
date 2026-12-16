@@ -118,12 +118,16 @@ struct Surface {
     var normal: V3
     var roughness: UInt8 = 184
     var bytes: [UInt8] {
-        func byte(_ value: Float) -> UInt8 { UInt8(clamping: Int((value * 255).rounded())) }
+        withUnsafeBytes(of:packed.littleEndian) { Array($0) }
+    }
+    var packed: UInt64 {
+        func byte(_ value: Float) -> UInt64 { UInt64(UInt8(clamping: Int((value * 255).rounded()))) }
         var p = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z))
         if p.z < 0 {
             p = V3((1 - abs(p.y)) * (p.x < 0 ? -1 : 1), (1 - abs(p.x)) * (p.y < 0 ? -1 : 1), p.z)
         }
-        return [byte(color.x), byte(color.y), byte(color.z), roughness, byte(p.x * 0.5 + 0.5), byte(p.y * 0.5 + 0.5), 0, 0]
+        let base = byte(color.x) | byte(color.y)<<8 | byte(color.z)<<16 | UInt64(roughness)<<24
+        return base | byte(p.x * 0.5 + 0.5)<<32 | byte(p.y * 0.5 + 0.5)<<40
     }
 }
 

@@ -89,12 +89,39 @@ struct TerrainColumns {
         self.leafCount = leaves
     }
 
+    /// Exact v1 layout, including the directory, without visiting any voxels.
+    /// A square's maximum top determines the number of occupied cubes stacked
+    /// above it because every column is solid from zero to its remaining top.
+    struct Layout {
+        let levels: [Int]
+        let leaves: Int
+        var nodes: Int { levels.reduce(0,+) }
+        var residentNodes: Int { levels.prefix(6).reduce(0,+) }
+        var chunks: Int { levels.count > 6 ? 1 + levels[5] : 1 }
+        var bytes: Int { 128 + (nodes + leaves) * 8 + chunks * 24 }
+    }
+
+    var layout: Layout {
+        var levels = [Int]()
+        levels.reserveCapacity(depth)
+        for shift in (1...depth).reversed() {
+            let mask = (1 << shift) - 1
+            var count = 0
+            for top in mip[shift] { count += (Int(top) + mask) >> shift }
+            levels.append(count)
+        }
+        return Layout(levels:levels,leaves:leafCount)
+    }
+
     func encode() throws -> Data {
         struct Node {
             let slot, level, prefix, x, y, z: Int
         }
         var nodes: [UInt64] = [0], attributes = [UInt64](), records = [UInt32](), deferred = [Node]()
-        nodes.reserveCapacity(leafCount/5)
+        let plan = layout
+        guard plan.bytes <= Int(UInt32.max) else { throw PartitionedBake.Assembler.tooLarge }
+        nodes.reserveCapacity(plan.nodes)
+        records.reserveCapacity(plan.chunks*6)
         attributes.reserveCapacity(leafCount)
         func populate(_ parent: Node, resident: Bool) throws {
             if resident && parent.level == 5 && depth > 6 {
@@ -139,8 +166,11 @@ struct TerrainColumns {
             try populate(root,resident:false)
             record(root.prefix,5,n,a)
         }
-        guard attributes.count == leafCount else { throw StudioError("Terrain traversal lost occupied voxels.") }
+        guard nodes.count == plan.nodes, attributes.count == leafCount, records.count == plan.chunks*6 else {
+            throw StudioError("Terrain traversal did not match the calculated tree layout.")
+        }
         var data = header(nodes:nodes.count,chunks:records.count/6)
+        data.reserveCapacity(plan.bytes)
         nodes.withUnsafeBytes { data.append(contentsOf:$0) }
         attributes.withUnsafeBytes { data.append(contentsOf:$0) }
         records.withUnsafeBytes { data.append(contentsOf:$0) }
@@ -167,6 +197,10 @@ struct TerrainColumns {
     /// occupied when the height mip says a column rises into it. Its cells come
     /// straight from the column tops, so only one block is ever resident.
     func partitioned(spools: URL?, leafLimit: Int?, dry: Bool, emit: (Data) throws -> Void) throws -> PartitionedReport {
+        try Task.checkCancellation()
+        if let leafLimit, leafCount > leafLimit {
+            throw StudioError("This partitioned scene is too large to hold in memory. Export it from the Mesh view or with svo-bake bake.")
+        }
         guard depth > 6 else {
             let bytes = try encode()
             let tree = try Octree(data:bytes)
@@ -174,10 +208,32 @@ struct TerrainColumns {
             return PartitionedReport(depth:depth,leaves:tree.leaves,nodes:tree.nodes,chunks:tree.chunks,partitions:1,
                                      candidates:0,references:0,largestPartition:tree.leaves,bytes:bytes.count,solid:nil)
         }
+        // Check the complete layout before creating either spool. A file can
+        // exceed the format limit even when all its attributes fit in 4 GiB.
+        let plan = layout
+        guard plan.bytes <= Int(UInt32.max) else { throw PartitionedBake.Assembler.tooLarge }
         let levels = depth-5, edge = 1 << levels, local = (1 << (3*levels))-1
         let tops = mip[0], coarse = mip[levels]
         let offsets = (0...local).map { Grid.position($0) }
         let assembler = try PartitionedBake.Assembler(depth:depth,spools:spools,leafLimit:leafLimit,dry:dry)
+        // An entire block below every remaining bedrock ceiling can use one
+        // attribute. Include every touched metre even when a metre contains
+        // a non-power-of-two number of voxels. Partial edge blocks stay zero.
+        var rock = [Int](repeating:0,count:32*32)
+        let across = source.width*sub/edge
+        for z in 0..<across {
+            try Task.checkCancellation()
+            for x in 0..<across {
+                var minimum = side
+                for row in (z*edge/sub)...(((z+1)*edge-1)/sub) {
+                    for col in (x*edge/sub)...(((x+1)*edge-1)/sub) {
+                        let c = columns[row*source.width+col]
+                        minimum = min(minimum,c.top,c.rock)
+                    }
+                }
+                rock[z*32+x] = minimum
+            }
+        }
         var keys = [Int](), visited = 0
         for block in 0..<32768 {
             let place = Grid.position(block)
@@ -185,6 +241,10 @@ struct TerrainColumns {
             try Task.checkCancellation()
             visited += 1
             let corner = place &* edge
+            if rock[place.z*32+place.x] >= corner.y+edge {
+                try assembler.fill(block,with:Self.palette[0])
+                continue
+            }
             keys.removeAll(keepingCapacity:true)
             for key in 0...local {
                 let p = corner &+ offsets[key]
@@ -197,6 +257,9 @@ struct TerrainColumns {
         }
         guard assembler.leaves == leafCount else { throw StudioError("Terrain traversal lost occupied voxels.") }
         let file = try assembler.finish(header:{ nodes,_,chunks in header(nodes:nodes,chunks:chunks) },emit:emit)
+        guard file.nodes == plan.nodes, file.chunks == plan.chunks, file.bytes == plan.bytes else {
+            throw StudioError("Terrain traversal did not match the calculated tree layout.")
+        }
         return PartitionedReport(depth:depth,leaves:leafCount,nodes:file.nodes,chunks:file.chunks,partitions:visited,
                                  candidates:0,references:0,largestPartition:assembler.largest,bytes:file.bytes,solid:nil)
     }

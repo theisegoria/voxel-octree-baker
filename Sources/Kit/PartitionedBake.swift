@@ -1,4 +1,5 @@
 import Foundation
+import SVOReader
 import simd
 
 /// Counts from one partitioned bake. They describe the work, not the file.
@@ -131,8 +132,11 @@ enum PartitionedBake {
             try handle.write(contentsOf: pending)
             try handle.synchronize()
         }
-        let tree = try Octree(data: Data(contentsOf: temporary, options: .alwaysMapped))
-        guard tree.leaves == report.leaves, tree.nodes == report.nodes, tree.chunks == report.chunks else {
+        // The Data initializer takes an owned copy of the entire input. The
+        // file initializer validates the same structure directly on the map.
+        guard let tree = try? OctreeFile(contentsOf:temporary),
+              tree.version == 1, tree.depth == report.depth, tree.byteCount == report.bytes,
+              tree.leafCount == report.leaves, tree.nodeCount == report.nodes, tree.chunkCount == report.chunks else {
             throw StudioError("Invalid or unsupported SVOB file.")
         }
         try Task.checkCancellation()
@@ -167,10 +171,11 @@ enum PartitionedBake {
         }
         deinit { try? handle?.close() }
 
-        func append(_ data: Data) throws {
-            count += data.count
+        func append(_ words: [UInt64], count wordCount: Int) throws {
+            count += wordCount * 8
             if discard { return }
-            memory.append(data)
+            precondition(words.count == wordCount)
+            words.withUnsafeBytes { memory.append(contentsOf:$0) }
             if handle != nil, memory.count >= 1 << 20 { try flush() }
         }
         private func flush() throws {
@@ -219,12 +224,6 @@ enum PartitionedBake {
         return data
     }
 
-    /// One node record. `first` is absolute for leaf-level nodes. For inner
-    /// nodes it counts from the first subtree node until the final fix-up.
-    private static func node(_ mask: UInt8, leaf: Bool, first: Int) -> [UInt8] {
-        [mask, leaf ? mask : 0, 0, 0] + (0..<4).map { UInt8(truncatingIfNeeded: first >> ($0 * 8)) }
-    }
-
     /// Builds an SVOB version 1 file from depth-five blocks delivered in Morton
     /// order. It reproduces `Octree.encode`: the six resident levels first, then
     /// one subtree per occupied block. Subtree nodes and attributes are spooled,
@@ -233,99 +232,158 @@ enum PartitionedBake {
         let depth: Int
         private let nodeSpool, leafSpool: Spool
         private let leafLimit: Int?
-        private var prefixes = [Int](), heads = [(mask: UInt8, first: Int)](), entries = [[Int]]()
+        private let dry: Bool
+        private var masks: [UInt8]
+        private var nodes = [UInt64](), attributes = [UInt64]()
+        private let capacity: Int
+        private struct Block {
+            let prefix: Int
+            let mask: UInt8
+            let nodeStart, nodeCount, leafStart, leafCount: Int
+        }
+        private var blocks = [Block]()
         private(set) var leaves = 0, largest = 0
 
-        /// `depth` must exceed six. A dry assembler counts and stores nothing.
+        /// A dry assembler retains the block directory but no node or leaf bytes.
         init(depth: Int, spools: URL?, leafLimit: Int?, dry: Bool) throws {
             self.depth = depth
             self.leafLimit = leafLimit
+            self.dry = dry
+            precondition((7...10).contains(depth))
+            capacity = 1 << ((depth-5)*3)
+            masks = [UInt8](repeating:0,count:(capacity-1)/7)
             nodeSpool = try Spool(spools.map { URL(fileURLWithPath: $0.path + ".nodes") }, discard: dry)
             leafSpool = try Spool(spools.map { URL(fileURLWithPath: $0.path + ".leaves") }, discard: dry)
         }
 
-        /// Append the subtree below resident node `block`. `keys` are the block's
-        /// occupied cells as ascending Morton keys within it. `attribute` returns
-        /// the eight leaf bytes of a key, first byte lowest.
+        /// A depth-five block has at most 4,681 internal nodes. Address their
+        /// child masks as an implicit, complete 8-ary tree. Each occupied key
+        /// contributes one bit, then propagates only through newly occupied
+        /// ancestors. No per-node arrays or repeated scans of key ranges.
+        private static func mark(_ masks: inout [UInt8], keys: some Sequence<Int>, full: Bool) -> Int {
+            masks.withUnsafeMutableBufferPointer { $0.update(repeating:full ? .max : 0) }
+            if full { return masks.count }
+            let firstLeafNode = masks.count / 8
+            var occupied = 1
+            for key in keys {
+                var index = firstLeafNode + (key >> 3)
+                var bit = UInt8(1) << (key & 7)
+                while true {
+                    let previous = masks[index]
+                    masks[index] = previous | bit
+                    if previous != 0 || index == 0 { break }
+                    occupied += 1
+                    bit = 1 << ((index - 1) & 7)
+                    index = (index - 1) >> 3
+                }
+            }
+            return occupied
+        }
+
+        /// Reserve all siblings before visiting the first child, as required
+        /// by the v1 directory. Leaf attributes follow ascending Morton keys.
+        private func buildNodes(_ count: Int, base: Int) {
+            nodes.removeAll(keepingCapacity:true)
+            nodes.append(contentsOf:repeatElement(0,count:count))
+            let masks = self.masks, leafStart = masks.count / 8
+            var next = 0, sample = leaves
+            func emitChildren(of parent: Int) {
+                var bits = masks[parent]
+                var slot = next
+                next += bits.nonzeroBitCount
+                while bits != 0 {
+                    let child = parent*8 + 1 + bits.trailingZeroBitCount
+                    bits &= bits-1
+                    let mask = masks[child]
+                    let leaf = child >= leafStart
+                    let first = leaf ? sample : base+next
+                    let pair = UInt64(mask) * (leaf ? 257 : 1)
+                    nodes[slot] = (pair | (UInt64(first) << 32)).littleEndian
+                    if leaf { sample += mask.nonzeroBitCount }
+                    else { emitChildren(of:child) }
+                    slot += 1
+                }
+            }
+            emitChildren(of:0)
+            assert(next == count)
+        }
+
+        /// Keys are unique ascending Morton indices within the block.
         func add(_ block: Int, _ keys: [Int], _ attribute: (Int) -> UInt64) throws {
             if keys.isEmpty { return }
-            largest = max(largest, keys.count)
-            if let leafLimit, leaves + keys.count > leafLimit {
+            try append(block, keys, constant:nil, attribute)
+        }
+
+        /// A filled uniform block needs neither keys nor an attribute lookup.
+        func fill(_ block: Int, with value: UInt64) throws {
+            try append(block, [], constant:value) { _ in value }
+        }
+
+        private func append(_ block: Int, _ keys: [Int], constant: UInt64?, _ attribute: (Int) -> UInt64) throws {
+            let count = constant == nil ? keys.count : capacity
+            largest = max(largest, count)
+            if let leafLimit, leaves + count > leafLimit {
                 throw StudioError("This partitioned scene is too large to hold in memory. Export it from the Mesh view or with svo-bake bake.")
             }
-            let depth = depth, nodeBase = nodeSpool.count / 8, leafBase = leaves
-            var nodes = Data(), attributes = Data()
-            attributes.reserveCapacity(keys.count * 8)
-            func populate(_ level: Int, _ range: Range<Int>, _ slot: Int?) -> (UInt8, Int) {
-                let leaf = level == depth - 1
-                let start = leaf ? leafBase + attributes.count / 8 : nodeBase + nodes.count / 8
-                let shift = (depth - level - 1) * 3
-                var at = range.lowerBound, mask: UInt8 = 0
-                var children = [(Range<Int>, Int)]()
-                while at < range.upperBound {
-                    let first = at, prefix = keys[at] >> shift
-                    mask |= 1 << (prefix & 7)
-                    repeat { at += 1 } while at < range.upperBound && keys[at] >> shift == prefix
-                    if leaf {
-                        var word = attribute(keys[first]).littleEndian
-                        withUnsafeBytes(of: &word) { attributes.append(contentsOf: $0) }
-                    } else {
-                        children.append((first..<at, nodes.count))
-                        nodes.append(contentsOf: repeatElement(UInt8(0), count: 8))
-                    }
+            let nodeBase = nodeSpool.count/8
+            let nodeCount = Self.mark(&masks,keys:keys,full:count == capacity)-1
+            guard 128 + (nodeBase + nodeCount + leaves + count)*8 <= Int(UInt32.max) else { throw Self.tooLarge }
+            if !dry {
+                buildNodes(nodeCount,base:nodeBase)
+                attributes.removeAll(keepingCapacity:true)
+                attributes.reserveCapacity(count)
+                if let constant {
+                    attributes.append(contentsOf:repeatElement(constant.littleEndian,count:count))
+                } else {
+                    for key in keys { attributes.append(attribute(key).littleEndian) }
                 }
-                if let slot { nodes.replaceSubrange(slot..<(slot + 8), with: PartitionedBake.node(mask, leaf: leaf, first: start)) }
-                for child in children { _ = populate(level + 1, child.0, child.1) }
-                return (mask, start)
             }
-            let head = populate(5, keys.indices, nil)
-            prefixes.append(block)
-            heads.append((head.0, head.1))
-            entries.append([block, 5, nodeBase, nodes.count / 8, leafBase, attributes.count / 8])
-            leaves += attributes.count / 8
-            try nodeSpool.append(nodes)
-            try leafSpool.append(attributes)
-            guard 128 + nodeSpool.count + leaves * 8 <= Int(UInt32.max) else { throw Self.tooLarge }
+            blocks.append(Block(prefix:block, mask:masks[0], nodeStart:nodeBase, nodeCount:nodeCount,
+                                leafStart:leaves, leafCount:count))
+            leaves += count
+            try nodeSpool.append(nodes,count:nodeCount)
+            try leafSpool.append(attributes,count:count)
         }
-        private static let tooLarge = StudioError("Partitioned bake exceeds the 4 GiB limit of SVOB version 1. Increase cell size.")
+        static let tooLarge = StudioError("Partitioned bake exceeds the 4 GiB limit of SVOB version 1. Increase cell size.")
 
         /// Emit the file. `header` receives the node, leaf and chunk counts and returns the 128 header bytes.
         func finish(header: (Int, Int, Int) -> Data, emit: (Data) throws -> Void) throws -> (nodes: Int, chunks: Int, bytes: Int) {
             // Resident levels zero through five over the occupied block prefixes.
-            let prefixes = prefixes
-            var resident = Data(), slots = [Int](repeating: 0, count: prefixes.count)
-            func allocate() -> Int {
-                resident.append(contentsOf: repeatElement(UInt8(0), count: 8))
-                return resident.count / 8 - 1
-            }
-            func top(_ level: Int, _ range: Range<Int>, _ index: Int) {
-                let start = resident.count / 8, shift = (4 - level) * 3
-                var at = range.lowerBound, mask: UInt8 = 0
-                var children = [(Range<Int>, Int)]()
-                while at < range.upperBound {
-                    let first = at, prefix = prefixes[at] >> shift
-                    mask |= 1 << (prefix & 7)
-                    repeat { at += 1 } while at < range.upperBound && prefixes[at] >> shift == prefix
-                    children.append((first..<at, allocate()))
-                }
-                resident.replaceSubrange((index * 8)..<(index * 8 + 8), with: PartitionedBake.node(mask, leaf: false, first: start))
-                for child in children {
-                    if level == 4 { slots[child.0.lowerBound] = child.1 } else { top(level + 1, child.0, child.1) }
-                }
-            }
-            top(0, prefixes.indices, allocate())
-            let residentCount = resident.count / 8
-            for (i, head) in heads.enumerated() {
-                resident.replaceSubrange((slots[i] * 8)..<(slots[i] * 8 + 8),
-                                         with: PartitionedBake.node(head.mask, leaf: false, first: residentCount + head.first))
-            }
-            let nodeCount = residentCount + nodeSpool.count / 8, chunks = entries.count + 1
+            try Task.checkCancellation()
+            let blocks = self.blocks
+            var top = [UInt8](repeating:0,count:(32*32*32-1)/7)
+            let residentCount = Self.mark(&top,keys:blocks.lazy.map(\.prefix),full:blocks.count == 32768) + blocks.count
+            let nodeCount = residentCount + nodeSpool.count / 8, chunks = blocks.count + 1
             let total = 128 + (nodeCount + leaves) * 8 + chunks * 24
             guard total <= Int(UInt32.max) else { throw Self.tooLarge }
+            if dry { return (nodeCount, chunks, total) }
+            var resident = [UInt64](repeating:0,count:residentCount)
+            var next = 1, block = 0
+            func populate(_ parent: Int, _ slot: Int) {
+                if parent >= top.count {
+                    // The last resident level points into the spooled subtrees.
+                    let head = blocks[block]
+                    resident[slot] = (UInt64(head.mask) | (UInt64(residentCount + head.nodeStart) << 32)).littleEndian
+                    block += 1
+                    return
+                }
+                var bits = top[parent]
+                resident[slot] = (UInt64(bits) | (UInt64(next) << 32)).littleEndian
+                var index = next
+                next += bits.nonzeroBitCount
+                while bits != 0 {
+                    populate(parent*8 + 1 + bits.trailingZeroBitCount,index)
+                    bits &= bits-1
+                    index += 1
+                }
+            }
+            populate(0,0)
+            assert(next == residentCount && block == blocks.count)
             try emit(header(nodeCount, leaves, chunks))
-            try emit(resident)
+            try resident.withUnsafeBytes { try emit(Data($0)) }
             let offset = UInt32(residentCount)
             try nodeSpool.replay { block in
+                try Task.checkCancellation()
                 block.withUnsafeMutableBytes { raw in
                     for at in stride(from: 0, to: raw.count, by: 8) where raw[at + 1] == 0 {
                         let first = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: at + 4, as: UInt32.self))
@@ -334,12 +392,21 @@ enum PartitionedBake {
                 }
                 try emit(block)
             }
-            try leafSpool.replay { try emit($0) }
-            var directory = PartitionedBake.words([0, 0, 0, residentCount, 0, 0])
-            for entry in entries {
-                directory.append(PartitionedBake.words([entry[0], entry[1], residentCount + entry[2], entry[3], entry[4], entry[5]]))
+            try leafSpool.replay {
+                try Task.checkCancellation()
+                try emit($0)
             }
-            try emit(directory)
+            var directory: [UInt32] = [0,0,0,offset.littleEndian,0,0]
+            directory.reserveCapacity(chunks * 6)
+            for entry in blocks {
+                directory.append(UInt32(entry.prefix).littleEndian)
+                directory.append(UInt32(5).littleEndian)
+                directory.append(UInt32(residentCount + entry.nodeStart).littleEndian)
+                directory.append(UInt32(entry.nodeCount).littleEndian)
+                directory.append(UInt32(entry.leafStart).littleEndian)
+                directory.append(UInt32(entry.leafCount).littleEndian)
+            }
+            try directory.withUnsafeBytes { try emit(Data($0)) }
             return (nodeCount, chunks, total)
         }
     }
@@ -719,7 +786,7 @@ enum PartitionedBake {
                 hitFaces.removeAll(keepingCapacity: true)
             }
             try assembler.add(block, keys) { key in
-                samples[Int(slots[key])].bytes.enumerated().reduce(UInt64(0)) { $0 | UInt64($1.element) << (8 * UInt64($1.offset)) }
+                samples[Int(slots[key])].packed
             }
         }
         guard assembler.leaves > 0 else {

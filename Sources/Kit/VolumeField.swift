@@ -259,7 +259,7 @@ struct VolumeField {
         if cuts.removed > 0, let normal = cuts.wallNormal(voxel) { gradient = normal }
         let length = simd_length(gradient)
         let surface = Surface(color:Self.color(slots[at(p)]),normal:length > 0 ? gradient/length : V3(0,1,0))
-        return surface.bytes.enumerated().reduce(UInt64(0)) { $0 | UInt64($1.element) << (8*UInt64($1.offset)) }
+        return surface.packed
     }
 
     func encode() throws -> Data {
