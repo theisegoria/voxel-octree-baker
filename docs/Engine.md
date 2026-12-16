@@ -344,6 +344,46 @@ Use `--excavate x,z,radius,cm,flat|bowl` on `bake`, `recipe`, `compare`, `stream
 
 The [handoff test](#reproduce-the-handoff) resumes the example valley at tick 4 and applies a 6 m bowl, one point dig and a 4 m even-depth cut. Both programs measured 96,960 L excavated and 2,124 L drained across 163 operations on 129 distinct columns. The 64 × 64 m region retained 69,101 L of water. The C++ reader compared all 1,511,584 occupied voxels with the replayed strata at a 50 cm edge. The largest height discrepancy was 25 cm. Reimporting the replayed bundle produced an identical octree payload from byte 128 onward. The two headers refer to different source manifests.
 
+### Review terrain routes
+
+In the terrain inspector, choose **Review Routes…**. Click the map to move A, then B, or enter their original X and Z coordinates. Use **Fit route** to frame the paths and **Full map** to choose a distant endpoint. Hover over a cell to inspect elevation in centimetres, steepest grade and water depth. Changing these limits leaves the terrain and its edits untouched.
+
+The three views use the same one-metre grid. **Source** uses the imported heights and water. **After digs** lowers each affected column and drains its initial water on the first positive cut. **Voxel surface** uses the top of the actual quantised solid column, with the same post-cut water snapshot. A zero-height ground sample can pass the source checks. A column with no occupied voxel has no support on the voxel surface. No water raster means the depth check is omitted and the report sets `waterSnapshot` to false.
+
+At each sample the largest absolute difference from any available north, east, south or west neighbour must fit **Max grade**. A 35% limit permits a 35 cm step over 1 m. The default water limit is 450 mm. The limits are inclusive, with accepted ranges of 0–1,000% and 0–65,535 mm. Cropped regions use only neighbours inside the selection. Their edges can therefore differ from the same cells in a whole-map analysis. Protected samples prevent excavation and retain the usual movement rules.
+
+The yellow line is a shortest path on the selected grid. A dashed line preserves the previous path when a cut or rounding changes it. The orange ring marks the first blocked point along that path, or the first newly available point on its replacement. **Try prior path limits** increases only the grade and depth allowances needed by that specific path. A different path may need less. Unsupported cells cannot be restored by changing those allowances. The solver always runs again, so a shorter route may appear. **Reset limits** returns to the defaults.
+
+This is a four-neighbour grid estimate for Terrain 1.0–1.2 height columns. It does not account for agent shape, speed, diagonal steps, cave geometry, props, currents or later flow. Check the result against the game's own collision and movement systems.
+
+~~~sh
+cli=.build/release/svo-bake
+work=$(mktemp -d)
+"$cli" route Examples/Crater.terrain --cell-cm 50 --dig 2,0,30 --dig 2,4,30 \
+    --from 0,0 --to 4,0 --out "$work/Maps" --json
+"$cli" route Examples/Crater.terrain --cell-cm 10 --dig 2,0,30 --dig 2,4,30 \
+    --from 0,0 --to 4,0 --max-grade-pct 35 --max-depth-mm 450
+~~~
+
+The first command cuts two shallow notches. The original four-metre path still fits after digging. At (1, 0) the 30 cm step rounds to 50 cm and closes the crossing. A 10 cm voxel edge preserves the 30 cm step and the four-metre route.
+
+`route` accepts a saved project or the same `--region`, `--dig` and `--excavate` options as `digs`. Supply both endpoints or omit both to select a span of the largest connected source component using two breadth-first sweeps. The solver considers north, east, south, then west to resolve equal paths. A blocked endpoint and disconnected components produce distinct statuses. A zero-length path succeeds if the shared endpoint is passable.
+
+**Export Route Maps…** and `--out` create a new folder. Existing folders are preserved. Each mask has one byte per source sample, ordered by increasing Z then X, with 255 for passable and zero for blocked.
+
+| Member | Contents |
+| --- | --- |
+| `source.u8` | Original grid and initial water, if present |
+| `excavated.u8` | Edited ground and immediate remaining water |
+| `voxel.u8` | Quantised heights and support check |
+| `route.json` | Original map identity and region, limits, mask CRC32 values, endpoint checks, paths and change explanations |
+
+The JSON `steps` field gives one letter per metre from A. N decreases Z, E increases X, S increases Z and W decreases X. An inaccessible route omits `steps`. Both change records count gained and lost cells across the selected grid. Their optional `before` and `after` samples explain the first affected route point. `previousPathRequirements` measures the old path on the new surface, including any unsupported cells.
+
+The cross-tool check in [check_regions.sh](../script/check_regions.sh) uses Terrain Studio's River valley project with zero simulated water ticks. The source mask matched all 66,049 bytes of `gameplay` output, including 4,683 passable cells. At 35% grade, the 32 m path from (99, 142) to (98, 123) closed when a 50 cm bake rounded the steepest step at A from 31 to 50 cm. Allowing 50% reopened the crossing and found a 20 m voxel route. The same check compares both post-edit masks with a 163-dig session replay.
+
+On a flat 1,024 × 1,024 test map, the Release command reported 1,048,576 passable cells and a 2,046 m path on all three surfaces. One local invocation took 0.13 s and used 91.7 MB peak resident memory. This measures the command with suggested endpoints and JSON output, excluding graphical previews and file export.
+
 ### Choose a region
 
 The terrain picker shades the original height map and tints water blue. To centre the square, click or drag on the image. Use **Start X**, **Start Z** and **Width (m)** to enter a precise area. The top left is (0, 0). X increases rightward and Z increases downward. The preview image may be reduced for display. The baker uses every original sample inside the selected square. The original map may be 2 to 4,097 samples wide.

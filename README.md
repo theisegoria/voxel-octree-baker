@@ -77,6 +77,13 @@ swift run svo-bake digs bowl.svoproject --json
 swift run svo-bake bake bowl.svoproject --out bowl.svo
 ```
 
+Choose **Review Routes…** to see whether a path between two points survives excavation and voxel rounding. Click the map to move A and B, adjust the grade and water limits, then compare **Source**, **After digs** and **Voxel surface**. An orange ring marks the first point where the path changes. [Export the three passability maps](docs/Engine.md#review-terrain-routes) and the route report for your game. This is a one-metre grid estimate.
+
+~~~sh
+swift run svo-bake route Examples/Crater.terrain --cell-cm 50 --dig 2,0,30 --dig 2,4,30 \
+    --from 0,0 --to 4,0 --out RouteMaps
+~~~
+
 Terrain 1.3 bundles with caves and overhangs import as [combined surfaces](docs/Engine.md#caves-and-overhangs). The viewer keeps the mesh in the document and uses the standard mesh tools. Column digs are unavailable on this surface.
 
 For a solid volume [straight from the distance bricks](docs/Engine.md#direct-distance-bricks), choose **Read Distance Bricks** on import or add `--sdf`. Choose **New Cut…** to carve a sphere, box or tunnel. A horizontal slice shows the exact cells that will disappear. Save a project to adjust or remove the cuts later. The source bundle stays intact.

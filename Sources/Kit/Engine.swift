@@ -21,7 +21,9 @@ public enum Engine {
       svo-bake compare <folder.terrain|ground.svoproject> [--dig x,z,cm] [--json]
       svo-bake digs <folder.terrain|ground.svoproject> [--tick N] [--json]
       Print Terrain Studio --dig arguments at tick 0–120 (default: snapshot tick or 0), or --json for the cut ledger.
-      For bake, recipe, compare, stream and digs, repeat --excavate x,z,radius,cm,flat|bowl
+      svo-bake route <folder.terrain|ground.svoproject> [--from x,z --to x,z] [--json] [--out new-folder]
+      Compare source, excavated and voxel routes. Defaults: --max-grade-pct 35 --max-depth-mm 450.
+      For bake, recipe, compare, stream, route and digs, repeat --excavate x,z,radius,cm,flat|bowl
       to lower a disc of radius 1–12 m. Protected, empty and out-of-region samples are skipped.
       Add --region x,z,width to select a square of 1–1024
       columns from a .terrain height map. Digs and placement use the original sample coordinates.
@@ -393,7 +395,7 @@ public enum Engine {
         }
         func destination() throws -> String {
             let out = try value("--out")
-            if command == "bake" || command == "recipe" || command == "render" || command == "refine" {
+            if command == "bake" || command == "recipe" || command == "render" || command == "refine" || command == "route" {
                 let input = URL(fileURLWithPath:arguments[1]).standardizedFileURL.resolvingSymlinksInPath()
                 let output = URL(fileURLWithPath:out).standardizedFileURL.resolvingSymlinksInPath()
                 if input.pathExtension.lowercased() == "terrain", output.path.hasPrefix(input.path + "/") {
@@ -607,6 +609,23 @@ public enum Engine {
             return try format(["hit":true,"distance_m":hit.distanceMeters,"triangle":hit.triangle,
                                "barycentric":[hit.barycentric.x,hit.barycentric.y,hit.barycentric.z],
                                "attribute":hit.attribute])
+        case "route":
+            guard arguments.count >= 2 else { throw StudioError(help) }
+            try validateFlags(after: 2, values: ["--from", "--to", "--max-grade-pct", "--max-depth-mm", "--out",
+                                                "--dig", "--excavate", "--region", "--cell-cm"], switches: ["--json"])
+            var project = try load(URL(fileURLWithPath: arguments[1]))
+            try applyGridOptions(&project)
+            let grade = arguments.contains("--max-grade-pct") ? Int(try value("--max-grade-pct")) : 35
+            let depth = arguments.contains("--max-depth-mm") ? Int(try value("--max-depth-mm")) : 450
+            guard let grade, let depth, arguments.contains("--from") == arguments.contains("--to") else {
+                throw StudioError("Choose both --from x,z and --to x,z, with whole grade and depth limits.")
+            }
+            let from = arguments.contains("--from") ? try TerrainRoutePlan.Point.parse(value("--from")) : nil
+            let to = arguments.contains("--to") ? try TerrainRoutePlan.Point.parse(value("--to")) : nil
+            let review = try TerrainRoutePlan(project).review(from: from, to: to, maxGradePercent: grade, maxDepthMM: depth)
+            if arguments.contains("--out") { try review.export(to: URL(fileURLWithPath: destination())) }
+            if arguments.contains("--json") { return String(decoding: try review.summary.json(), as: UTF8.self) }
+            return review.summary.description
         case "digs":
             try validateFlags(after: 2, values: ["--tick","--dig","--excavate","--region","--cell-cm"], switches: ["--json"])
             var project = try load(URL(fileURLWithPath: arguments[1]))

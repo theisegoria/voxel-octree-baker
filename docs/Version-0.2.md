@@ -42,6 +42,8 @@ The existing importer accepts OBJ, embedded glTF and SVOB. Add a direct column r
 
 Check every column to half a voxel of the source height, verify each depth’s material and reproduce the reference crater volume within one voxel layer per column. Test using redistributable fixtures without a sibling checkout.
 
+**Route checks.** The [terrain route review](Engine.md#review-terrain-routes) compares one-metre source, excavated and quantised passability, records why a crossing opened or closed and exports the masks. It uses the immediate water snapshot. Host navigation, agent clearance and subsequent water flow require separate checks.
+
 ## Shared suite work
 
 Transport, benchmark and history code comes from the local `studio-suite` project. This tool includes its own copies and builds independently.

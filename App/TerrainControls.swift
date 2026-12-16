@@ -9,6 +9,7 @@ struct TerrainControls: View {
     @State private var z = 0
     @State private var depthCM = 100
     @State private var request: Request?
+    @State private var routeRequest: Request?
     @State private var tick = 0
     @State private var copied: Bool?
     private var project: Project { document.project }
@@ -51,6 +52,9 @@ struct TerrainControls: View {
             Button("Excavate Area…", systemImage: "circle.dotted") {
                 request = Request(source: project)
             }.disabled(digs.count >= 512)
+            Button("Review Routes…", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+                routeRequest = Request(source: project)
+            }
             HStack {
                 Text("X")
                 TextField("X",value:$x,format:.number).textFieldStyle(.roundedBorder)
@@ -104,6 +108,7 @@ struct TerrainControls: View {
         .onChange(of: digs) { copied = nil }
         .onChange(of: tick) { copied = nil }
         .onChange(of: project.terrainManifestHash, initial: true) { tick = project.terrainSnapshotTick }
+        .sheet(item: $routeRequest) { input in TerrainRouteSheet(source: input.source) }
         .sheet(item: $request) { input in
             TerrainExcavationSheet(source: input.source) { additions in
                 guard project == input.source else {

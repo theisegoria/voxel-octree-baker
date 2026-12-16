@@ -84,3 +84,23 @@ printf 'After %s digs at tick 4, %s L ground and %s L water removed. ' \
 # (topology, leaves and chunk directory) must match.
 cmp "$work/Pit.svo" "$work/Replay.svo" 128 128
 echo 'Terrain session replay and voxel payload match.'
+
+# A route uses the same 1 m samples as Terrain Studio's gameplay maps.
+# Replaying the cuts in Terrain must reproduce both post-edit masks.
+"$voxel" route "$work/Pit.svoproject" --out "$work/PlanRoutes" >/dev/null
+"$voxel" route "$work/Replay.terrain" --region 18,35,64 --cell-cm 50 --out "$work/ReplayRoutes" >/dev/null
+cmp "$work/PlanRoutes/excavated.u8" "$work/ReplayRoutes/source.u8"
+cmp "$work/PlanRoutes/voxel.u8" "$work/ReplayRoutes/voxel.u8"
+"$generator" water "$sample" --ticks 0 --rain-mm 0 --out "$work/River.terrain" >/dev/null
+"$generator" gameplay "$sample" --out "$work/Gameplay" >/dev/null
+"$voxel" route "$work/River.terrain" --cell-cm 50 --from 99,142 --to 98,123 --out "$work/Routes"
+cmp "$work/Gameplay/passability.u8" "$work/Routes/source.u8"
+[[ "$(read_value Routes/route source.distanceM)" == 32 ]]
+[[ "$(read_value Routes/route voxelChange.outcome)" == closed ]]
+[[ "$(read_value Routes/route voxelChange.before.gradePercent)" == 31 ]]
+grade="$(read_value Routes/route voxelChange.previousPathRequirements.gradePercent)"
+[[ "$grade" == 50 ]]
+"$voxel" route "$work/River.terrain" --cell-cm 50 --from 99,142 --to 98,123 --max-grade-pct "$grade" \
+    --json > "$work/relaxed.json"
+[[ "$(read_value relaxed voxel.status)" == connected ]]
+echo 'Source passability, edited routes, voxel rounding and prior path limits match.'
