@@ -110,3 +110,20 @@ With the two Release CLIs, run [check_irradiance.sh](../script/check_irradiance.
 | Gallery | 2.5 cm | 952 | 0 | 0.013441 | 0.013618 |
 
 Gallery benefits most from smaller cells. Going from 10 cm to 2.5 cm raised its occupied count from 5,260 to 82,977. Check the memory cost before choosing the finer bake. These measurements cover two fixture meshes and a single diffuse bounce.
+
+### Reproduce a lighting export across builds
+
+Pass a second Voxel CLI as the fourth argument to compare Debug and Release. Each pair reads the same tree, trained field, traced samples and gains. The script checks every byte of the tree, sidecar, report and JSON output for all twelve cases. It exits at the first difference.
+
+~~~sh
+swift build -c debug --product svo-bake
+swift build -c release --product svo-bake
+root="../Neural Light Studio"
+swift build --package-path "$root" -c release --product neural-light
+./script/check_irradiance.sh .build/release/svo-bake "$root" \
+    "$root/.build/release/neural-light" .build/debug/svo-bake
+~~~
+
+On Apple silicon, compiler optimisation could change the rounding of multiply-adds and the evaluation of the sine and cosine features. The [embedded decoder](../Sources/CNeuralLight/nlight_decoder.h) now keeps multiplication and addition separate in those calculations and always evaluates each angular pair together.
+
+With the same Screen and Gallery inputs, 277,741 of 323,064 RGB records differed between the original Debug and Release builds. The updated builds produced identical files for all twelve cases. The largest absolute channel change from the previous Release build was 0.000000716 or less. Existing files remain readable. Regenerating them can change their checksums. This test covers exports from fixed inputs on one Mac. Training on different devices and decoding with other math libraries can introduce their own rounding differences.

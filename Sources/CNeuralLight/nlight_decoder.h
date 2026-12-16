@@ -1,3 +1,6 @@
+/* Voxel Octree Baker modification of Neural Light Studio's Apache-2.0 decoder.
+   Keep the base field reproducible in Debug and Release on Apple silicon.
+   Disable contraction locally and always reduce the feature angles in pairs. */
 #ifndef NLIGHT_DECODER_H
 #define NLIGHT_DECODER_H
 #include <stdint.h>
@@ -63,6 +66,9 @@ static inline int nl_plain_header(NLHeader h, size_t size) {
 }
 static inline int nl_validate(const void *data,size_t size);
 static inline void nl_corners(unsigned r, const float *p, unsigned *id, float *weight) {
+#if defined(__clang__)
+    #pragma clang fp contract(off)
+#endif
     unsigned base[3]; float frac[3];
     for(int i=0;i<3;++i) {
         float x=fminf(1,fmaxf(0,p[i]))*r;
@@ -76,13 +82,26 @@ static inline void nl_corners(unsigned r, const float *p, unsigned *id, float *w
     }
 }
 static inline void nl_features(const float *p,const float *n,float *x) {
+#if defined(__clang__)
+    #pragma clang fp contract(off)
+#endif
     x[24]=1;
     x[25]=n[0]; x[26]=n[1]; x[27]=n[2];
     x[28]=n[0]*n[1]; x[29]=n[1]*n[2]; x[30]=3*n[2]*n[2]-1;
     x[31]=n[2]*n[0]; x[32]=n[0]*n[0]-n[1]*n[1];
-    for(int i=0;i<3;i++) {x[33+i*2]=sinf(6.2831853f*p[i]);x[34+i*2]=cosf(6.2831853f*p[i]);}
+    for(int i=0;i<3;i++) {
+        const float a=6.2831853f*p[i];
+#if defined(__APPLE__)
+        __sincosf(a,&x[33+i*2],&x[34+i*2]);
+#else
+        x[33+i*2]=sinf(a); x[34+i*2]=cosf(a);
+#endif
+    }
 }
 static inline void nl_dense(const float *w,int a,int b,const float *x,float *y,int relu) {
+#if defined(__clang__)
+    #pragma clang fp contract(off)
+#endif
     for(int j=0;j<b;j++,w+=a+1){
         float v=w[a];
         for(int i=0;i<a;i++) v+=w[i]*x[i];
@@ -91,6 +110,9 @@ static inline void nl_dense(const float *w,int a,int b,const float *x,float *y,i
 }
 /* Call nl_validate once before using the field. A null gains array enables all lights. */
 static inline void nl_logits(const void *data,const float *position,const float *normal,float *out) {
+#if defined(__clang__)
+    #pragma clang fp contract(off)
+#endif
     NLHeader h; memcpy(&h,data,64);
     const unsigned char *g=(const unsigned char*)data+64;
     float p[3],x[39]={0},a[32],b[32];
