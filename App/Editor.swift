@@ -27,6 +27,8 @@ struct Editor: View {
     @State private var dragStart: Camera?
     @SceneStorage("showInspector") private var inspector = false
     @State private var importing = false
+    @State private var readingTerrain = false
+    @State private var terrainImport: TerrainImport?
     @State private var comparing = false
     @State private var failure: String?
     @State private var rendererFailure: String?
@@ -78,6 +80,17 @@ struct Editor: View {
                      exportStream:{ save(.stream) },exportRecipe:{ save(.recipe) })
                 .inspectorColumnWidth(min: 245, ideal: 285, max: 380)
         }
+        .sheet(item: $terrainImport) { input in
+            TerrainRegionSheet(input: input) { next in
+                guard document.project == input.source else {
+                    throw StudioError(String(localized:"The project changed during import. Try again."))
+                }
+                document.change(next, undo: undo, name: String(localized:"Import Region"))
+                mesh = false
+                inspector = true
+                reset()
+            }
+        }
         .sheet(isPresented:$comparing) {
             CompareViewsSheet(project:document.project,
                               camera:flight ? .flight(eye:eye,forward:forward,zoom:camera.zoom) : .orbit(forward:forward))
@@ -91,6 +104,7 @@ struct Editor: View {
                 Button("Import", systemImage: "square.and.arrow.down") { importing = true }
                     .help(String(format:NSLocalizedString("Import %@",comment:"Accepted file extensions"),Engine.inputExtensions.joined(separator:", ")))
                     .keyboardShortcut("i", modifiers: [.command, .shift])
+                    .disabled(readingTerrain)
             }
             Button("Reset Camera", systemImage: "viewfinder") { reset() }
                 .keyboardShortcut("0", modifiers: .command)
@@ -202,7 +216,8 @@ struct Editor: View {
                 Text(String(format:NSLocalizedString("%@ cells",comment:"Voxel count"),preview.metrics.first?.1 ?? "")).monospacedDigit()
                 if preview.metrics.count > 2 { Text(String(format:NSLocalizedString("Depth %@",comment:"Tree depth"),preview.metrics[2].1)) }
             }
-            if busy || exporting { ProgressView().controlSize(.small) }
+            if busy || exporting || readingTerrain { ProgressView().controlSize(.small) }
+            if readingTerrain { Text("Reading terrain…") }
             if exporting { Text("Exporting…") }
             else if let output {
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
@@ -252,6 +267,17 @@ struct Editor: View {
             case .alertSecondButtonReturn: break
             default: return
             }
+        } else if url.pathExtension.lowercased() == "terrain" {
+            readingTerrain = true
+            defer { readingTerrain = false }
+            do {
+                let preview = try await TerrainImport.prepare(url, source: document.project)
+                guard document.project == preview.source else {
+                    throw StudioError(String(localized:"The project changed during import. Try again."))
+                }
+                terrainImport = preview
+            } catch { NSAlert(error:error).runModal() }
+            return
         }
         do {
             let source = document.project, direct = bricks

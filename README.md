@@ -61,7 +61,7 @@ swift run svo-bake bake "$work/Block.svoproject" --out "$work/Block.svo"
 
 ## Import a terrain bundle
 
-For Terrain 1.0–1.2, choose **Import** and select a `.terrain` folder. Set the cell size and dig by X, Z and depth in centimetres. The source project embeds the ground arrays and keeps the cuts editable. Export writes a read-only sparse octree.
+For Terrain 1.0–1.2, choose **Import** and select a `.terrain` folder. Drag on the [shaded map](docs/Engine.md#choose-a-region) to select a square, or enter its starting X, Z and width. Change the voxel edge to see the occupied cell count before importing. A 2,049 × 2,049 landscape can supply several adjoining high-resolution bakes. Each one keeps its world position and accepts digs in the original map coordinates. Save a project to keep the selected ground layers, initial water depths when available and editable cuts. Export writes a read-only octree of solid ground.
 
 ```sh
 swift run svo-bake bake Examples/Crater.terrain --cell-cm 5 --dig 3,2,100 --out crater.svo

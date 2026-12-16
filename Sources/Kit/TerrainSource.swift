@@ -25,9 +25,9 @@ public extension Project {
     var terrainWidth: Int { terrain?.width ?? volume?.width ?? 0 }
     var terrainManifestHash: String? { (terrain?.digest ?? volume?.digest)?.map { String(format:"%02x",$0) }.joined() }
     func canDig(_ dig: TerrainDig) -> Bool {
-        guard let terrain, (0..<terrain.width).contains(dig.x), (0..<terrain.width).contains(dig.z),
+        guard let terrain, let index = terrain.bounds.index(x: dig.x, z: dig.z),
               (1...65535).contains(dig.depthCM), (terrainDigs?.count ?? 0) < 512 else { return false }
-        return terrain.protected[dig.z*terrain.width+dig.x] == 0
+        return terrain.protected[index] == 0
     }
 }
 
@@ -38,6 +38,12 @@ struct TerrainSource: Codable, Equatable, Sendable {
     let minor: Int
     let digest: Data
     let height, bedrock, soil, sediment, protected: Data
+
+    // Old documents contain neither region placement nor transient water.
+    var region: TerrainRegion?
+    var mapWidth: Int?
+    var water: Data?
+    var waterChecksum: UInt32?
 
     private struct Manifest: Decodable {
         let format, layout, byteOrder: String
@@ -57,9 +63,9 @@ struct TerrainSource: Codable, Equatable, Sendable {
     private static func readManifest(_ data: Data) throws -> Manifest {
         guard data.count <= 1_048_576, let m = try? JSONDecoder().decode(Manifest.self,from:data),
               m.format == "terrain", m.version == 1, (0...2).contains(m.versionMinor ?? 0),
-              (2...1024).contains(m.width), m.height == m.width, m.layout == "row-major-zx",
+              (2...4097).contains(m.width), m.height == m.width, m.layout == "row-major-zx",
               m.byteOrder == "little", m.spacingMeters == 1, m.verticalMetersPerUnit == 0.01 else {
-            throw StudioError("Expected a square terrain 1.0–1.2 bundle, 2–1024 samples per side, with 1 m spacing and little-endian centimetres.")
+            throw StudioError("Expected a square terrain 1.0–1.2 bundle, 2–4097 samples per side, with 1 m spacing and little-endian centimetres.")
         }
         let version = m.versionMinor ?? 0
         if version == 1 || m.water_unit_m != nil || m.water_step_s != nil || m.water_bytes != nil || m.water_crc32 != nil || m.water_ticks != nil {
@@ -82,27 +88,36 @@ struct TerrainSource: Codable, Equatable, Sendable {
         return m
     }
 
-    /// With `distanceBricks`, a Terrain 1.3 bundle bakes from its signed
-    /// samples. Otherwise it keeps the combined mesh import.
-    static func importing(_ folder: URL, into project: Project, distanceBricks: Bool = false) throws -> Project {
+    private static func checkFolder(_ folder: URL) throws {
         let attrs = try folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
         guard attrs.isDirectory == true, attrs.isSymbolicLink != true, folder.pathExtension.lowercased() == "terrain" else {
             throw StudioError("Choose a .terrain folder containing manifest.json.")
         }
-        func read(_ name: String, size: Int? = nil) throws -> Data {
-            let file = folder.appendingPathComponent(name)
-            guard let info = try? file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
-                  info.isRegularFile == true, info.isSymbolicLink != true, let count = info.fileSize,
-                  size.map({ $0 == count }) ?? (count <= 1_048_576) else {
-                throw StudioError("Missing, linked or incorrectly sized terrain member: "+name)
-            }
-            let bytes = try Data(contentsOf:file)
-            guard bytes.count == count else { throw StudioError("Terrain changed during import.") }
-            return bytes
+    }
+
+    private static func read(_ folder: URL, _ name: String, size: Int? = nil) throws -> Data {
+        let file = folder.appendingPathComponent(name)
+        guard let info = try? file.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true, let count = info.fileSize,
+              size.map({ $0 == count }) ?? (count <= 1_048_576) else {
+            throw StudioError("Missing, linked or incorrectly sized terrain member: "+name)
         }
-        let bytes = try read("manifest.json")
+        let bytes = try Data(contentsOf:file)
+        guard bytes.count == count else { throw StudioError("Terrain changed during import.") }
+        return bytes
+    }
+
+    /// With `distanceBricks`, a Terrain 1.3 bundle bakes from its signed
+    /// samples. Otherwise it keeps the combined mesh import.
+    static func importing(_ folder: URL, into project: Project, distanceBricks: Bool = false, region: TerrainRegion? = nil) throws -> Project {
+        try checkFolder(folder)
         let fm = FileManager.default
         let hasVolume = fm.fileExists(atPath:folder.appendingPathComponent("volume").path)
+        if !hasVolume && !distanceBricks {
+            return try TerrainColumnMap(contentsOf: folder).importing(into: project, region: region)
+        }
+        guard region == nil else { throw StudioError("Choose a height-column terrain for region import. Caves require their complete volume.") }
+        let bytes = try read(folder,"manifest.json")
         if distanceBricks {
             guard hasVolume else {
                 throw StudioError("This bundle has no distance bricks. Import it without the direct option to use height columns.")
@@ -110,23 +125,30 @@ struct TerrainSource: Codable, Equatable, Sendable {
             do { return try VolumeSource.importing(folder,manifest:bytes,into:project) }
             catch { throw StudioError("Cannot read the terrain distance bricks. "+error.localizedDescription) }
         }
-        if hasVolume {
-            // A height column cannot represent a cave. Import the combined
-            // mesh only after validating the accompanying volume and ground.
-            do {
-                let volume = try StudioLink.VolumeAssets(folder:folder,manifest:bytes)
-                guard let scene = volume.files["scene.gltf"] else { throw StudioError("Missing volume mesh.") }
-                var next = project
-                next["cell"] = min(100,volume.summary.cellM * 100)
-                next["scale"] = 1
-                next["fit"] = 0
-                next.metal = nil
-                let base = folder.deletingPathExtension().lastPathComponent
-                return try Engine.importing(scene,named:base+".gltf",into:next)
-            } catch {
-                throw StudioError("Cannot import the combined terrain mesh. "+error.localizedDescription)
-            }
+        // A height column cannot represent a cave. Import the combined
+        // mesh only after validating the accompanying volume and ground.
+        do {
+            let volume = try StudioLink.VolumeAssets(folder:folder,manifest:bytes)
+            guard let scene = volume.files["scene.gltf"] else { throw StudioError("Missing volume mesh.") }
+            var next = project
+            next["cell"] = min(100,volume.summary.cellM * 100)
+            next["scale"] = 1
+            next["fit"] = 0
+            next.metal = nil
+            let base = folder.deletingPathExtension().lastPathComponent
+            return try Engine.importing(scene,named:base+".gltf",into:next)
+        } catch {
+            throw StudioError("Cannot import the combined terrain mesh. "+error.localizedDescription)
         }
+    }
+
+    static func loadColumns(_ folder: URL) throws -> (TerrainSource,Data) {
+        try checkFolder(folder)
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath:folder.appendingPathComponent("volume").path) else {
+            throw StudioError("Use the combined mesh or distance bricks for a terrain with caves.")
+        }
+        let bytes = try read(folder,"manifest.json")
         for name in ["material.u8","material.u16","material_index.u16"] {
             if fm.fileExists(atPath:folder.appendingPathComponent(name).path) {
                 throw StudioError("Custom terrain material indices are unsupported.")
@@ -134,19 +156,18 @@ struct TerrainSource: Codable, Equatable, Sendable {
         }
         let m = try readManifest(bytes)
         let size = m.width*m.width*2
+        var water: Data?
+        if let expected = m.water_crc32, fm.fileExists(atPath:folder.appendingPathComponent("water_depth.u16").path) {
+            let data = try read(folder,"water_depth.u16",size:size)
+            guard EditLog.checksum(data) == expected else { throw StudioError("Terrain water checksum mismatch.") }
+            water = data
+        }
+        try Task.checkCancellation()
         let source = try TerrainSource(width:m.width,minor:m.versionMinor ?? 0,digest:Data(SHA256.hash(data:bytes)),
-            height:read("height.u16",size:size),bedrock:read("bedrock.u16",size:size),
-            soil:read("soil.u16",size:size),sediment:read("sediment.u16",size:size),
-            protected:read("protected.u8",size:size/2))
-        var result = project
-        result.solid = nil; result.metal = nil; result.edits = nil; result.terrainDigs = nil
-        result["cell"] = 100; result["scale"] = 1; result["fit"] = 0
-        result.inputName = folder.lastPathComponent
-        result.input = bytes
-        result.name = folder.deletingPathExtension().lastPathComponent
-        result.terrain = source
-        try source.validate(result)
-        return result
+            height:read(folder,"height.u16",size:size),bedrock:read(folder,"bedrock.u16",size:size),
+            soil:read(folder,"soil.u16",size:size),sediment:read(folder,"sediment.u16",size:size),
+            protected:read(folder,"protected.u8",size:size/2),water:water,waterChecksum:water == nil ? nil : m.water_crc32)
+        return (source,bytes)
     }
 
     func value(_ data: Data, _ index: Int) -> Int {
@@ -160,10 +181,24 @@ struct TerrainSource: Codable, Equatable, Sendable {
             throw StudioError("Terrain uses its own grid. Use --dig instead of solid or mesh options.")
         }
         let m = try Self.readManifest(input)
-        guard width == m.width, minor == (m.versionMinor ?? 0), digest == Data(SHA256.hash(data:input)),
+        let validPlacement: Bool
+        if let region {
+            validPlacement = region.fits(in: m.width) && region.width == width && width < m.width && mapWidth == m.width
+        } else {
+            validPlacement = width == m.width && width <= 1024 && mapWidth == nil
+        }
+        guard validPlacement, minor == (m.versionMinor ?? 0), digest == Data(SHA256.hash(data:input)),
               [height,bedrock,soil,sediment].allSatisfy({ $0.count == width*width*2 }),
               protected.count == width*width else {
             throw StudioError("Terrain dimensions, manifest hash or array sizes are inconsistent.")
+        }
+        if let water {
+            guard let checksum = waterChecksum, m.water_crc32 != nil, water.count == width*width*2,
+                  EditLog.checksum(water) == checksum, region != nil || checksum == m.water_crc32 else {
+                throw StudioError("The embedded terrain water snapshot is inconsistent.")
+            }
+        } else if waterChecksum != nil {
+            throw StudioError("The terrain water snapshot is missing.")
         }
         for i in 0..<(width*width) {
             if i%8192 == 0 { try Task.checkCancellation() }
@@ -178,11 +213,11 @@ struct TerrainSource: Codable, Equatable, Sendable {
     func validateDigs(_ digs: [TerrainDig]) throws {
         guard digs.count <= 512 else { throw StudioError("Use up to 512 terrain digs.") }
         for dig in digs {
-            guard (0..<width).contains(dig.x), (0..<width).contains(dig.z),
+            guard let index = bounds.index(x: dig.x,z: dig.z),
                   (1...65535).contains(dig.depthCM) else {
                 throw StudioError("Dig coordinates must be inside the terrain and depth must be 1–65535 cm.")
             }
-            guard protected[dig.z*width+dig.x] == 0 else { throw StudioError("Cannot dig a protected terrain sample.") }
+            guard protected[index] == 0 else { throw StudioError("Cannot dig a protected terrain sample.") }
         }
     }
 }
@@ -196,10 +231,11 @@ public extension Engine {
             FileManager.default.fileExists(atPath:url.appendingPathComponent("volume/bricks.json").path)
     }
 
-    static func importing(_ url: URL, into project: Project, distanceBricks: Bool = false) throws -> Project {
+    static func importing(_ url: URL, into project: Project, distanceBricks: Bool = false, region: TerrainRegion? = nil) throws -> Project {
         if url.pathExtension.lowercased() == "terrain" {
-            return try TerrainSource.importing(url,into:project,distanceBricks:distanceBricks)
+            return try TerrainSource.importing(url,into:project,distanceBricks:distanceBricks,region:region)
         }
+        guard region == nil else { throw StudioError("Region import requires a .terrain bundle.") }
         guard !distanceBricks else { throw StudioError("Distance bricks come from a Terrain 1.3 .terrain bundle.") }
         if try url.resourceValues(forKeys:[.isDirectoryKey]).isDirectory == true {
             throw StudioError("Select a .terrain bundle, OBJ, glTF or SVO file.")

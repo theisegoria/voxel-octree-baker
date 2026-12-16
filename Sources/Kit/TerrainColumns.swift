@@ -9,6 +9,8 @@ struct TerrainColumns {
     // Lower 32 bits are packed sRGB + roughness. Upper bytes encode +Y,
     // nonmetallic, zero emission in SVOB's existing octahedral attribute layout.
     static let palette: [UInt64] = [0x0000ff80dc6a625d,0x0000ff80c4446388,0x0000ff80b577b3df]
+    static let singlePassLimit = 8_000_000
+    static func quantise(_ cm: Int, edge: Int) -> Int { (cm*2+edge)/(2*edge) }
     static let cellSizes = [100,50,25,20,10,5,4,2,1]
     let source: TerrainSource
     let sub, depth, side, leafCount: Int
@@ -17,7 +19,7 @@ struct TerrainColumns {
     let mip: [[UInt16]]
 
     /// The partitioned baker passes its own leaf limit. The one-pass encoder keeps eight million.
-    init(_ project: Project, leafLimit: Int = 8_000_000) throws {
+    init(_ project: Project, leafLimit: Int = Self.singlePassLimit) throws {
         guard let source = project.terrain else { throw StudioError("A terrain bundle is required.") }
         guard let edge = Int(exactly:project["cell"]), Self.cellSizes.contains(edge) else {
             throw StudioError("Terrain cell size must be 100, 50, 25, 20, 10, 5, 4, 2 or 1 cm.")
@@ -27,8 +29,13 @@ struct TerrainColumns {
         let sub = 100/edge, width = source.width
         guard width*sub <= 1024 else { throw StudioError("Terrain exceeds 1024 cells per axis. Increase cell size.") }
         var changes = [Int:Int]()
-        for cut in cuts { changes[cut.z*width+cut.x,default:0] += cut.depthCM }
-        func quantise(_ cm: Int) -> Int { (cm*2+edge)/(2*edge) }
+        for cut in cuts {
+            guard let index = source.bounds.index(x: cut.x,z: cut.z) else {
+                throw StudioError("Dig is outside the selected region.")
+            }
+            changes[index,default:0] += cut.depthCM
+        }
+        func quantise(_ cm: Int) -> Int { Self.quantise(cm,edge:edge) }
         var columns = [Column]()
         columns.reserveCapacity(width*width)
         var leaves = 0, removedCM = 0, removed = 0, worst = 0, extent = width*sub
@@ -150,11 +157,11 @@ struct TerrainColumns {
             withUnsafeBytes(of:&v) { data.append(contentsOf:$0) }
         }
         for v in [1,128,depth,nodes,leafCount,chunks] { append(v) }
-        for f:Float in [1/Float(sub),-0.5,0,-0.5] { append(Int(f.bitPattern)) }
+        for f:Float in [1/Float(sub),Float(source.bounds.x)-0.5,0,Float(source.bounds.z)-0.5] { append(Int(f.bitPattern)) }
         for v in [128,128+nodes*8,128+(nodes+leafCount)*8,0] { append(v) }
         data.append(contentsOf:"TRN1".utf8)
         data.append(source.digest)
-        for v in [source.width,sub,source.minor,removedCM,removedVoxels,digs,0,0] { append(v) }
+        for v in [source.width,sub,source.minor,removedCM,removedVoxels,digs,source.mapWidth ?? 0,0] { append(v) }
         return data
     }
 
@@ -228,6 +235,18 @@ struct TerrainColumns {
         }
         guard counts.reduce(0,+) == leafCount else { throw StudioError("Incomplete terrain coverage.") }
         var result = tree.terrainMetadata
+        if let water = source.water {
+            var wet = 0, litres = 0, peak = 0
+            for i in columns.indices {
+                let depth = source.value(water,i)
+                if depth > 0 { wet += 1 }
+                litres += depth
+                peak = max(peak,depth)
+            }
+            result["initial_water_litres"] = litres
+            result["wet_columns"] = wet
+            result["max_initial_depth_mm"] = peak
+        }
         result["source_columns"] = columns.count
         result["occupied_cells"] = leafCount
         result["bedrock_cells"] = counts[0]
@@ -257,8 +276,14 @@ extension Octree {
                     "dense_brick_count":word(116)]
         }
         guard bytes[60..<64].elementsEqual("TRN1".utf8) else { return [:] }
-        return ["manifest_sha256":bytes[64..<96].map { String(format:"%02x",$0) }.joined(),
+        var metadata: [String:Any] = ["manifest_sha256":digest,
                 "terrain_width":word(96),"subdivisions_per_m":word(100),"terrain_minor":word(104),
                 "removed_ground_cm":word(108),"removed_cells":word(112),"dig_count":word(116)]
+        if word(120) != 0 {
+            metadata["source_width"] = word(120)
+            metadata["region_x"] = origin.x + 0.5
+            metadata["region_z"] = origin.z + 0.5
+        }
+        return metadata
     }
 }

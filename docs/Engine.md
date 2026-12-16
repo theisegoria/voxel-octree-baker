@@ -309,7 +309,7 @@ The synthetic room replay imported at 2 cm, baked 165,645 occupied cells into 1,
 
 ## Direct terrain columns
 
-Choose **Import** and select a `.terrain` folder. The app switches to the full octree viewer. Choose cell size in the inspector. Enter integer X and Z sample coordinates and a positive depth in centimetres, then choose **Dig**. The inspector shows cumulative removed ground in litres and the corresponding removed voxel count. **Undo last dig** removes the most recent cut. Save a project to embed the source rasters and dig sequence. Export writes a read-only SVOB snapshot with [terrain provenance](SVO_FORMAT.md#optional-terrain-provenance). Importing `scene.gltf` still uses the existing triangle pipeline.
+Choose **Import** and select a `.terrain` folder. Choose the area and voxel size, then click **Import Region** to open the octree viewer. You can change the voxel size in the inspector. Enter integer X and Z sample coordinates and a positive depth in centimetres, then choose **Dig**. The inspector shows cumulative removed ground in litres and the corresponding removed voxel count. **Undo last dig** removes the most recent cut. Save a project to embed the source rasters and dig sequence. Export writes a read-only SVOB snapshot with [terrain provenance](SVO_FORMAT.md#optional-terrain-provenance). Importing `scene.gltf` still uses the existing triangle pipeline.
 
 ```sh
 swift build -j 3
@@ -322,6 +322,39 @@ cli="$(swift build --show-bin-path)/svo-bake"
 ```
 
 `bake`, `recipe` and `compare` accept a bundle or a saved project. Repeat `--dig x,z,cm` for up to 512 cuts. The encoder stops above eight million leaves. Add [`--partitioned`](#partitioned-terrain-columns-and-distance-bricks) for larger terrains. Terrain comparison walks the serialized octree and checks occupancy, per-depth material codes and maximum height error against the source columns. The original positive-Z triangle comparison remains available for mesh inputs.
+
+### Choose a region
+
+The terrain picker shades the original height map and tints water blue. To centre the square, click or drag on the image. Use **Start X**, **Start Z** and **Width (m)** to enter a precise area. The top left is (0, 0). X increases rightward and Z increases downward. The preview image may be reduced for display. The baker uses every original sample inside the selected square. The original map may be 2 to 4,097 samples wide.
+
+**Voxel edge** offers whole-centimetre sizes that divide a metre and fit the horizontal extent. Before import the app counts the initial occupied voxels at that exact resolution, reports the elevation range and protected area, and enables partitioned baking above eight million cells. Vertical extent must fit 1,024 cells as well. The estimate counts leaves. The final file also needs nodes and a directory, so a very large selection can still exceed the 4 GiB file limit.
+
+Pass `--region x,z,width` to `recipe`, `bake`, `stream` or `compare` when the input is a Terrain 1.0–1.2 bundle. A saved project already contains the selected area. To change the footprint, import the original folder again. Digs use original sample coordinates. For example, the following takes the last 128 columns in each direction from a 2,049-sample map, then cuts 85 cm at (2000, 2000).
+
+~~~sh
+work=$(mktemp -d)
+terrain-studio build --size 2049 --seed 19 --out "$work/Large.terrain"
+svo-bake recipe "$work/Large.terrain" --region 1921,1921,128 --dig 2000,2000,85 --out "$work/Edge.svoproject"
+svo-bake bake "$work/Edge.svoproject" --out "$work/Edge.svo"
+svo-bake inspect "$work/Edge.svo" --json
+svo-bake compare "$work/Edge.svoproject" --json
+~~~
+
+The source manifest digest stays the same across regions. Identify each tile by its width and origin too. The last sample of an area starting at X = 1921 with width 128 is X = 2048. Adjacent tiles start one sample past the last included coordinate. Changing the origin requires a new stream.
+
+When a declared `water_depth.u16` is present the importer validates the full byte count and CRC before selecting the region. Its millimetre depths stay in the editable project with a local checksum. The inspector displays the initial depth and current ground height for the selected dig coordinate. A missing water raster leaves the ground-only path available, including for older projects. Comparison JSON includes the initial litres, maximum depth and wet column count when available. A dig changes only ground. To update water after deformation, run the simulation in Terrain Studio and import the new snapshot. Volumetric terrain uses the separate cave paths below.
+
+#### Reproduce the handoff
+
+With sibling Release builds of Terrain Studio and Voxel Octree Baker, run [check_regions.sh](../script/check_regions.sh). It compares the direct partitioned bake with the saved project replay, verifies the original manifest hash, rejects a previous stream from a shifted grid and checks occupancy and material at every depth with the [C++ reader test](../Tests/Runtime/terrain_region.cpp). On seed 19 the generated 2,049 map and a separate 257-sample valley gave these results.
+
+| Region | Source columns | Voxel edge | Occupied cells | Maximum height error |
+| --- | ---: | ---: | ---: | ---: |
+| Outer corner after an 85 cm cut | 16,384 | 100 cm | 788,706 | 50 cm |
+| Valley after a 1 m cut and four rain ticks | 4,096 | 50 cm | 1,512,372 | 25 cm |
+| Crater after a 30 cm cut | 9 | 5 cm | 61,600 | 0 cm |
+
+The complete valley water snapshot measured 8,001,930 litres in both tools. These runs check the recorded initial state. They do not simulate water in the octree.
 
 ### Caves and overhangs
 

@@ -19,6 +19,8 @@ public enum Engine {
       svo-bake bake <folder.terrain> [--cell-cm 100] [--dig x,z,cm] --out ground.svo
       svo-bake recipe <folder.terrain> [--dig x,z,cm] --out ground.svoproject
       svo-bake compare <folder.terrain|ground.svoproject> [--dig x,z,cm] [--json]
+      For bake, recipe, compare and stream, add --region x,z,width to select a square of 1–1024
+      columns from a .terrain height map. Digs and placement use the original sample coordinates.
       Terrain 1.0–1.2 uses height columns and repeatable digs. Terrain 1.3 uses its combined cave mesh.
       svo-bake bake <caves.terrain> --sdf [--cell-cm N] --out caves.svo
       With --sdf, bake, recipe, compare and stream read the Terrain 1.3 distance bricks directly
@@ -89,6 +91,7 @@ public enum Engine {
     public static func importing(_ data: Data, named name: String, into project: Project) throws -> Project {
         var next = project
         next.terrain = nil
+        next.volume = nil
         next.terrainDigs = nil
         next.solid = nil
         next.edits = nil
@@ -314,6 +317,9 @@ public enum Engine {
             return list
         }
         func applyGridOptions(_ project: inout Project) throws {
+            guard !arguments.contains("--region") || project.terrain != nil else {
+                throw StudioError("Choose a .terrain height map to import a region.")
+            }
             let gpu = arguments.contains("--gpu"), cpu = arguments.contains("--cpu")
             guard !(gpu && cpu) else { throw StudioError("Choose either --gpu or --cpu.") }
             if project.isTerrain {
@@ -378,6 +384,13 @@ public enum Engine {
             return out
         }
         func load(_ input: URL) throws -> Project {
+            if arguments.contains("--region") {
+                guard input.pathExtension.lowercased() == "terrain", !arguments.contains("--sdf") else {
+                    throw StudioError("Use --region with an original .terrain height map.")
+                }
+                let region = try TerrainRegion.parse(value("--region"))
+                return try TerrainSource.importing(input,into:Project(),region:region)
+            }
             if input.pathExtension.lowercased() == "svobake" {
                 let url = PortableRecipe.location(input.path)
                 return try PortableRecipe.load(url).resolve(at:url)
@@ -581,7 +594,7 @@ public enum Engine {
                 project = try load(url)
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width","--edit","--brick","--dig","--scale","--view"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine","--partitioned","--sdf"])
+                              values:["--cell-cm","--width","--edit","--brick","--dig","--region","--scale","--view"],switches:["--fit","--json","--solid","--gpu","--cpu","--refine","--partitioned","--sdf"])
             try applyGridOptions(&project)
             let refine = arguments.contains("--refine")
             if refine && project.isTerrain { throw StudioError("Use a triangle mesh for refinement, not terrain columns.") }
@@ -601,7 +614,7 @@ public enum Engine {
                 let input = URL(fileURLWithPath: arguments[1])
                 project = try load(input)
             }
-            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--brick","--dig","--scale"],switches:["--fit","--solid","--gpu","--cpu","--partitioned","--sdf"])
+            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--brick","--dig","--region","--scale"],switches:["--fit","--solid","--gpu","--cpu","--partitioned","--sdf"])
             try applyGridOptions(&project)
             let out = try destination()
             let url = URL(fileURLWithPath: out)
@@ -631,7 +644,7 @@ public enum Engine {
             }
             return out
         case "stream":
-            try validateFlags(after:2,values:["--out","--previous","--cell-cm","--edit","--brick","--dig","--scale"],
+            try validateFlags(after:2,values:["--out","--previous","--cell-cm","--edit","--brick","--dig","--region","--scale"],
                               switches:["--fit","--solid","--gpu","--cpu","--partitioned","--json","--sdf"])
             var project = try load(URL(fileURLWithPath:arguments[1]))
             try applyGridOptions(&project)

@@ -21,6 +21,11 @@ struct TerrainControls: View {
         VStack(alignment:.leading,spacing:10) {
             Text("Terrain columns").font(.headline)
             LabeledContent("Source grid",value:"\(project.terrainWidth) × \(project.terrainWidth)")
+            if let region = project.terrainRegion {
+                LabeledContent("Original map",value:"\(project.terrainMapWidth) × \(project.terrainMapWidth)")
+                LabeledContent("Region origin",value:"X \(region.x) · Z \(region.z)")
+                Text("Use coordinates from the original map.").font(.caption).foregroundStyle(.secondary)
+            }
             Picker("Terrain cell size",selection:Binding(get:{ Int(project["cell"]) },set:{ value in
                 var updated = project
                 updated["cell"] = Double(value)
@@ -40,6 +45,12 @@ struct TerrainControls: View {
                 Text("Z")
                 TextField("Z",value:$z,format:.number).textFieldStyle(.roundedBorder)
             }
+            if let height = project.terrainHeightCM(x:x,z:z) {
+                LabeledContent("Ground height",value:"\(height.formatted()) cm")
+                if let water = project.terrainWaterMM(x:x,z:z) {
+                    LabeledContent("Initial depth",value:"\(water.formatted()) mm")
+                }
+            }
             LabeledContent("Dig depth (cm)") {
                 TextField("Dig depth (cm)",value:$depthCM,format:.number).textFieldStyle(.roundedBorder)
                     .labelsHidden().frame(width:82)
@@ -58,6 +69,10 @@ struct TerrainControls: View {
                     .textSelection(.enabled).foregroundStyle(.secondary)
             }
         }.font(.callout)
+        .onChange(of: project.terrainRegion, initial: true) { _, region in
+            x = region?.x ?? 0
+            z = region?.z ?? 0
+        }
     }
 }
 
