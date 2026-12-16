@@ -77,6 +77,7 @@ private:
     std::ifstream file;
     std::size_t limit, high_water{}, reads{}, read_bytes{};
     std::uint32_t depth{}, attributes{}, cached = UINT32_MAX;
+    detail::stream_grid grid;
     bytes directory;
     subtree root, loaded;
 
@@ -127,6 +128,7 @@ public:
             || attributes != 128ull+8ull*nodes || start != attributes+8ull*leaves
             || std::filesystem::file_size(path) != start+24ull*records)
             throw std::invalid_argument("invalid SVOB header");
+        grid.read([&](std::size_t i) { return word(h,i); });
         if (128ull+24ull*records > limit) throw std::length_error("SVOB directory exceeds the byte budget");
         read(directory,start,24ull*records);
         std::uint64_t n=0, l=0;
@@ -144,6 +146,8 @@ public:
     }
 
     int side() const { return 1 << depth; }
+    float cell() const { return grid.edge; }
+    point origin() const { return grid.base; }
     std::size_t peak_bytes() const { return high_water; }
     std::size_t chunk_reads() const { return reads; }
     // Every byte read from the file, including the header and directory.
@@ -348,6 +352,8 @@ public:
     }
 
     int side() const { return 1 << depth; }
+    float cell() const { return v2 ? v2->cell() : v1->cell(); }
+    point origin() const { return v2 ? v2->origin() : v1->origin(); }
     std::uint32_t version() const { return v2 ? 2 : 1; }
     // Header, directory, resident levels and the subtree table.
     std::size_t base_bytes() const { return base; }

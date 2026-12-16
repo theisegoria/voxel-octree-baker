@@ -200,3 +200,89 @@ import Testing
         #expect(hits > 60 && hits < 700)
     }
 }
+
+@Suite struct WorldRayTests {
+    private func fixture() throws -> OctreeFile {
+        try OctreeFile(data: Synthetic.encode([
+            SIMD3(1, 1, 1): [84, 30, 8, 92, 127, 126, 7, 2],
+            SIMD3(2, 1, 1): [99, 14, 5, 60, 12, 20, 1, 8]
+        ], depth: 2))
+    }
+
+    @Test func worldHitReportsMetricPositionAndMaterialAtInclusiveLimit() throws {
+        let file = try fixture()
+        let eye = SIMD3<Double>(-0.625, 1.25, 2.375)
+        let down = SIMD3<Double>(0, -7, 0)
+        #expect(file.castWorld(origin: eye, direction: down, maxDistance: 0.75.nextDown) == nil)
+        let hit = try #require(file.castWorld(origin: eye, direction: down, maxDistance: 0.75))
+        #expect(hit.cell == SIMD3(1, 1, 1))
+        #expect(hit.entryFaces == SIMD3(0, 1, 0))
+        #expect(hit.position == SIMD3(-0.625, 0.5, 2.375))
+        #expect(hit.distance == 0.75)
+        #expect(hit.attribute.red == 84 && hit.attribute.roughness == 92 && hit.attribute.emission == 2)
+        for scale in [Double.leastNonzeroMagnitude, 0.25, 16, Double.greatestFiniteMagnitude] {
+            #expect(file.castWorld(origin: eye, direction: SIMD3(0, -scale, 0), maxDistance: 4) == hit)
+        }
+    }
+
+    @Test func sharedFacesChooseTheVoxelAheadAndKeepTinyIntervals() throws {
+        let file = try fixture()
+        let plane = SIMD3<Double>(-0.5, 0.375, 2.375)
+        let positive = SIMD3<Double>(1, 0, 0)
+        let left = try #require(file.castWorld(origin: plane, direction: -positive, maxDistance: 0))
+        let right = try #require(file.castWorld(origin: plane, direction: positive, maxDistance: 0))
+        #expect(left.cell.x == 1 && left.entryFaces.x == 1 && left.attribute.red == 84)
+        #expect(right.cell.x == 2 && right.entryFaces.x == -1 && right.attribute.red == 99)
+        let parallel = try #require(file.castWorld(origin: plane, direction: SIMD3(0, 1, 0), maxDistance: 0))
+        #expect(parallel.cell.x == 2 && parallel.entryFaces == .zero)
+        var inside = plane
+        inside.x = inside.x.nextDown
+        let thin = try #require(file.castWorld(origin: inside, direction: positive, maxDistance: 1))
+        #expect(thin.cell.x == 1 && thin.entryFaces == .zero && thin.position == inside && thin.distance == 0)
+        let far = SIMD3<Double>(-0.625, 1.25, 2.5)
+        #expect(file.castWorld(origin: far, direction: SIMD3(0, -1, 0), maxDistance: 2) == nil)
+    }
+
+    @Test func tiedCrossingsStepAllAxesAndRejectTouches() throws {
+        let file = try fixture()
+        let diag = SIMD3<Double>(repeating: 1)
+        let entry = try #require(file.castWorld(origin: SIMD3(-1, 0, 2), direction: diag, maxDistance: 1))
+        #expect(entry.cell == SIMD3(1, 1, 1) && entry.entryFaces == SIMD3(repeating: -1))
+        #expect(entry.position == SIMD3(-0.75, 0.25, 2.25))
+        #expect(abs(entry.distance - sqrt(3.0) / 4) < 1e-14)
+        let reverse = try #require(file.castWorld(origin: SIMD3(0, 1, 3), direction: -diag, maxDistance: 2))
+        #expect(reverse.cell == entry.cell && reverse.entryFaces == SIMD3(repeating: 1))
+        let edge = try #require(file.castWorld(origin: SIMD3(-1, 0, 2.375), direction: SIMD3(1, 1, 0), maxDistance: 2))
+        #expect(edge.entryFaces == SIMD3(-1, -1, 0))
+        #expect(file.castWorld(origin: SIMD3(-1, 0.5, 2.375), direction: SIMD3(1, -1, 0), maxDistance: 2) == nil)
+        #expect(file.castWorld(origin: SIMD3(-2, 1, 2), direction: SIMD3(1, -1, 0), maxDistance: 2) == nil)
+    }
+
+    @Test func invalidWorldRequestsFailBeforeReading() throws {
+        let file = try fixture()
+        let origin = SIMD3<Double>(-0.625, 0.375, 2.375)
+        let direction = SIMD3<Double>(0, 1, 0)
+        #expect(file.castWorld(origin: origin, direction: .zero, maxDistance: 3) == nil)
+        #expect(file.castWorld(origin: origin, direction: direction, maxDistance: -1) == nil)
+        for bad in [Double.nan, .infinity, -.infinity] {
+            #expect(file.castWorld(origin: origin, direction: direction, maxDistance: bad) == nil)
+            #expect(file.castWorld(origin: SIMD3(bad, 0, 0), direction: direction, maxDistance: 3) == nil)
+            #expect(file.castWorld(origin: origin, direction: SIMD3(0, bad, 0), maxDistance: 3) == nil)
+        }
+    }
+
+    @Test func worldHitsFollowTheSelectedStreamGeneration() throws {
+        let solid = try OctreeFile(contentsOf: Fixture.cubeFirst)
+        let cut = try OctreeFile(contentsOf: Fixture.cubeSecond)
+        let centre = SIMD3<Double>(repeating: 0.5)
+        let up = SIMD3<Double>(0, 1, 0)
+        let initial = try #require(solid.castWorld(origin: centre, direction: up, maxDistance: 0))
+        #expect(initial.distance == 0 && initial.entryFaces == .zero)
+        #expect(cut.castWorld(origin: centre, direction: up, maxDistance: 0.1) == nil)
+        let ceiling = try #require(cut.castWorld(origin: centre, direction: up, maxDistance: 1))
+        #expect(ceiling.entryFaces == SIMD3(0, -1, 0))
+        #expect(abs(ceiling.distance - 0.225) < 1e-6)
+        let index = try #require(cut.leafIndex(x: Int(ceiling.cell.x), y: Int(ceiling.cell.y), z: Int(ceiling.cell.z)))
+        #expect(cut.attribute(at: index) == ceiling.attribute)
+    }
+}

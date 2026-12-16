@@ -40,6 +40,8 @@ Use **Save Log** to write ordered edits separately and **Replay Log** to apply t
 
 The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, controls, measurements and limits. To reproduce the sphere and capsule cavities and test 100,000 rays per shape, run `./script/test_solids.sh`. For hosts that update chunks, `svo-bake stream` writes the optional [version 2 layout](docs/SVO_FORMAT.md#svob-version-2-streaming-layout) with per-chunk versions. Check it with `./script/test_stream.sh`.
 
+For ground probes and picking, [cast a bounded ray in metres](docs/WorldQueries.md) from C++20 or Swift. The hit includes the exact voxel coordinates, entry faces and material, even after the streaming cache evicts the cell.
+
 ## Metal baking
 
 Use **Metal surface bake** in the inspector or `svo-bake bake Examples/Cube.obj --gpu --out cube.svo`. Both paths produce the same SVOB format. The [comparison and repeatable timings](docs/Engine.md#metal-surface-voxelisation) explain when the CPU is faster. For surfaces above two million cells add `--partitioned` or enable **Partitioned bake**. The [partitioned baker](docs/Engine.md#partitioned-bakes) streams the same bytes with bounded memory. From the CLI it also covers `--solid` interiors, the edit log, terrain columns and `--sdf` distance bricks.

@@ -38,6 +38,17 @@ public struct OctreeAttribute: Equatable, Sendable {
     }
 }
 
+/// An occupied voxel reached by a bounded world-space ray. Values are owned by the hit.
+public struct OctreeWorldHit: Equatable, Sendable {
+    public let cell: SIMD3<Int32>
+    /// Outward signs of crossed faces. Multiple axes can tie. An interior start gives zero.
+    public let entryFaces: SIMD3<Int32>
+    /// World position and distance along the ray, in metres.
+    public let position: SIMD3<Double>
+    public let distance: Double
+    public let attribute: OctreeAttribute
+}
+
 /// One distinct cell colour and how many cells carry it.
 public struct OctreeColour: Equatable, Sendable {
     public let red: UInt8
@@ -239,6 +250,26 @@ public final class OctreeFile: @unchecked Sendable {
             }
         }
         return found ? OctreeHit(attribute: attribute, distance: distance) : nil
+    }
+
+    /// First occupied voxel up to and including maxDistance metres. Direction need
+    /// not have unit length. Invalid rays and rays outside the grid return nil.
+    public func castWorld(origin: SIMD3<Double>, direction: SIMD3<Double>, maxDistance: Double) -> OctreeWorldHit? {
+        var hit = svo_bridge_world_hit()
+        let found = withUnsafeBytes(of: origin) { p in
+            withUnsafeBytes(of: direction) { d in
+                svo_bridge_cast_world(runtime, p.bindMemory(to: Double.self).baseAddress,
+                                      d.bindMemory(to: Double.self).baseAddress, maxDistance, &hit)
+            }
+        }
+        guard found else { return nil }
+        return OctreeWorldHit(
+            cell: SIMD3(hit.cell.0, hit.cell.1, hit.cell.2),
+            entryFaces: SIMD3(hit.entry_faces.0, hit.entry_faces.1, hit.entry_faces.2),
+            position: SIMD3(hit.position_m.0, hit.position_m.1, hit.position_m.2),
+            distance: hit.distance_m,
+            attribute: withUnsafeBytes(of: hit.attribute) { OctreeAttribute($0, at: 0) }
+        )
     }
 
     /// World position in metres of a grid-space point.

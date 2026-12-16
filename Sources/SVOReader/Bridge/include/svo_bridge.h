@@ -26,6 +26,16 @@ bool svo_bridge_lookup(const svo_bridge_tree *tree, int32_t x, int32_t y, int32_
 bool svo_bridge_cast(const svo_bridge_tree *tree, const float origin[3], const float direction[3],
                      uint32_t *attribute, float *distance);
 
+// Metre-space query against the immutable view (including flattened streams).
+// On a miss or invalid request the result is left untouched.
+typedef struct svo_bridge_world_hit {
+    int32_t cell[3], entry_faces[3];
+    double position_m[3], distance_m;
+    uint8_t attribute[8];
+} svo_bridge_world_hit;
+bool svo_bridge_cast_world(const svo_bridge_tree *tree, const double origin_m[3], const double direction[3],
+                           double max_distance_m, svo_bridge_world_hit *result);
+
 // File-backed reader for a version 2 stream.
 svo_bridge_stream *svo_bridge_stream_open(const char *path, char *message, size_t capacity);
 void svo_bridge_stream_close(svo_bridge_stream *stream);

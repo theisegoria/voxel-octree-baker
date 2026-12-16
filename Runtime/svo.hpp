@@ -100,6 +100,7 @@ public:
             || word(44) != 128 || 128ull + 8ull*nodes_ != attributes_ || word(52) != directory
             || directory + 24ull*word(24) != bytes.size() || !std::isfinite(cell()) || cell() <= 0)
             throw std::invalid_argument("inconsistent SVOB sections");
+        for (const auto v : origin()) if (!std::isfinite(v)) throw std::invalid_argument("invalid SVOB origin");
     }
     int side() const { return 1 << depth_; }
     std::uint32_t count() const { return leaves_; }

@@ -20,6 +20,21 @@ constexpr std::array<std::array<std::uint32_t,256>,8> make_crc_tables() {
     return t;
 }
 inline constexpr auto crc_tables = make_crc_tables();
+
+// Both SVOB layouts store the grid edge and minimum corner at bytes 28..43.
+// Keep the transform from the open file, even after the path is replaced.
+struct stream_grid {
+    float edge{};
+    point base{};
+    void read(auto word) {
+        edge = std::bit_cast<float>(word(28));
+        if (!std::isfinite(edge) || edge <= 0) throw std::invalid_argument("invalid SVOB cell size");
+        for (std::size_t k = 0; k < 3; ++k) {
+            base[k] = std::bit_cast<float>(word(32 + 4*k));
+            if (!std::isfinite(base[k])) throw std::invalid_argument("invalid SVOB origin");
+        }
+    }
+};
 } // namespace detail
 
 // File-backed reader for the optional SVOB version 2 streaming layout.
@@ -33,6 +48,7 @@ class chunk_stream {
     std::ifstream file;
     std::size_t limit, high_water{}, reads{};
     std::uint32_t depth{}, flags{}, generation_{}, records{}, shells{}, cached = UINT32_MAX;
+    detail::stream_grid grid;
     bytes table, root, loaded;
 
     static std::uint32_t word(std::span<const std::uint8_t> p, std::size_t i) {
@@ -96,6 +112,7 @@ public:
             || std::filesystem::file_size(path) != word(h,144) || first > word(h,144)
             || (depth<=6 && records!=1))
             throw std::invalid_argument("invalid SVOB stream header");
+        grid.read([&](std::size_t i) { return word(h,i); });
         if (first > limit) throw std::length_error("SVOB directory exceeds the byte budget");
         read(table,160,std::size_t(first-160));
         if (crc32(table) != word(h,148)) throw std::invalid_argument("SVOB directory checksum mismatch");
@@ -123,6 +140,8 @@ public:
     }
 
     int side() const { return 1 << depth; }
+    float cell() const { return grid.edge; }
+    point origin() const { return grid.base; }
     bool solid() const { return flags & 1u; }
     std::uint32_t generation() const { return generation_; }
     std::uint32_t entries() const { return records; }
@@ -168,6 +187,11 @@ public:
     }
 
     std::optional<std::array<std::uint8_t,8>> sample(coord p) {
+        int level = 0;
+        return sample(p,level);
+    }
+    std::optional<std::array<std::uint8_t,8>> sample(coord p, int& empty_level) {
+        empty_level = 0;
         for (const auto v:p) if (v<0 || v>=side()) return {};
         const bytes* current = &root;
         auto limits = entry(0);
@@ -191,7 +215,10 @@ public:
             if (level < 5) key = (key<<3) | std::uint32_t(child);
             const auto bit = 1u << child;
             const auto mask = (*current)[at];
-            if (!(mask & bit)) return {};
+            if (!(mask & bit)) {
+                empty_level = k;
+                return {};
+            }
             if ((*current)[at+1] != (k==0 ? mask : 0)) throw std::invalid_argument("bad SVOB leaf mask");
             if (level == 5 && k > 0 && word(*current,at+4)) throw std::invalid_argument("resident SVOB link is not zero");
             index = word(*current,at+4) + std::uint32_t(std::popcount(mask & (bit-1)));

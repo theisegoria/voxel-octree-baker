@@ -45,10 +45,12 @@ Runtime/svo_irradiance.hpp
 Runtime/svo_refine.hpp
 Runtime/svo_removed.hpp
 Runtime/svo_stream.hpp
+Runtime/svo_world.hpp
 Sources/CNeuralLight/nlight_decoder.h
 THIRD_PARTY_NOTICES.md
 Tests/Runtime/check.cpp
 Tests/Runtime/check_removed.sh
+Tests/Runtime/check_world.sh
 Tests/Runtime/chunks.cpp
 Tests/Runtime/crc.cpp
 Tests/Runtime/irradiance.cpp
@@ -58,6 +60,7 @@ Tests/Runtime/refine.cpp
 Tests/Runtime/removed.cpp
 Tests/Runtime/solid.cpp
 Tests/Runtime/stream.cpp
+Tests/Runtime/world.cpp
 docs/Benchmarks.md
 docs/Engine.md
 docs/Irradiance.md
@@ -67,3 +70,4 @@ docs/STUDIOLINK.md
 docs/STUDIO_PROJECT.md
 docs/SVO_FORMAT.md
 docs/Version-0.2.md
+docs/WorldQueries.md

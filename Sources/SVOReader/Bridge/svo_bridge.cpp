@@ -1,5 +1,6 @@
 #include "svo_bridge.h"
 #include "../../../Runtime/svo_chunks.hpp"
+#include "../../../Runtime/svo_world.hpp"
 #include <cstring>
 #include <exception>
 #include <new>
@@ -50,6 +51,20 @@ bool svo_bridge_cast(const svo_bridge_tree *tree, const float origin[3], const f
     if (!found) return false;
     if (attribute) *attribute = found->attribute;
     if (distance) *distance = found->distance;
+    return true;
+}
+
+bool svo_bridge_cast_world(const svo_bridge_tree *tree, const double origin_m[3], const double direction[3],
+                           double max_distance_m, svo_bridge_world_hit *result) {
+    if (!tree || !origin_m || !direction || !result) return false;
+    const auto hit = svo::cast_world(tree->tree, {origin_m[0],origin_m[1],origin_m[2]},
+                                     {direction[0],direction[1],direction[2]}, max_distance_m);
+    if (!hit) return false;
+    std::copy_n(hit->cell.begin(),3,result->cell);
+    std::copy_n(hit->entry_faces.begin(),3,result->entry_faces);
+    std::copy_n(hit->position_m.begin(),3,result->position_m);
+    result->distance_m = hit->distance_m;
+    std::copy_n(hit->attribute.begin(),8,result->attribute);
     return true;
 }
 
