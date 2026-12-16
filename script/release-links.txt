@@ -1,0 +1,17 @@
+voxel-octree-baker $Format:%H$
+README.md VoxelOctreeBaker.xcodeproj
+THIRD_PARTY_NOTICES.md Resources/IconArtwork/README.md
+docs/Benchmarks.md Sources/Kit/BenchMeasurements.swift
+docs/Benchmarks.md Sources/Kit/StudioBench.swift
+docs/Engine.md Tests/KitTests/PartitionedTests.swift
+docs/Engine.md Tests/KitTests/RefinementTests.swift
+docs/Engine.md Tests/KitTests/ViewComparisonTests.swift
+docs/Engine.md Tests/KitTests/VolumeTests.swift
+docs/Engine.md Tests/Runtime/terrain_region.cpp
+docs/Engine.md script/check_regions.sh
+docs/Irradiance.md script/check_irradiance.sh
+docs/Release.md script/release-files.txt
+docs/SVO_FORMAT.md Tests/KitTests/BrickBrushTests.swift
+docs/SVO_FORMAT.md Tests/KitTests/EditLogTests.swift
+docs/SVO_FORMAT.md Tests/KitTests/StreamTests.swift
+docs/Version-0.2.md script/studio-link-1.0.sha256
