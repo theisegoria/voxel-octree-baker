@@ -3,14 +3,14 @@ using namespace metal;
 
 // Bind an SVOB mapping validated on the CPU. Rays are pairs of float4s in grid
 // coordinates. Output is (sRGB, ray parameter), with w = -1 for an empty ray.
-static uint svo_lookup(device const uint *data, int3 p) {
+static uint svo_lookup_extent(device const uint *data, int3 p, thread int &emptyLevel) {
     uint slot = 0;
     for (int k = int(data[3]) - 1; k >= 0; --k) {
         const uint at = 32 + 2 * slot;
         const uint mask = data[at] & 255u;
         const int3 signs = (p >> k) & 1;
         const uint bit = 1u << (signs.x + 2*signs.y + 4*signs.z);
-        if (!(mask & bit)) return 0xffffffffu;
+        if (!(mask & bit)) { emptyLevel = k; return 0xffffffffu; }
         const uint base = data[at + 1];
         const uint limit = k == 0 ? data[5] : data[4];
         const uint rank = popcount(mask & (bit - 1u));
@@ -18,6 +18,11 @@ static uint svo_lookup(device const uint *data, int3 p) {
         slot = base + rank;
     }
     return slot;
+}
+
+static uint svo_lookup(device const uint *data, int3 p) {
+    int unused;
+    return svo_lookup_extent(data,p,unused);
 }
 
 // Near a shared edge, two different crossing times can round to the
@@ -41,6 +46,22 @@ static int svo_plane_order(float3 p, float3 d, int k, float plane, float t,
     return int(a > b) - int(a < b);
 }
 
+// Return the coordinate just ahead of an entry plane and the crossed
+// face on this axis. A stationary coordinate belongs to [lo,hi).
+static int2 svo_coordinate(float3 p, float3 d, int k, int step, int side,
+                           int owner, float plane, float t) {
+    if (!step) return int2(int(floor(p[k])),0);
+    if (k == owner) return int2(int(plane)-int(step < 0),-step);
+    const float point = fma(t,d[k],p[k]);
+    const float edge = round(point);
+    const float bound = 8.f*FLT_EPSILON*(abs(t*d[k])+abs(p[k])+1.f);
+    if (abs(point-edge) > bound)
+        return int2(int(clamp(floor(point),-1.f,float(side))),0);
+    const float nearby = clamp(edge,-1.f,float(side+1));
+    const int order = svo_plane_order(p,d,k,nearby,(nearby-p[k])/d[k],owner,plane,t);
+    return int2(int(nearby)-int(step < 0)-(order > 0 ? step : 0),order == 0 ? -step : 0);
+}
+
 // Surface inspection uses the cell visited by the DDA. Sampling the ray
 // again just beyond a hit can cross a second plane in the same pixel.
 static float4 svo_trace_surface(device const uint *data, float3 p, float3 d, thread uint &cell,
@@ -56,7 +77,6 @@ static float4 svo_trace_surface(device const uint *data, float3 p, float3 d, thr
     const int side = 1 << data[3];
     float first = 0, firstPlane = 0;
     int firstAxis = -1;
-    float3 next(MAXFLOAT);
     int3 step(0);
     for (int k = 0; k < 3; ++k) {
         if (d[k] == 0) {
@@ -73,61 +93,37 @@ static float4 svo_trace_surface(device const uint *data, float3 p, float3 d, thr
         }
     }
     if (all(step == 0) || (as_type<uint>(first) & exponent) == exponent) return miss;
-    const float3 entry = p + first*d;
-    for (int k = 0; k < 3; ++k) {
-        // A stationary coordinate belongs to [lo,hi). On a moving axis
-        // choose the cell just ahead, including exact negative entries.
-        const float value = step[k] < 0 ? ceil(entry[k])-1.f : floor(entry[k]);
-        voxel[k] = int(clamp(value,0.f,float(side-1)));
-        if (!step[k]) continue;
-        float boundary = float(voxel[k] + int(step[k] < 0));
-        // Resolve near-plane rounding using the ray parameters themselves.
-        if (svo_plane_order(p,d,k,boundary,(boundary-p[k])/d[k],firstAxis,firstPlane,first) > 0) {
-            voxel[k] -= step[k];
-        } else {
-            const float ahead = boundary + float(step[k]);
-            if (svo_plane_order(p,d,k,ahead,(ahead-p[k])/d[k],firstAxis,firstPlane,first) <= 0)
-                voxel[k] += step[k];
-        }
-        if (voxel[k] < 0 || voxel[k] >= side) return miss;
-        boundary = float(voxel[k] + int(step[k] < 0));
-        if (svo_plane_order(p,d,k,boundary,(boundary-p[k])/d[k],firstAxis,firstPlane,first) == 0)
-            entryFaces[k] = -step[k];
-        next[k] = (float(voxel[k] + int(step[k] > 0)) - p[k]) / d[k];
-    }
     for (int i = 0; i <= 3*side; ++i) {
-        const uint index = svo_lookup(data,voxel);
+        for (int k = 0; k < 3; ++k) {
+            const int2 hit = svo_coordinate(p,d,k,step[k],side,firstAxis,firstPlane,first);
+            voxel[k] = hit.x;
+            entryFaces[k] = hit.y;
+        }
+        if (any(voxel < 0) || any(voxel >= side)) return miss;
+        int level = 0;
+        const uint index = svo_lookup_extent(data,voxel,level);
         if (index != 0xffffffffu) {
             cell = index;
             const uint rgb = data[data[12]/4 + index*2];
             return float4(float3(rgb & 255u, (rgb >> 8) & 255u, (rgb >> 16) & 255u)/255.f,first);
         }
+        // The entire absent child is empty. Advance directly to its exit,
+        // then resolve the first unit cell on the other side of that plane.
+        const int3 lower = (voxel >> level) << level;
+        const float3 plane = float3(lower + select(int3(0),int3(1 << level),step > 0));
+        const float3 next = select(float3(MAXFLOAT),(plane-p)/select(d,float3(1.f),step == 0),step != 0);
         first = min(next.x,min(next.y,next.z));
         if (first >= MAXFLOAT) return miss;
         // Use the wider mask only to locate candidates for refinement.
         // Advance together exclusively on a true tied crossing.
         const int3 near = select(int3(0),int3(1),next <= first*(1.f+8.f*FLT_EPSILON));
-        int3 advance = near * step;
+        firstAxis = near.x ? 0 : (near.y ? 1 : 2);
         if (near.x+near.y+near.z > 1) {
-            int owner = near.x ? 0 : 1;
-            const float3 plane = float3(voxel + select(int3(0),int3(1),step > 0));
-            for (int k = 1; k < 3; ++k) if (near[k] && k != owner) {
-                const int order = svo_plane_order(p,d,k,plane[k],next[k],owner,plane[owner],next[owner]);
-                if (order < 0) {
-                    advance = int3(0);
-                    advance[k] = step[k];
-                    owner = k;
-                } else if (order > 0) advance[k] = 0;
-                else advance[k] = step[k];
-            }
-            first = next[owner];
+            for (int k = 1; k < 3; ++k) if (near[k] && k != firstAxis &&
+                svo_plane_order(p,d,k,plane[k],next[k],firstAxis,plane[firstAxis],next[firstAxis]) < 0) firstAxis = k;
         }
-        voxel += advance;
-        if (any(voxel < 0) || any(voxel >= side)) return miss;
-        entryFaces = -advance;
-        for (int k = 0; k < 3; ++k) if (advance[k]) {
-            next[k] = (float(voxel[k] + int(step[k] > 0)) - p[k]) / d[k];
-        }
+        first = next[firstAxis];
+        firstPlane = plane[firstAxis];
     }
     return miss;
 }

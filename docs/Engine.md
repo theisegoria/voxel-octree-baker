@@ -36,6 +36,25 @@ The Metal probe uses the displayed drawable's actual dimensions and the same orb
 
 These are distances between baked occupancy surfaces. A conservative shell can extend beyond the triangles that produced it. Use the [precise ray pair](#precise-ray-hits) to query the original mesh.
 
+### Sparse Metal traversal
+
+The viewer and `Runtime/svo_cast.metal` skip an entire empty child when a lookup finds a missing octant. Traversal moves to the first exit plane of that block and resolves the next unit cell directly. Near a corner, a fused multiply-add recovers the ray residual at the candidate plane. This distinguishes close crossings even when their single-precision times round to the same value. Exact ties still enter all crossed faces together.
+
+Run `swift test -c release --filter ViewerMeasurementTests` on a Metal-capable Mac to compare sparse jumps against independent intersections with individual occupied cells. The tests include one-float perturbations around shared corners, near-grazing terrain hits, concentric shells and reprojection through both camera modes.
+
+On an Apple M5 running macOS 27.2.1, the following measurements used the same baked files and camera with three versions of the Metal kernel. **Original** is the shaded renderer at `0dca302`. **Unit step** at `ae19ed7` uses the corrected plane comparisons and visits each cell. **Sparse** uses those comparisons at empty-octant exits. Times are medians in milliseconds.
+
+| Model | Target | Original shaded | Unit step shaded | Sparse shaded | Unit step Relief | Sparse Relief |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Three interlocking knots, 2,764,324 cells | 1440 × 900 | 98.86 | 81.71 | 3.68 | 82.07 | 6.27 |
+| Close wavy sheets, 1,381,536 cells | 1440 × 900 | 85.39 | 76.87 | 1.99 | 70.59 | 2.44 |
+| Edited valley, 1,511,584 cells | 1440 × 900 | 20.58 | 16.77 | 0.92 | 16.89 | 1.20 |
+| Three interlocking knots | 1920 × 1080 | 143.53 | 120.74 | 5.92 | 126.41 | 6.56 |
+| Close wavy sheets | 1920 × 1080 | 125.06 | 100.94 | 3.11 | 104.28 | 3.64 |
+| Edited valley | 1920 × 1080 | 27.61 | 23.73 | 3.26 | 24.30 | 3.53 |
+
+Each sample dispatched `rayViewport` into a BGRA8 texture in 8 × 8 groups at yaw 0.37, pitch 0.76 radians and zoom 1.33. Two warmup rounds preceded nine timed rounds, rotating shader order. Elapsed GPU command time excludes baking, compilation, readback, overlays and presentation. The dense knot stress fixture differs from the smaller example. The corrected unit-step and sparse outputs matched byte for byte for Shaded, Relief, Normal and Roughness in all six rows. The original shader produced different pixels around edges. Results vary with geometry, camera, device and load.
+
 ## Optional solid authoring
 
 Enable [solid interiors](SVO_FORMAT.md) to fill closed geometry and edit the result on the CPU. Surface mode is unchanged. The same validated SVOB v1 snapshots work with the viewer and both portable readers.

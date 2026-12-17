@@ -243,6 +243,83 @@ import Testing
         }
     }
 
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Requires Metal"))
+    func sparseJumpsPreserveFirstCellAtGrazingEdges() throws {
+        // Single occupied leaves separated by empty octants and by just one
+        // cell. Use an independent slab intersection against every leaf so
+        // a lost hit cannot be hidden by comparing only nonempty samples.
+        let points: [V3] = [
+            V3(0,0,0), V3(2,255,16), V3(31,63,127), V3(255,255,255),
+            V3(256,255,255), V3(257,255,256), V3(511,512,513),
+            V3(512,512,512), V3(768,384,128), V3(999,999,999)
+        ]
+        let triangles = points.map { Triangle($0, $0 + V3(0.125,0,0), $0 + V3(0,0.125,0), V3(1,0.5,0.2)) }
+        let grid = try Grid(triangles, size: 1, limit: 1024)
+        try #require(grid.depth == 10 && grid.cells.count == points.count)
+        let cells = grid.cells.keys.map(Grid.position).map { SIMD3<Int32>(clamping: $0) }
+        let renderer = try Renderer(Octree(data: Octree.encode(grid)))
+        var rays = [SIMD4<Float>]()
+        for cell in cells {
+            // Exit one face at the instant we enter the other two. On
+            // either side of this exact tangent a single float step can
+            // change an empty ray into a very short occupied interval.
+            for axis in 0..<3 {
+                let direction = V3(repeating: 1)
+                var corner = V3(cell)
+                corner[axis] += 1
+                let p = corner - direction*1024
+                for value in [p[axis].nextDown,p[axis],p[axis].nextUp] {
+                    var offset = p
+                    offset[axis] = value
+                    rays += [SIMD4(offset,0),SIMD4(direction,0)]
+                }
+            }
+            for x in -2...2 { for y in -2...2 { for z in -2...2 {
+                let d = V3(Float(x),Float(y),Float(z))
+                if d == .zero { continue }
+                let corner = V3(cell) + V3(x < 0 ? 1:0, y < 0 ? 1:0, z < 0 ? 1:0)
+                let p = corner - d*1024
+                rays += [SIMD4(p,0),SIMD4(d,0)]
+                for k in 0..<3 where d[k] != 0 {
+                    for value in [p[k].nextDown,p[k].nextUp] {
+                        var nudged = p
+                        nudged[k] = value
+                        rays += [SIMD4(nudged,0),SIMD4(d,0)]
+                    }
+                }
+            } } }
+        }
+        func expected(_ origin: SIMD4<Float>, _ direction: SIMD4<Float>) -> SIMD3<Int32>? {
+            var first: SIMD3<Int32>?
+            var distance = Double.infinity
+            cellLoop: for cell in cells {
+                var enter = 0.0, leave = Double.infinity
+                for k in 0..<3 {
+                    let p = Double(origin[k]), d = Double(direction[k]), lo = Double(cell[k])
+                    if d == 0 {
+                        if p < lo || p >= lo+1 { continue cellLoop }
+                    } else {
+                        let a = (lo-p)/d, b = (lo+1-p)/d
+                        enter = max(enter,min(a,b))
+                        leave = min(leave,max(a,b))
+                    }
+                }
+                if enter < leave && enter < distance { distance = enter; first = cell }
+            }
+            return first
+        }
+        let samples = try renderer.samples(rays.count/2,rays:rays)
+        var hits = 0, rejected = 0
+        for (i, sample) in samples.enumerated() {
+            let actual = expected(rays[i*2],rays[i*2+1])
+            if sample != nil { hits += 1 }
+            if sample?.cell != actual || sample?.runtimeAgrees == false { rejected += 1 }
+        }
+        print("Sparse boundary rays \(samples.count), \(hits) hits, \(rejected) discrepancies")
+        #expect(hits > 1_000 && hits < samples.count)
+        #expect(rejected == 0)
+    }
+
     private func curvedShells() throws -> Octree {
         // Two curved, hollow surfaces along the viewing axis. Include a
         // collapsed triangle and a one-cell-depth sliver near the inner lip.
