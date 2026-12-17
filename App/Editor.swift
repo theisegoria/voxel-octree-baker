@@ -26,6 +26,9 @@ struct Editor: View {
     @State private var camera = Camera()
     @State private var dragStart: Camera?
     @State private var measure = SurfaceInstrument()
+    @Environment(\.displayScale) private var displayScale
+    @AppStorage("viewerQuality") private var quality = ViewerQuality.automatic
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
     @SceneStorage("showInspector") private var inspector = false
     @State private var importing = false
     @State private var readingTerrain = false
@@ -63,6 +66,7 @@ struct Editor: View {
                 }
                 Spacer(minLength:0)
                 if !meshMode {
+                    ViewportQualityMenu(quality: $quality, lowPower: lowPower)
                     Toggle("Measure", systemImage: "ruler", isOn: $measure.enabled)
                         .toggleStyle(.button).labelStyle(.iconOnly)
                         .keyboardShortcut("m", modifiers: [.command, .shift])
@@ -143,6 +147,13 @@ struct Editor: View {
             }
         }
         .onChange(of:document.project) { output = nil }
+        .task {
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+            for await active in NotificationCenter.default.notifications(named: .NSProcessInfoPowerStateDidChange)
+                .map({ _ in ProcessInfo.processInfo.isLowPowerModeEnabled }) {
+                lowPower = active
+            }
+        }
         .task(id: request) { await refresh(request) }
         .tint(Theme.accent)
     }
@@ -201,17 +212,21 @@ struct Editor: View {
                 Group {
                     if let tree = preview.octree {
                         GeometryReader { geometry in
+                            let size = geometry.size
+                            let texture = quality.textureSize(width: size.width, height: size.height,
+                                                              displayScale: displayScale, lowPower: lowPower)
                             RayViewport(tree: tree, revision: revision, lens: lens, mode: mode,
-                                        pick: measure.pending, instrument: measure) { rendererFailure = $0 }
+                                        texture: texture, pick: measure.pending, instrument: measure) { rendererFailure = $0 }
                                 .contentShape(Rectangle())
                                 .simultaneousGesture(SpatialTapGesture().onEnded { event in
-                                    guard measure.enabled, !busy, geometry.size.width > 0, geometry.size.height > 0 else { return }
+                                    guard measure.enabled, !busy,
+                                          let location = ViewerLens.location(x: event.location.x, y: event.location.y,
+                                                                             width: size.width, height: size.height) else { return }
                                     focused = true
-                                    measure.pick(SIMD2(event.location.x / geometry.size.width, event.location.y / geometry.size.height),
-                                                 lens: lens, revision: revision)
+                                    measure.pick(location, lens: lens, revision: revision)
                                 })
                                 .overlay {
-                                    if measure.enabled { SurfaceOverlay(lens: lens, ruler: measure.ruler) }
+                                    if measure.enabled { SurfaceOverlay(lens: lens, ruler: measure.ruler, texture: texture) }
                                 }
                         }
                     } else {
@@ -406,13 +421,14 @@ private struct RayViewport: NSViewRepresentable {
     let revision: Int
     let lens: ViewerLens
     let mode: Int
+    let texture: SIMD2<Int>
     let pick: SurfacePick?
     let instrument: SurfaceInstrument
     let onError: @MainActor (String) -> Void
 
     func makeCoordinator() -> RayRenderer { RayRenderer() }
     func makeNSView(context: Context) -> MTKView {
-        let view = RayView()
+        let view = MTKView()
         view.autoResizeDrawable = false
         view.framebufferOnly = false
         view.enableSetNeedsDisplay = true
@@ -427,6 +443,8 @@ private struct RayViewport: NSViewRepresentable {
     }
     func updateNSView(_ view: MTKView, context: Context) {
         let renderer = context.coordinator
+        let size = CGSize(width: texture.x, height: texture.y)
+        if view.drawableSize != size { view.drawableSize = size }
         if revision != renderer.revision, let gpu = view.device {
             renderer.mapping = tree.withUnsafeBytes { bytes in
                 guard let address = bytes.baseAddress else { return nil }
@@ -439,16 +457,6 @@ private struct RayViewport: NSViewRepresentable {
         renderer.mode = mode
         if let pick, pick.revision == revision { renderer.sample(pick, in: view, instrument: instrument) }
         view.needsDisplay = true
-    }
-}
-
-private final class RayView: MTKView {
-    override func layout() {
-        super.layout()
-        let texture = ViewerLens.textureSize(width: bounds.width, height: bounds.height)
-        let size = CGSize(width: texture.x, height: texture.y)
-        if drawableSize != size { drawableSize = size }
-        needsDisplay = true
     }
 }
 

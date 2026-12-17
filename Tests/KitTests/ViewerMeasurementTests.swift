@@ -7,6 +7,28 @@ import Testing
     private static let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
+    @Test func viewportQualityUsesBackingPixelsAndFollowsPowerOnlyInAuto() {
+        func size(_ quality: ViewerQuality, _ width: Double, _ height: Double,
+                  _ scale: Double, power: Bool = false) -> SIMD2<Int> {
+            quality.textureSize(width: width, height: height, displayScale: scale, lowPower: power)
+        }
+        #expect(size(.automatic, 850, 545, 2) == SIMD2(1700,1090))
+        #expect(size(.automatic, 850, 545, 2, power: true) == SIMD2(850,545))
+        #expect(size(.sharp, 850, 545, 2, power: true) == SIMD2(1700,1090))
+        #expect(size(.economy, 850, 545, 2) == SIMD2(850,545))
+        #expect(size(.economy, 1920, 1080, 2) == SIMD2(860,484))
+        #expect(size(.automatic, 1920, 1080, 2) == SIMD2(1920,1080))
+        #expect(size(.sharp, 1500, 3000, 3) == SIMD2(960,1920))
+        #expect(size(.automatic, 128.4, 66.8, 1.5) == SIMD2(193,100))
+        #expect(size(.automatic, 1.1, 0.1, 2) == SIMD2(2,1))
+        #expect(size(.sharp, .nan, 30, 2) == SIMD2(1,1))
+        #expect(size(.sharp, 50, 30, .infinity) == SIMD2(50,30))
+        #expect(size(.automatic, .greatestFiniteMagnitude, 600, 2) == SIMD2(1920,1))
+        #expect(ViewerLens.location(x: 1, y: 1, width: 0, height: 1) == nil)
+        #expect(ViewerLens.location(x: -.infinity, y: 1, width: 1, height: 1) == nil)
+        #expect(ViewerLens.location(x: 0.5, y: 0.5, width: 1, height: 1) == SIMD2(0.5,0.5))
+    }
+
     @Test func drawableClampingMatchesUpperAndLowerEdges() {
         let size = ViewerLens.textureSize(width: 1180, height: 641)
         #expect(size == SIMD2(860, 467))
@@ -96,7 +118,7 @@ import Testing
         }
 
         func samples(_ count: Int, lens: ViewerLens? = nil, size: SIMD2<Int>? = nil,
-                     rays: [SIMD4<Float>] = []) throws -> [ViewerSample?] {
+                     rays: [SIMD4<Float>] = [], taps: [SIMD4<UInt32>]? = nil) throws -> [ViewerSample?] {
             let kernel = try #require(library.makeFunction(name: lens == nil ? "measuredRays" : "rayViewportProbe"))
             let pipeline = try device.makeComputePipelineState(function: kernel)
             let command = try #require(queue.makeCommandBuffer())
@@ -106,9 +128,10 @@ import Testing
             encoder.setBuffer(mapping, offset: 0, index: 0)
             if let lens, let size {
                 var uniforms = lens.uniforms(mode: 0), eye = lens.position
-                let requests = (0..<count).map { i in
+                let requests = taps ?? (0..<count).map { i in
                     SIMD4<UInt32>(UInt32(i % size.x), UInt32(i / size.x), UInt32(size.x), UInt32(size.y))
                 }
+                try #require(requests.count == count)
                 encoder.setBytes(&uniforms, length: 16, index: 1)
                 encoder.setBytes(&eye, length: 16, index: 2)
                 encoder.setBuffer(device.makeBuffer(bytes: requests, length: count * 16), offset: 0, index: 3)
@@ -340,6 +363,33 @@ import Testing
         }
         let grid = try Grid(tris, size: 0.01, limit: 1024)
         return try Octree(data: Octree.encode(grid))
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Requires Metal"))
+    func gesturePointsSelectTheDisplayedTexelAtAllBackingScales() throws {
+        let renderer = try Renderer(curvedShells())
+        let lens = ViewerLens(yaw: 0.317, pitch: 0.452, zoom: 1.1)
+        for (width,height,scale): (Double,Double,Double) in [
+            (850,545,2), (3840,2160,2), (540,1100,2), (317.3,182.6,1.5), (18,13,1), (0.5,0.5,2)
+        ] {
+            let size = ViewerQuality.automatic.textureSize(width: width, height: height, displayScale: scale, lowPower: false)
+            var taps = [SIMD4<UInt32>]()
+            for i in 0...40 { for j in 0...32 {
+                let point = try #require(ViewerLens.location(x: width * (Double(i)/40), y: height * (Double(j)/32),
+                                                            width: width, height: height))
+                taps.append(try #require(ViewerLens.texel(at: point, size: size)))
+            } }
+            let samples = try renderer.samples(taps.count, lens: lens, size: size, taps: taps)
+            var hits = 0, different = 0
+            for (tap, sample) in zip(taps,samples) {
+                guard let sample else { continue }
+                hits += 1
+                guard sample.runtimeAgrees, let point = lens.project(sample, size: size),
+                      ViewerLens.texel(at: point, size: size) == tap else { different += 1; continue }
+            }
+            #expect(different == 0)
+            if size.x > 1 { #expect(hits > 0) }
+        }
     }
 
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Requires Metal"))

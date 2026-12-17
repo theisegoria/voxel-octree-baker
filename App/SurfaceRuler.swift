@@ -1,14 +1,45 @@
 import StudioKit
 import SwiftUI
 
+struct ViewportQualityMenu: View {
+    @Binding var quality: ViewerQuality
+    let lowPower: Bool
+
+    private var value: LocalizedStringKey {
+        switch quality {
+        case .automatic: lowPower ? "Auto · Economy" : "Auto · Sharp"
+        case .economy: "Economy · 860 px"
+        case .sharp: "Sharp · 1,920 px"
+        }
+    }
+
+    var body: some View {
+        Menu {
+            Picker("Viewport quality", selection: $quality) {
+                Text("Auto").tag(ViewerQuality.automatic)
+                Text("Economy · 860 px").tag(ViewerQuality.economy)
+                Text("Sharp · 1,920 px").tag(ViewerQuality.sharp)
+            }.pickerStyle(.inline)
+            Divider()
+            Text("Auto uses Economy in Low Power Mode.")
+        } label: {
+            Label(value, systemImage: "display")
+        }
+        .labelStyle(.titleAndIcon).fixedSize()
+        .accessibilityLabel("Viewport quality")
+        .accessibilityValue(Text(value))
+        .help("Viewport quality")
+    }
+}
+
 struct SurfaceOverlay: View {
     let lens: ViewerLens
     let ruler: ViewerRuler
+    let texture: SIMD2<Int>
 
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let texture = ViewerLens.textureSize(width: size.width, height: size.height)
             let a = projected(ruler.a, texture: texture, size: size)
             let b = projected(ruler.b, texture: texture, size: size)
             ZStack {

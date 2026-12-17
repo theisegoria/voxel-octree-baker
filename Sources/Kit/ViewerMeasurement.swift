@@ -2,6 +2,20 @@ import Foundation
 import SVOReader
 import simd
 
+/// The limit is in physical pixels along the longer edge. Economy also
+/// limits sampling on a small Retina window to one pixel per point.
+public enum ViewerQuality: String, CaseIterable, Sendable {
+    case automatic, economy, sharp
+
+    public func textureSize(width: Double, height: Double, displayScale: Double, lowPower: Bool) -> SIMD2<Int> {
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else { return SIMD2(repeating: 1) }
+        let economical = self == .economy || (self == .automatic && lowPower)
+        let backing = displayScale.isFinite && displayScale > 0 ? displayScale : 1
+        let scale = min(economical ? min(1, backing) : backing, (economical ? 860 : 1920) / max(1, width, height))
+        return SIMD2(max(1, Int((width * scale).rounded())), max(1, Int((height * scale).rounded())))
+    }
+}
+
 /// The Mac ray viewport measures both axes in units of its shorter side.
 /// Screen coordinates are fractions of the displayed view, with Y down.
 public struct ViewerLens: Sendable, Equatable {
@@ -18,10 +32,17 @@ public struct ViewerLens: Sendable, Equatable {
     public func uniforms(mode: Int) -> SIMD4<Float> { SIMD4(yaw, pitch, zoom, Float(mode)) }
     public var position: SIMD4<Float> { SIMD4(eye ?? .zero, eye == nil ? 0 : 1) }
 
+    /// Original one-pixel-per-point sizing for callers without a backing scale.
     public static func textureSize(width: Double, height: Double) -> SIMD2<Int> {
-        guard width.isFinite, height.isFinite, width > 0, height > 0 else { return SIMD2(repeating: 1) }
-        let scale = min(1, 860 / max(1, width, height))
-        return SIMD2(max(1, Int((width * scale).rounded())), max(1, Int((height * scale).rounded())))
+        ViewerQuality.economy.textureSize(width: width, height: height, displayScale: 1, lowPower: false)
+    }
+
+    /// SwiftUI gestures arrive in points. Normalize before mapping to
+    /// the drawable so fractional backing scales and pixel caps both work.
+    public static func location(x: Double, y: Double, width: Double, height: Double) -> SIMD2<Double>? {
+        guard width.isFinite, height.isFinite, width > 0, height > 0,
+              (0...width).contains(x), (0...height).contains(y) else { return nil }
+        return SIMD2(x / width, y / height)
     }
 
     /// The texel actually under the pointer, including rounded drawable sizes.

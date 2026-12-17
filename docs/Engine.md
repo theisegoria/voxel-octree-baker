@@ -22,6 +22,8 @@ Use **Relief** to inspect curved shells, close sheets and concavities. The previ
 
 Enable **Fly** to switch to a perspective camera. Drag or use the arrow keys to turn. W and S move along the view direction, A and D strafe, Q and E move vertically, and Shift increases the step size. Double-click to return to the initial view. Select **Mesh** to edit cutaway depth and cell separation, with a preview limited to 40 cells per axis. Cutaway and cell separation affect the preview only. Export uses the requested resolution. Fit allows a larger effective step for scenes exceeding 1024 cells per axis. A single-pass bake is bounded to two million occupied cells and 75 million candidate box tests. A [partitioned bake](#partitioned-bakes) lifts both limits for surface shells. For terrain from Terrain Studio, try 100 cm cells on a 65 × 65 or 257 × 257 map.
 
+Use the display menu beside **Measure** to set **Viewport quality**. **Sharp** follows the display’s backing scale up to 1,920 physical pixels on the longer edge. **Economy** uses at most one pixel per point and caps the longer edge at 860 pixels. **Auto** switches to Economy in Low Power Mode and uses Sharp otherwise. The choice is saved on this Mac. Changing quality leaves the bake and existing measurement points intact.
+
 ### Measure the baked surface
 
 Open the aqueduct, a terrain project or an exported octree. Turn off **Mesh** if necessary. Choose the ruler icon or press ⇧⌘M to start **Measure**. Click the first visible surface to set A, then a second to set B. To pick without a mouse, focus the viewport, rotate with the arrow keys and press Return on the centre crosshair. In **Fly** mode, move with the usual camera keys between picks.
