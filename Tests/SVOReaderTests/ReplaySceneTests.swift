@@ -118,9 +118,12 @@ private func cameras(_ file: OctreeFile) -> [OctreeCamera] {
                 let rgb = read(colour, SIMD4<UInt8>.zero), ids = read(cells, UInt32.max)
                 let projected = read(try #require(renderer.projectedDepth), Float.zero)
                 var mismatches = 0, hits = 0, worst: Float = 0
+                var reference = [SIMD4<UInt8>](repeating: .zero, count: 4096)
+                var visible = [SIMD4<UInt8>](repeating: .zero, count: 4096)
                 for pixel in 0..<4096 {
                     let ray = scene.grid.ray(u: (Float(pixel % 64) + 0.5) / 32 - 1,
                                              v: 1 - (Float(pixel / 64) + 0.5) / 32, aspect: 1)
+                    if ids[pixel] != .max { visible[pixel] = rgb[pixel] }
                     guard let hit = file.cast(origin: ray.origin, direction: ray.direction),
                           let bytes = file.attribute(at: hit.attribute) else {
                         if ids[pixel] != .max || projected[pixel] != 1 { mismatches += 1 }
@@ -130,7 +133,26 @@ private func cameras(_ file: OctreeFile) -> [OctreeCamera] {
                     let z = Double(hit.distance * file.cellSize * simd_dot(scene.grid.forward, ray.direction))
                     let expected = Float((10_000.0 * z - 100.0) / ((10_000.0 - 0.01) * z))
                     worst = max(worst, abs(expected - projected[pixel]))
-                    if ids[pixel] != hit.attribute || rgb[pixel] != SIMD4(bytes.red, bytes.green, bytes.blue, 255) { mismatches += 1 }
+                    reference[pixel] = SIMD4(bytes.red, bytes.green, bytes.blue, 255)
+                    if ids[pixel] != hit.attribute || rgb[pixel] != reference[pixel] {
+                        if mismatches < 8 {
+                            print("pixel \(pixel % 64),\(pixel / 64) CPU leaf \(hit.attribute), Metal \(ids[pixel])")
+                        }
+                        mismatches += 1
+                    }
+                }
+                if url == Fixture.aqueduct {
+                    // Mask the procedural room on both paths. A leaked ray still
+                    // differs from a hit even if the room and cell have equal RGB.
+                    #expect(reference == visible)
+                    if let folder = ProcessInfo.processInfo.environment["SVO_REPLAY_IMAGES"] {
+                        for (name, pixels) in [("cpu", reference), ("metal", visible)] {
+                            var image = Data("P6\n64 64\n255\n".utf8)
+                            for p in pixels { image.append(contentsOf: [p.x, p.y, p.z]) }
+                            try image.write(to: URL(fileURLWithPath: folder)
+                                .appendingPathComponent("aqueduct-\(index)-\(name).ppm"), options: .withoutOverwriting)
+                        }
+                    }
                 }
                 print("\(url.lastPathComponent) camera \(index) rays 4096 hits \(hits) mismatches \(mismatches) max depth error \(worst)")
                 #expect(hits > 0 && hits < 4096)

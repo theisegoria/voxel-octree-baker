@@ -68,3 +68,11 @@ Device checks: `iOS/docs/DEVICE_CHECKS.md`, all Unverified.
 
 Work on `main`; agents inherit the session's model and effort; Serena with codebase-memory for code; no GPU work in
 agents, one GPU job at a time in the main session; commit with explicit paths and scan before every push.
+
+### Aqueduct replay comparison
+
+With exclusive GPU access, set `SVO_VIEW_METAL=1` and `SVO_REPLAY_IMAGES` to a new empty directory and run
+`swift test -c release --filter offscreenViewerMatchesThePortableReader`. The 15 December check uses three 64 × 64
+cameras. It now saves paired PPM images, suppressing the procedural room on both sides. The separate per-pixel
+checks retain the hit mask, leaf number, colour and projected depth. Inspect the surrounding cells before
+attributing a bright pixel to a material. The shared GPU lock prevented a new comparison at the baseline.
