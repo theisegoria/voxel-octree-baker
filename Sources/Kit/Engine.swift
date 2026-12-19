@@ -80,6 +80,8 @@ public enum Engine {
       Refinement uses CPU triangle surfaces only. Ray origins and distances are in scaled world metres.
       svo-bake render <file.svo> [--width 256] --out view.ppm
       svo-bake stream <any bake input|file.svo> [bake options] [--previous old.svo] [--incremental | --full-rebuild] [--json] --out next.svo
+      svo-bake occluders <solid-v2.svo> [--source original.svoproject] [--cap 256] --out scene.svoocc [--json]
+      Without --source, occlusion is safe only for the voxel solid. A matching source checks mesh interiors.
       svo-bake flatten <stream.svo> --out version1.svo
       Stream writes the optional SVOB version 2 layout with per-chunk versions. With --previous,
       unchanged chunks keep their bytes and version. Ordinary octree exports keep SVOB version 1.
@@ -809,6 +811,13 @@ public enum Engine {
             try Task.checkCancellation()
             try stream.bytes.write(to:URL(fileURLWithPath:out),options:.atomic)
             return try format(streamSummary(stream))
+        case "occluders":
+            try validateFlags(after:2,values:["--out","--source","--cap"],switches:["--json"])
+            let cap = arguments.contains("--cap") ? Int(try value("--cap")) : 256
+            guard let cap, (1...2_000_000).contains(cap) else { throw StudioError("Use a box cap between 1 and 2,000,000.") }
+            let reference = arguments.contains("--source") ? try load(URL(fileURLWithPath:value("--source"))) : nil
+            let source = try EngineExports.Source(Data(contentsOf:URL(fileURLWithPath:arguments[1])),reference:reference)
+            return try format(EngineExports.publishOccluders(source,cap:cap,to:URL(fileURLWithPath:value("--out"))))
         case "flatten":
             try validateFlags(after:2,values:["--out"],switches:[])
             let data = try Data(contentsOf:URL(fileURLWithPath:arguments[1]))

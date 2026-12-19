@@ -107,6 +107,13 @@ extension StudioBench {
         }
         if gate == "cpu" {
             rows += try editMetrics()
+            var boxProject = editCube()
+            boxProject["cell"] = 5
+            let source = try EngineExports.Source(Engine.streamed(boxProject).bytes,reference:boxProject)
+            let cover = try EngineExports.occluders(source)
+            let covered = cover.reduce(0) { $0+$1.volume }
+            rows.append(BenchMetric("voxel.solidcube.occluders.boxes",Double(cover.count),"boxes"))
+            rows.append(BenchMetric("voxel.solidcube.occluders.coverage",Double(covered)/Double(source.occupied.count),"fraction",better:"higher"))
             // Half-centimetre cells give a depth-eight tree with separate chunks.
             var fine = Project()
             fine["cell"] = 0.5

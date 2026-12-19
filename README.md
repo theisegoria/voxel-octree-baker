@@ -179,8 +179,11 @@ The following metric names use schema 1. The edit fixture is the one-metre cube 
 | `voxel.solidcube.edit.sphere_0_5m.ms`, `voxel.solidcube.edit.sphere_1m.ms`, `voxel.solidcube.edit.sphere_2m.ms` | cpu | U1-3 |
 | `voxel.solidcube.edit.chunks_rewritten`, `voxel.solidcube.edit.chunks_total` | cpu | U1-3 |
 | `voxel.solidcube.edit.upload.bytes`, `voxel.solidcube.edit.upload.control_bytes`, `voxel.solidcube.edit.upload.ms` | gpu | U2-2 |
+| `voxel.solidcube.occluders.boxes`, `voxel.solidcube.occluders.coverage` (5 cm cube) | cpu | U5-1 |
 
 For the same 1 m cut the GPU gate records uploaded payload, separate header and relocation metadata, and time through GPU completion. The initial upload and pipeline creation are excluded. The host still edits on the CPU.
+
+Engine sidecars use new paths and leave the input untouched. See the [interior box specification](docs/OCCLUDERS.md). Use `--source` to cull source geometry. Without a matching original the guarantee applies to occupied voxels only.
 
 ## Feature status
 
@@ -193,6 +196,7 @@ For the same 1 m cut the GPU gate records uploaded payload, separate header and 
 | Studio Link | The pinned v1 sender and C99 inspection host passed. Both v2 file types are refused pending the [suite change](docs/proposals/studiolink-svo-v2.md). |
 | Signed terrain rows | Add `--sdf-below-zero` with `--sdf` on bake, stream or compare. Two independent checks on Hollow at 100 and 50 cm matched. Default files at 100 and 25 cm retained their hashes. |
 | Direct terrain backend | CPU only. The [Hollow measurements](docs/Engine.md#direct-distance-bricks) distinguish baking from display. |
+| Occluders | The solid v2 exporter writes .svoocc and embedded glTF. Supplying the matching unedited source excludes the conservative triangle shell. |
 
 ## Verification
 
