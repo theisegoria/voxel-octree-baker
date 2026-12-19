@@ -168,4 +168,90 @@ import simd
         #expect(worst <= source.cell/2)
         #expect(wrongSign == 0)
     }
+    private func subdividedCube(_ subdivisions: Int) -> [Triangle] {
+        var faces = [Triangle]()
+        for axis in 0..<3 { for side: Float in [0,1] {
+            func position(_ x: Int, _ y: Int) -> V3 {
+                var p = V3.zero
+                p[axis] = side
+                p[(axis+1)%3] = Float(x)/Float(subdivisions)
+                p[(axis+2)%3] = Float(y)/Float(subdivisions)
+                return p
+            }
+            for y in 0..<subdivisions { for x in 0..<subdivisions {
+                let a = position(x,y), b = position(x+1,y), c = position(x+1,y+1), d = position(x,y+1)
+                let colour = V3(repeating:0.75)
+                faces.append(Triangle(a,b,c,colour))
+                faces.append(Triangle(a,c,d,colour))
+            } }
+        } }
+        return faces
+    }
+
+    @Test func farfieldBandsAgainstSubdividedTriangleSource() throws {
+        let faces = subdividedCube(75)
+        try #require(faces.count > 65_536)
+        let grid = try Grid(faces,size:0.025,limit:1024)
+        let source = try Export.Source(Octree.encode(grid),requireSolid:false)
+        let plain = try Export.farfield(source,level:4,merged:false)
+        let merged = try Export.farfield(source,level:4,merged:true)
+        for option in [false,true] {
+            func generate() throws -> Data {
+                let result = try Export.farfield(source,level:4,merged:option)
+                return try Export.encodeBoxes(source,result.boxes,magic:"SFAR",factor:result.factor)
+            }
+            try checkFile(generate(),generate())
+        }
+        #expect(plain.boxes.count < faces.count && merged.boxes.count < plain.boxes.count)
+        #expect(plain.boxes.reduce(0) { $0+$1.volume } == merged.boxes.reduce(0) { $0+$1.volume })
+        print("Source \(faces.count) triangles, coarse \(plain.boxes.count), merged \(merged.boxes.count)")
+        var random = Seed()
+        for distance: Double in [25,125,350] {
+            var errors = [Double]()
+            for _ in 0..<64 {
+                let eye = D(random.unit()*4-1.5,random.unit()*4-1.5,-distance)
+                let target = D(0.1+random.unit()*0.8,0.1+random.unit()*0.8,0)
+                let direction = simd_normalize(target-eye)
+                let exact = hit(eye,direction,faces)
+                func first(_ boxes: [Export.Box]) -> Double {
+                    boxes.compactMap { intersection($0,source:source,eye:eye,direction:direction)?.0 }.min() ?? .infinity
+                }
+                let proxy = first(merged.boxes)
+                try #require(exact.isFinite && proxy.isFinite)
+                #expect(first(plain.boxes) == proxy)
+                errors.append(abs(proxy-exact))
+            }
+            print("Distance \(distance) m, shared \(errors.count), mean \(errors.reduce(0,+)/Double(errors.count)) m, max \(errors.max()!) m")
+        }
+    }
+
+    @Test func engineSidecarCommandsAreRepeatableAndProtectExistingFiles() throws {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:work,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:work) }
+        let project = cube()
+        let mesh = work.appendingPathComponent("source.svoproject")
+        let input = work.appendingPathComponent("scene.svo")
+        try project.encoded().write(to:mesh)
+        let bytes = try Engine.streamed(project).bytes
+        try bytes.write(to:input)
+        for (command,ext,options) in [("occluders","svoocc",["--source",mesh.path]),
+                                      ("farfield","svofar",["--level","3","--merge"]),
+                                      ("density","svodensity",["--factor","4"]),
+                                      ("density","svodensity",["--factor","2","--occupancy"])] {
+            var runs = [Data]()
+            for _ in 0..<2 {
+                let url = work.appendingPathComponent(UUID().uuidString+"."+ext)
+                let args = [command,input.path,"--out",url.path,"--json"]+options
+                let reply = try Engine.run(args)
+                #expect(try JSONSerialization.jsonObject(with:Data(reply.utf8)) is [String:Any])
+                let data = try Data(contentsOf:url)
+                #expect(throws:(any Error).self) { try Engine.run(args) }
+                #expect(try Data(contentsOf:url) == data)
+                runs.append(data)
+            }
+            try checkFile(runs[0],runs[1])
+        }
+        #expect(try Data(contentsOf:input) == bytes)
+    }
 }

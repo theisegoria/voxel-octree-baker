@@ -109,17 +109,23 @@ extension StudioBench {
             rows += try editMetrics()
             var boxProject = editCube()
             boxProject["cell"] = 5
-            let source = try EngineExports.Source(Engine.streamed(boxProject).bytes,reference:boxProject)
+            let boxFile = try Engine.streamed(boxProject).bytes
+            let source = try EngineExports.Source(boxFile,reference:boxProject)
             let cover = try EngineExports.occluders(source)
             let covered = cover.reduce(0) { $0+$1.volume }
             rows.append(BenchMetric("voxel.solidcube.occluders.boxes",Double(cover.count),"boxes"))
             rows.append(BenchMetric("voxel.solidcube.occluders.coverage",Double(covered)/Double(source.occupied.count),"fraction",better:"higher"))
-            let voxelSource = try EngineExports.Source(Engine.streamed(boxProject).bytes)
+            let voxelSource = try EngineExports.Source(boxFile)
             let densityStart = DispatchTime.now().uptimeNanoseconds
             let distances = try EngineExports.density(voxelSource,factor:4,occupancy:false)
             rows.append(BenchMetric("voxel.solidcube.density.ms",elapsed(densityStart),"ms"))
             rows.append(.bytes("voxel.solidcube.density.file",distances))
             rows.append(.bytes("voxel.solidcube.density.occupancy",try EngineExports.density(voxelSource,factor:4,occupancy:true)))
+            let far = try EngineExports.farfield(voxelSource,level:3,merged:false)
+            rows.append(BenchMetric("voxel.solidcube.farfield.boxes",Double(far.boxes.count),"boxes"))
+            rows.append(BenchMetric("voxel.solidcube.farfield.triangles",Double(EngineExports.word(boxFile,56)),"triangles"))
+            rows.append(.bytes("voxel.solidcube.farfield.file",try EngineExports.encodeBoxes(voxelSource,far.boxes,
+                                                                                         magic:"SFAR",factor:far.factor)))
             // Half-centimetre cells give a depth-eight tree with separate chunks.
             var fine = Project()
             fine["cell"] = 0.5

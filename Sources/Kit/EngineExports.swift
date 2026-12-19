@@ -124,6 +124,29 @@ enum EngineExports {
         return try merge(source.interior(),side:source.side,tile:tile,cap:cap)
     }
 
+    static func farfield(_ source: Source, level: Int, merged: Bool) throws -> (boxes:[Box],factor:Int) {
+        guard (0...source.tree.depth).contains(level) else {
+            throw StudioError("Choose a level between 0 and the source tree depth.")
+        }
+        let side = 1 << level, factor = source.side/side
+        var coarse = Set<Int>()
+        for key in source.occupied {
+            let p = position(key,source.side) / I(repeating:factor)
+            coarse.insert(linear(p,side))
+        }
+        let boxes: [Box]
+        if merged {
+            boxes = try merge(coarse,side:side,tile:side,cap:Int.max)
+        } else {
+            guard coarse.count <= 2_000_000 else { throw StudioError("Choose a coarser level or use --merge.") }
+            boxes = coarse.sorted().map {
+                let p = position($0,side)
+                return Box(low:p,high:p &+ I(repeating:1))
+            }
+        }
+        return (boxes.map { Box(low:$0.low &* factor,high:$0.high &* factor) },factor)
+    }
+
     static func append(_ value: UInt32, to data: inout Data) {
         var v = value.littleEndian
         withUnsafeBytes(of:&v) { data.append(contentsOf:$0) }
@@ -184,7 +207,7 @@ enum EngineExports {
             }
             return
         }
-        guard magic == "SOCC", factor == 1, stride == 24,
+        guard (magic == "SOCC" && factor == 1) || (magic == "SFAR" && domain == 0), stride == 24,
               count <= 2_000_000, file.count == 64+count*24 else { throw invalid }
         for i in 0..<count { for axis in 0..<3 {
             let lo = Int(word(file,64+i*24+axis*4)), hi = Int(word(file,76+i*24+axis*4))

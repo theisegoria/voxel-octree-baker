@@ -6,6 +6,10 @@ The document window and `svo-bake` share StudioKit. The front end owns selection
 
 A `.svoproject` project is a versioned JSON document with the tool identifier, a name, numerical controls and optional embedded input. Imports may contain private data. Inspect a project before sharing it. `.svo` is the runtime export. The [engine guide](Engine.md) covers the format and supported inputs.
 
+## December engine outputs
+
+The standalone CLI can export [interior boxes and inspection geometry](OCCLUDERS.md), [signed distances and occupancy](DENSITY.md) and [coarse node boxes](FARFIELD.md). The [status table](../README.md#feature-status) covers the verified scope. The [Studio Link v2 proposal](proposals/studiolink-svo-v2.md) is pending a shared revision. The pinned implementation remains at version 1.
+
 ## Validation and development priorities
 
 These are targets for continued development. A passing demo covers only the included fixture.

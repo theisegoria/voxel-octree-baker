@@ -83,6 +83,7 @@ public enum Engine {
       svo-bake occluders <solid-v2.svo> [--source original.svoproject] [--cap 256] --out scene.svoocc [--json]
       Without --source, occlusion is safe only for the voxel solid. A matching source checks mesh interiors.
       svo-bake density <solid-v2.svo> [--factor 4] [--occupancy | --source original.svoproject] --out scene.svodensity [--json]
+      svo-bake farfield <snapshot.svo> [--level 5] [--merge] --out scene.svofar [--json]
       svo-bake flatten <stream.svo> --out version1.svo
       Stream writes the optional SVOB version 2 layout with per-chunk versions. With --previous,
       unchanged chunks keep their bytes and version. Ordinary octree exports keep SVOB version 1.
@@ -832,6 +833,18 @@ public enum Engine {
             try file.write(to:url,options:.withoutOverwriting)
             return try format(["side":source.side/factor,"bytes":file.count,"sample_metres":source.cell*Double(factor),
                                "kind":bits ? "occupancy" : (reference == nil ? "voxel distance" : "triangle distance")])
+        case "farfield":
+            try validateFlags(after:2,values:["--out","--level"],switches:["--json","--merge"])
+            let url = URL(fileURLWithPath:try value("--out"))
+            guard url.pathExtension.lowercased() == "svofar" else { throw StudioError("Choose a new .svofar file.") }
+            let source = try EngineExports.Source(Data(contentsOf:URL(fileURLWithPath:arguments[1])),requireSolid:false)
+            let level = arguments.contains("--level") ? Int(try value("--level")) : min(5,source.tree.depth)
+            guard let level else { throw StudioError("Use a whole-number octree level.") }
+            let result = try EngineExports.farfield(source,level:level,merged:arguments.contains("--merge"))
+            let file = try EngineExports.encodeBoxes(source,result.boxes,magic:"SFAR",factor:result.factor)
+            try file.write(to:url,options:.withoutOverwriting)
+            return try format(["level":level,"boxes":result.boxes.count,"bytes":file.count,
+                               "source_triangles":Int(EngineExports.word(source.tree.bytes,56))])
         case "flatten":
             try validateFlags(after:2,values:["--out"],switches:[])
             let data = try Data(contentsOf:URL(fileURLWithPath:arguments[1]))
