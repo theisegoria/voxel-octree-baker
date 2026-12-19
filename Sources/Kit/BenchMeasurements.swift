@@ -114,6 +114,12 @@ extension StudioBench {
             let covered = cover.reduce(0) { $0+$1.volume }
             rows.append(BenchMetric("voxel.solidcube.occluders.boxes",Double(cover.count),"boxes"))
             rows.append(BenchMetric("voxel.solidcube.occluders.coverage",Double(covered)/Double(source.occupied.count),"fraction",better:"higher"))
+            let voxelSource = try EngineExports.Source(Engine.streamed(boxProject).bytes)
+            let densityStart = DispatchTime.now().uptimeNanoseconds
+            let distances = try EngineExports.density(voxelSource,factor:4,occupancy:false)
+            rows.append(BenchMetric("voxel.solidcube.density.ms",elapsed(densityStart),"ms"))
+            rows.append(.bytes("voxel.solidcube.density.file",distances))
+            rows.append(.bytes("voxel.solidcube.density.occupancy",try EngineExports.density(voxelSource,factor:4,occupancy:true)))
             // Half-centimetre cells give a depth-eight tree with separate chunks.
             var fine = Project()
             fine["cell"] = 0.5

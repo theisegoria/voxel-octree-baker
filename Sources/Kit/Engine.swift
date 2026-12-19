@@ -82,6 +82,7 @@ public enum Engine {
       svo-bake stream <any bake input|file.svo> [bake options] [--previous old.svo] [--incremental | --full-rebuild] [--json] --out next.svo
       svo-bake occluders <solid-v2.svo> [--source original.svoproject] [--cap 256] --out scene.svoocc [--json]
       Without --source, occlusion is safe only for the voxel solid. A matching source checks mesh interiors.
+      svo-bake density <solid-v2.svo> [--factor 4] [--occupancy | --source original.svoproject] --out scene.svodensity [--json]
       svo-bake flatten <stream.svo> --out version1.svo
       Stream writes the optional SVOB version 2 layout with per-chunk versions. With --previous,
       unchanged chunks keep their bytes and version. Ordinary octree exports keep SVOB version 1.
@@ -818,6 +819,19 @@ public enum Engine {
             let reference = arguments.contains("--source") ? try load(URL(fileURLWithPath:value("--source"))) : nil
             let source = try EngineExports.Source(Data(contentsOf:URL(fileURLWithPath:arguments[1])),reference:reference)
             return try format(EngineExports.publishOccluders(source,cap:cap,to:URL(fileURLWithPath:value("--out"))))
+        case "density":
+            try validateFlags(after:2,values:["--out","--factor","--source"],switches:["--json","--occupancy"])
+            let url = URL(fileURLWithPath:try value("--out"))
+            guard url.pathExtension.lowercased() == "svodensity" else { throw StudioError("Choose a new .svodensity file.") }
+            let reference = arguments.contains("--source") ? try load(URL(fileURLWithPath:value("--source"))) : nil
+            let source = try EngineExports.Source(Data(contentsOf:URL(fileURLWithPath:arguments[1])),reference:reference)
+            let factor = arguments.contains("--factor") ? Int(try value("--factor")) : min(4,source.side)
+            guard let factor else { throw StudioError("Use a power-of-two sample factor.") }
+            let bits = arguments.contains("--occupancy")
+            let file = try EngineExports.density(source,factor:factor,occupancy:bits)
+            try file.write(to:url,options:.withoutOverwriting)
+            return try format(["side":source.side/factor,"bytes":file.count,"sample_metres":source.cell*Double(factor),
+                               "kind":bits ? "occupancy" : (reference == nil ? "voxel distance" : "triangle distance")])
         case "flatten":
             try validateFlags(after:2,values:["--out"],switches:[])
             let data = try Data(contentsOf:URL(fileURLWithPath:arguments[1]))

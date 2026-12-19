@@ -180,6 +180,7 @@ The following metric names use schema 1. The edit fixture is the one-metre cube 
 | `voxel.solidcube.edit.chunks_rewritten`, `voxel.solidcube.edit.chunks_total` | cpu | U1-3 |
 | `voxel.solidcube.edit.upload.bytes`, `voxel.solidcube.edit.upload.control_bytes`, `voxel.solidcube.edit.upload.ms` | gpu | U2-2 |
 | `voxel.solidcube.occluders.boxes`, `voxel.solidcube.occluders.coverage` (5 cm cube) | cpu | U5-1 |
+| `voxel.solidcube.density.ms`, `voxel.solidcube.density.file`, `voxel.solidcube.density.occupancy` (5 cm cube, factor 4) | cpu | U5-2 |
 
 For the same 1 m cut the GPU gate records uploaded payload, separate header and relocation metadata, and time through GPU completion. The initial upload and pipeline creation are excluded. The host still edits on the CPU.
 
@@ -197,6 +198,7 @@ Engine sidecars use new paths and leave the input untouched. See the [interior b
 | Signed terrain rows | Add `--sdf-below-zero` with `--sdf` on bake, stream or compare. Two independent checks on Hollow at 100 and 50 cm matched. Default files at 100 and 25 cm retained their hashes. |
 | Direct terrain backend | CPU only. The [Hollow measurements](docs/Engine.md#direct-distance-bricks) distinguish baking from display. |
 | Occluders | The solid v2 exporter writes .svoocc and embedded glTF. Supplying the matching unedited source excludes the conservative triangle shell. |
+| [Density](docs/DENSITY.md) | Float signed distance to the voxel solid or a matching original single shell. Packed occupancy uses one bit per block. |
 
 ## Verification
 

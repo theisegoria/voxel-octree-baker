@@ -103,4 +103,69 @@ import simd
         #expect(throws:StudioError.self) { try Export.Source(Engine.baked(project).bytes) }
         #expect(throws:StudioError.self) { try Export.Source(Engine.streamed(project).bytes,reference:Project()) }
     }
+
+    @Test func densitySignsAndDistancesAtCellCentres() throws {
+        let scene = try Engine.streamed(cube())
+        let source = try Export.Source(scene.bytes)
+        let occupancy = try Export.density(source,factor:4,occupancy:true)
+        try checkFile(occupancy,Export.density(source,factor:4,occupancy:true))
+        for i in 0..<512 {
+            let p = Export.position(i,8)
+            let occupied = occupancy[64+i/8] & (1 << (i%8)) != 0
+            #expect(occupied == (max(p.x,p.y,p.z) <= 5))
+        }
+        #expect(throws:StudioError.self) { try Export.density(source,factor:3,occupancy:false) }
+        let file = try Export.density(source,factor:1,occupancy:false)
+        try checkFile(file,Export.density(source,factor:1,occupancy:false))
+        var worst = 0.0
+        for index in 0..<(32*32*32) {
+            let p = D(Export.position(index,32))+D(repeating:0.5)
+            let q = simd_abs(p-D(repeating:10.5))-D(repeating:10.5)
+            let signed = simd_length(simd_max(q,.zero))+min(0,simd_reduce_max(q))
+            let stored = Double(Float(bitPattern:Export.word(file,64+index*4)))
+            worst = max(worst,abs(stored-signed*source.cell))
+        }
+        #expect(worst < 1e-6)
+    }
+
+    @Test func triangleDensityMatchesTheClosedCubeNearItsSurface() throws {
+        let project = cube(2)
+        let source = try Export.Source(Engine.streamed(project).bytes,reference:project)
+        let file = try Export.density(source,factor:1,occupancy:false)
+        try checkFile(file,Export.density(source,factor:1,occupancy:false))
+        // The twelve source triangles form [0,1]^3. The analytic formula is
+        // independent of both the triangle projection and the column scan.
+        func exact(_ p: D) -> Double {
+            let delta = simd_abs(p-D(repeating:0.5))-D(repeating:0.5)
+            return simd_length(simd_max(delta,.zero))+min(0,simd_reduce_max(delta))
+        }
+        func at(_ i: SIMD3<Int>) -> Double {
+            let index = Export.linear(i,source.side)
+            return Double(Float(bitPattern:Export.word(file,64+4*index)))
+        }
+        var wrongSign = 0, worst = 0.0, random = Seed()
+        for i in 0..<(source.side*source.side*source.side) {
+            let key = Export.position(i,source.side)
+            let distance = exact(source.origin+(D(key)+D(repeating:0.5))*source.cell)
+            if abs(distance) > source.cell && (at(key) < 0) != (distance < 0) { wrongSign += 1 }
+        }
+        for i in 0..<100_000 {
+            var p = D(random.unit(),random.unit(),random.unit())
+            let offset = 2*source.cell*random.unit()
+            p[i%3] = i%2 == 0 ? offset : 1+offset-source.cell
+            let q = (p-source.origin)/source.cell-D(repeating:0.5)
+            let low = SIMD3<Int>(Int(q.x),Int(q.y),Int(q.z))
+            let f = q-D(low)
+            var interpolated = 0.0
+            for j in 0..<8 {
+                let bit = SIMD3<Int>(j&1,(j>>1)&1,j>>2)
+                let weight = (0..<3).reduce(1.0) { $0*(bit[$1] == 0 ? 1-f[$1] : f[$1]) }
+                interpolated += weight*at(low &+ bit)
+            }
+            worst = max(worst,abs(interpolated-exact(p)))
+        }
+        print("Triangle density 100000 points, worst \(worst) m, wrong signs \(wrongSign)")
+        #expect(worst <= source.cell/2)
+        #expect(wrongSign == 0)
+    }
 }

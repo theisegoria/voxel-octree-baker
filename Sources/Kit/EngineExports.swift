@@ -172,6 +172,18 @@ enum EngineExports {
               [16,20,24,28].allSatisfy({ Float(bitPattern:word(file,$0)).isFinite }),
               Float(bitPattern:word(file,28)) > 0,
               EditLog.checksum(file.dropFirst(64)) == word(file,40) else { throw invalid }
+        if magic == "SDEN" {
+            let n = side/factor
+            guard count == n*n*n else { throw invalid }
+            if stride == 0 {
+                guard domain == 0, count <= 134_217_728, file.count == 64+(count+7)/8 else { throw invalid }
+                if count%8 != 0, file.last! >> (count%8) != 0 { throw invalid }
+            } else {
+                guard stride == 4, count <= 16_777_216, file.count == 64+4*count else { throw invalid }
+                for i in 0..<count where !Float(bitPattern:word(file,64+i*4)).isFinite { throw invalid }
+            }
+            return
+        }
         guard magic == "SOCC", factor == 1, stride == 24,
               count <= 2_000_000, file.count == 64+count*24 else { throw invalid }
         for i in 0..<count { for axis in 0..<3 {
