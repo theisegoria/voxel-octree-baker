@@ -310,6 +310,19 @@ enum PartitionedBake {
             assert(next == count)
         }
 
+        /// Emit one independent v2 subtree. The mask of its parent lives
+        /// in the resident chunk. Do not advance either v1 spool here.
+        func localChunk(_ values: [Int:UInt64]) -> (mask: UInt8, chunk: StreamedOctree.Chunk) {
+            precondition(leaves == 0 && !values.isEmpty)
+            let keys = values.keys.sorted()
+            let count = Self.mark(&masks, keys:keys, full:keys.count == capacity) - 1
+            buildNodes(count,base:0)
+            var data = nodes.withUnsafeBytes { Data($0) }
+            let attributes = keys.map { values[$0]!.littleEndian }
+            attributes.withUnsafeBytes { data.append(contentsOf:$0) }
+            return (masks[0], .init(nodes:count,leaves:keys.count,bytes:data))
+        }
+
         /// Keys are unique ascending Morton indices within the block.
         func add(_ block: Int, _ keys: [Int], _ attribute: (Int) -> UInt64) throws {
             if keys.isEmpty { return }
@@ -348,24 +361,16 @@ enum PartitionedBake {
         }
         static let tooLarge = StudioError("Partitioned bake exceeds the 4 GiB limit of SVOB version 1. Increase cell size.")
 
-        /// Emit the file. `header` receives the node, leaf and chunk counts and returns the 128 header bytes.
-        func finish(header: (Int, Int, Int) -> Data, emit: (Data) throws -> Void) throws -> (nodes: Int, chunks: Int, bytes: Int) {
-            // Resident levels zero through five over the occupied block prefixes.
-            try Task.checkCancellation()
-            let blocks = self.blocks
+        static func resident(_ prefixes: [Int], child: (Int, Int) -> (mask:UInt8, first:Int)) -> [UInt64] {
             var top = [UInt8](repeating:0,count:(32*32*32-1)/7)
-            let residentCount = Self.mark(&top,keys:blocks.lazy.map(\.prefix),full:blocks.count == 32768) + blocks.count
-            let nodeCount = residentCount + nodeSpool.count / 8, chunks = blocks.count + 1
-            let total = 128 + (nodeCount + leaves) * 8 + chunks * 24
-            guard total <= Int(UInt32.max) else { throw Self.tooLarge }
-            if dry { return (nodeCount, chunks, total) }
+            let residentCount = Self.mark(&top,keys:prefixes,full:prefixes.count == 32768) + prefixes.count
             var resident = [UInt64](repeating:0,count:residentCount)
             var next = 1, block = 0
             func populate(_ parent: Int, _ slot: Int) {
                 if parent >= top.count {
-                    // The last resident level points into the spooled subtrees.
-                    let head = blocks[block]
-                    resident[slot] = (UInt64(head.mask) | (UInt64(residentCount + head.nodeStart) << 32)).littleEndian
+                    // A v1 child points into the spool. A v2 child resolves by prefix.
+                    let head = child(block,residentCount)
+                    resident[slot] = (UInt64(head.mask) | (UInt64(head.first) << 32)).littleEndian
                     block += 1
                     return
                 }
@@ -380,7 +385,23 @@ enum PartitionedBake {
                 }
             }
             populate(0,0)
-            assert(next == residentCount && block == blocks.count)
+            assert(next == residentCount && block == prefixes.count)
+            return resident
+        }
+
+        /// Emit the file. `header` receives the node, leaf and chunk counts and returns the 128 header bytes.
+        func finish(header: (Int, Int, Int) -> Data, emit: (Data) throws -> Void) throws -> (nodes: Int, chunks: Int, bytes: Int) {
+            // Resident levels zero through five over the occupied block prefixes.
+            try Task.checkCancellation()
+            let blocks = self.blocks
+            let resident = Self.resident(blocks.map(\.prefix)) { slot, count in
+                (blocks[slot].mask, count + blocks[slot].nodeStart)
+            }
+            let residentCount = resident.count
+            let nodeCount = residentCount + nodeSpool.count / 8, chunks = blocks.count + 1
+            let total = 128 + (nodeCount + leaves) * 8 + chunks * 24
+            guard total <= Int(UInt32.max) else { throw Self.tooLarge }
+            if dry { return (nodeCount, chunks, total) }
             try emit(header(nodeCount, leaves, chunks))
             try resident.withUnsafeBytes { try emit(Data($0)) }
             let offset = UInt32(residentCount)

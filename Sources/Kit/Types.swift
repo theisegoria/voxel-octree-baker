@@ -166,6 +166,7 @@ public struct Mesh: Sendable {
 
 public struct Preview: Sendable {
     var solidPaint: SolidPaint?
+    public internal(set) var publication: SolidPublication?
     public var octree: Data?
     public let mesh: Mesh
     public let metrics: [(String,String)]

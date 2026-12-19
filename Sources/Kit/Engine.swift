@@ -78,7 +78,7 @@ public enum Engine {
       svo-bake cast <refined-folder> --ray x,y,z,dx,dy,dz [--json]
       Refinement uses CPU triangle surfaces only. Ray origins and distances are in scaled world metres.
       svo-bake render <file.svo> [--width 256] --out view.ppm
-      svo-bake stream <any bake input|file.svo> [bake options] [--previous old.svo] [--json] --out next.svo
+      svo-bake stream <any bake input|file.svo> [bake options] [--previous old.svo] [--incremental | --full-rebuild] [--json] --out next.svo
       svo-bake flatten <stream.svo> --out version1.svo
       Stream writes the optional SVOB version 2 layout with per-chunk versions. With --previous,
       unchanged chunks keep their bytes and version. Ordinary octree exports keep SVOB version 1.
@@ -118,7 +118,16 @@ public enum Engine {
 
     public static func preview(_ project: Project, mode: Int, time: Double, previous: Preview? = nil) throws -> Preview {
         if mode == 4 || project.isOctree || project.isTerrain {
-            let painted = try previous?.solidPaint?.extending(to:project)
+            var publication: SolidPublication?
+            if let prior = previous?.publication, prior.stream.depth > 6 {
+                var prefix = project
+                prefix.edits = prior.state.recipe.edits
+                let old = prefix.edits ?? [], all = project.edits ?? []
+                if prefix == prior.state.recipe, all.starts(with:old), all.count > old.count {
+                    publication = try prior.appending(Array(all.dropFirst(old.count)))
+                }
+            }
+            let painted = try publication?.state ?? previous?.solidPaint?.extending(to:project)
             let (tree, stats): (Octree,SolidStats?)
             if let painted { (tree,stats) = (painted.tree,painted.stats) }
             else { (tree,stats) = try bakeWithStats(project) }
@@ -155,6 +164,15 @@ public enum Engine {
             }
             var view = Preview(mesh: Mesh(), metrics: metrics)
             if let stats { view.solidPaint = painted ?? SolidPaint(recipe:project,tree:tree,stats:stats) }
+            if publication == nil, let state = view.solidPaint, tree.depth > 6,
+               tree.leaves <= PartitionedBake.residentLeafLimit {
+                let materials = try Solid.interiorMaterials(Triangle.scene(project))
+                if materials.count <= StreamedOctree.materialLimit {
+                    let data = try StreamedOctree.encode(tree,solid:true,materials:materials)
+                    publication = SolidPublication(state:state,stream:try StreamedOctree(data:data))
+                }
+            }
+            view.publication = publication
             view.octree = tree.bytes
             return view
         }
@@ -219,7 +237,7 @@ public enum Engine {
         try bakeWithStats(project).0
     }
 
-    private static func bakeWithStats(_ project: Project) throws -> (Octree, SolidStats?) {
+    static func bakeWithStats(_ project: Project) throws -> (Octree, SolidStats?) {
         if project.partitioned == true, !project.isOctree {
             // Read from a temporary file: the ray preview and edit-log checksums have no in-memory leaf limit.
             let (tree,report) = try MappedBake.project(project)
@@ -741,7 +759,7 @@ public enum Engine {
             return out
         case "stream":
             try validateFlags(after:2,values:["--out","--previous","--cell-cm","--edit","--brick","--dig","--excavate","--region","--scale"],
-                              switches:["--fit","--solid","--shell-parity","--shell-union","--gpu","--cpu","--partitioned","--json","--sdf"])
+                              switches:["--fit","--solid","--shell-parity","--shell-union","--gpu","--cpu","--partitioned","--json","--sdf","--incremental","--full-rebuild"])
             var project = try load(URL(fileURLWithPath:arguments[1]))
             try applyGridOptions(&project)
             let out = try value("--out")
@@ -750,7 +768,18 @@ public enum Engine {
                 throw StudioError("Stream to a .svo path other than the input.")
             }
             let previous = arguments.contains("--previous") ? try Data(contentsOf:URL(fileURLWithPath:value("--previous"))) : nil
-            let stream = try streamed(project,previous:previous)
+            let stream: StreamedOctree
+            if arguments.contains("--incremental") {
+                let changes = try parsedEdits()
+                guard let previous, !changes.isEmpty, !arguments.contains("--full-rebuild") else {
+                    throw StudioError("Use --incremental with --previous and new --edit operations, or choose --full-rebuild.")
+                }
+                var base = project
+                base.edits = Array((project.edits ?? []).dropLast(changes.count))
+                stream = try SolidPublication(base,previous:previous).appending(changes).stream
+            } else {
+                stream = try streamed(project,previous:previous)
+            }
             try Task.checkCancellation()
             try stream.bytes.write(to:URL(fileURLWithPath:out),options:.atomic)
             return try format(streamSummary(stream))

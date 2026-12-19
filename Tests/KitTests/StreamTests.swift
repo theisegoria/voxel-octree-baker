@@ -196,3 +196,72 @@ private func payload(_ stream: StreamedOctree, _ entry: StreamedOctree.Entry) ->
     #expect(try Engine.exportStream(cube(cell:1.25),to:url) == 1)
     #expect(try Data(contentsOf:url) == old)
 }
+
+@Test func incrementalAndReferenceGenerationsAgreeAfterEveryStroke() throws {
+    let recipe = try cube(cell:1.25)
+    var current = try SolidPublication(recipe)
+    let brick = try Data(contentsOf:URL(fileURLWithPath:#filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../Examples/Knob.i16"))
+    let edits = try ["cut-box,0.5,0.5,0.5,0.2","add-box,0.5,0.5,0.5,0.2,chalk",
+                     "cut,0.4,0.4,0.25,0.05","cut-capsule,0.3,0.1,0.5,0.9,0.8,0.9,0.06",
+                     "paint-box,0.35,0.35,0.4,0.1,amber","roughness,0.3,0.23,0.54,0.2,0",
+                     "add,1.12,1.12,1.12,0.08,slate","cut,8,8,8,0.1"].map(VolumeEdit.parse)
+        + [VolumeEdit(operation:.cutBrick,center:SIMD3(repeating:0.5),radius:0.28,brick:brick),
+           VolumeEdit(operation:.addBrick,center:SIMD3(repeating:0.5),radius:0.28,material:.slate,brick:brick)]
+    for (step,edit) in edits.enumerated() {
+        let before = current
+        current = try before.appending([edit])
+        let reference = try before.appending([edit],fullRebuild:true)
+        #expect(current.bytes == reference.bytes)
+        #expect(current.state.stats == reference.state.stats)
+        let entries = Dictionary(uniqueKeysWithValues:current.stream.entries.dropFirst().map { ($0.prefix,$0) })
+        for old in before.stream.entries.dropFirst() where !current.rebuiltPrefixes.contains(old.prefix) {
+            guard let new = entries[old.prefix], old.version == new.version,
+                  payload(before.stream,old) == payload(current.stream,new) else {
+                Issue.record("Untouched prefix changed at step \(step)")
+                break
+            }
+        }
+        if step == 0 { #expect(current.stream.entries.filter(\.isEmpty).count == 512) }
+        if step == 1 { #expect(current.stream.entries.filter(\.isEmpty).isEmpty) }
+        if step == 7 { #expect(current.bytes == before.bytes && current.rebuiltPrefixes.isEmpty) }
+    }
+    let other = try cube(["cut,0.2,0.2,0.2,0.1"],cell:1.25)
+    #expect(throws:StudioError.self) { try SolidPublication(other,previous:current.bytes) }
+    #expect(throws:StudioError.self) { try current.appending([VolumeEdit(operation:.cut,center:.zero,radius:10)]) }
+}
+
+@Test func incrementalPublicationReplaysOrderedLogs() throws {
+    let project = try cube(cell:1.25)
+    let initial = try SolidPublication(project)
+    let edits = try ["cut,0.5,0.5,0.5,0.15","add-box,0.5,0.5,0.5,0.03,slate"].map(VolumeEdit.parse)
+    let preview = try Engine.preview(project,mode:4,time:0)
+    var next = project
+    next.edits = edits
+    let rendered = try Engine.preview(next,mode:4,time:0,previous:preview)
+    let edited = try initial.appending(edits)
+    #expect(rendered.publication?.bytes == edited.bytes)
+    #expect(rendered.octree == edited.stream.flattened)
+    #expect(try Engine.streamed(next,previous:initial.bytes).bytes == edited.bytes)
+}
+
+@Test func solidPublicationUsesCheckedV1AndBrickLogs() throws {
+    let project = try cube(cell:1.25)
+    let original = try SolidPublication(project)
+    let data = try Data(contentsOf:URL(fileURLWithPath:#filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../Examples/Knob.i16"))
+    var source = project
+    source.edits = [try VolumeEdit.parse("cut,0.36,0.58,0.7,0.14")]
+    for version in 1...2 {
+        if version == 2 {
+            source.edits?.append(VolumeEdit(operation:.addBrick,center:SIMD3(repeating:0.5),
+                                             radius:0.24,material:.amber,brick:data))
+        }
+        let decoded = try EditLog(EditLog(project:source).bytes)
+        #expect(decoded.version == version)
+        let checked = try decoded.checkedProject(project,expected:version)
+        let updated = try original.appending(checked.edits ?? [])
+        #expect(try updated.stream.flattened == Engine.baked(checked).bytes)
+        #expect(try updated.bytes == Engine.streamed(checked,previous:original.bytes).bytes)
+    }
+}

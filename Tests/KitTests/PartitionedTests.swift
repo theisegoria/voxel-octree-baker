@@ -351,6 +351,30 @@ private extension Soup {
             edits.append(VolumeEdit(operation:.cutCapsule,center:far,radius:r * 0.3,end:far + SIMD3<Double>(r,r,-r)))
         }
         edits.forEach { used.insert($0.operation) }
+        if ProcessInfo.processInfo.environment["SVO_EDIT_SEQUENCES"] == "1" {
+            // Keep the generated positions and stroke order. OBJ provides one
+            // material for both independent paths, including turned shells.
+            var obj = ""
+            for triangle in triangles {
+                for p in [triangle.a,triangle.b,triangle.c] { obj += "v \(p.x) \(p.y) \(p.z)\n" }
+                obj += "f -3 -2 -1\n"
+            }
+            var project = Project()
+            project.input = Data(obj.utf8)
+            project.inputName = "seed.obj"
+            project.solid = true
+            project["cell"] = Double(size) * 100
+            project["scale"] = Double(scale)
+            project["fit"] = fit ? 1 : 0
+            var live = try SolidPublication(project)
+            for (step,edit) in edits.enumerated() {
+                let next = try live.appending([edit])
+                let full = try live.appending([edit],fullRebuild:true)
+                try #require(next.bytes == full.bytes, "seed \(seed), step \(step)")
+                #expect(next.state.stats == full.state.stats)
+                live = next
+            }
+        }
         let grid = try Grid(triangles,size:size,limit:1024,scale:scale,fit:fit,solid:true,edits:edits)
         let reference = Octree.encode(grid)
         let (bytes,report) = try PartitionedBake.data(triangles,size:size,scale:scale,fit:fit,solid:true,edits:edits)

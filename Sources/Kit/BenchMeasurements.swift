@@ -27,8 +27,8 @@ extension StudioBench {
     }
 
     static func editMetrics() throws -> [BenchMetric] {
-        var cube = editCube()
-        let base = try Engine.streamed(cube)
+        let session = try SolidPublication(editCube())
+        let base = session.stream
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         let path = folder.appendingPathComponent("edit.svo")
@@ -38,10 +38,10 @@ extension StudioBench {
         for (radius, label) in [(0.5,"0_5"), (1.0,"1"), (2.0,"2")] {
             // Constant penetration at the centre of the near face. A centred
             // sphere of either larger radius would erase the entire fixture.
-            cube.edits = [VolumeEdit(operation:.cut, center:SIMD3(0.5,0.5,0.2-radius), radius:radius)]
+            let edits = [VolumeEdit(operation:.cut, center:SIMD3(0.5,0.5,0.2-radius), radius:radius)]
             try base.bytes.write(to:path, options:.atomic)
             let start = DispatchTime.now().uptimeNanoseconds
-            let next = try Engine.streamed(cube,previous:base.bytes)
+            let next = try session.appending(edits).stream
             try next.bytes.write(to:path, options:.atomic)
             let ms = Double(DispatchTime.now().uptimeNanoseconds-start)/1e6
             guard next.generation == base.generation + 1 else { throw StudioError("The benchmark cut removed no cells.") }

@@ -306,7 +306,7 @@ Centres are finite and limited to ±4 × 10¹² metres per axis. Size must be po
 - Use a triangulated, watertight mesh with exactly two incident triangles per undirected edge. Vertex positions are welded by exact coordinate equality after import. Open, non-manifold and degenerate inputs fail explicit solid requests. Disable **Solid interiors** to bake a surface. Edge pairing alone cannot detect every self-intersection or a non-manifold vertex.
 - A positive-Z scan through XY cell centres pairs crossings within each edge-connected shell by default. Half-open projected triangle edges assign a shared diagonal to one face. Independent shells combine by union unless [even–odd fill](#nested-shells-and-cavities) is selected. Original surface attributes win. Interiors take 62% of the entry face’s base colour and a placeholder negative-Z normal. Cut faces use the shape’s inward normal.
 - Sphere, capsule and axis-aligned cube operations touch cells whose boxes overlap the primitive, including tangencies. Cuts only remove occupied cells, additions populate empty cells with the selected material, and painting affects only existing cells. Operations outside the power-of-two root have no effect. The preview uses its own coarser grid, so inspect the full ray view before export. An entirely empty result is rejected.
-- The baker limits total occupancy to two million leaves, projected crossings to four million per component and combined fill spans and edit candidates to 75 million. It still applies the original triangle test budget. Raise cell size, split large scenes or add `--partitioned`. The [partitioned baker](Engine.md#partitioned-solids-and-edit-logs) fills and edits one block at a time, writes the same bytes and raises these limits to the 4 GiB file, 256 million crossings and 4.8 billion span and edit cells. GPU fill, custom material definitions and incremental topology rebuilds remain open. A host can pick up changed chunks from a [version 2 stream](#svob-version-2-streaming-layout), which is still published from a full rebuild.
+- The baker limits total occupancy to two million leaves, projected crossings to four million per component and combined fill spans and edit candidates to 75 million. It still applies the original triangle test budget. Raise cell size, split large scenes or add `--partitioned`. The [partitioned baker](Engine.md#partitioned-solids-and-edit-logs) fills and edits one block at a time, writes the same bytes and raises these limits to the 4 GiB file, 256 million crossings and 4.8 billion span and edit cells. GPU fill and custom materials remain open. A host can pick up changed chunks from a [version 2 stream](#svob-version-2-streaming-layout).
 
 ## Reference checks
 
@@ -353,7 +353,18 @@ work="$(mktemp -d "$PWD/build/v2.XXXXXXXX")"
 ./script/test_stream.sh
 ```
 
-`stream` accepts any bake input and the usual bake options, or an existing `.svo` of either version. `--previous` names the last published stream of the same grid. The output may replace it. Publication writes a temporary file and renames it, so a reader sees the complete old file or the complete new one. The editor command treats a valid stream of the same grid at the chosen destination as the previous generation, and starts again at generation 1 otherwise. The bake behind a stream is still a full rebuild. Version 2 changes what is published, not how the tree is rebuilt.
+`stream` accepts any bake input and the usual bake options, or an existing `.svo` of either version. `--previous` names the last published stream of the same grid. The output may replace it. Publication writes a temporary file and renames it, so a reader sees the complete old file or the complete new one. The editor command treats a valid stream of the same grid at the chosen destination as the previous generation, and starts again at generation 1 otherwise. A file on its own cannot prove the source mesh or the existing edit prefix. The default stateless command therefore recomputes the input. Use the following commands to compare an explicitly bound incremental run with the reference.
+
+~~~sh
+svo-bake stream Examples/Cube.obj --solid --cell-cm 1.25 --out base.svo
+svo-bake stream Examples/Cube.obj --solid --cell-cm 1.25 --previous base.svo --incremental --edit cut-box,0.5,0.5,0.5,0.2 --out edited.svo
+svo-bake stream Examples/Cube.obj --solid --cell-cm 1.25 --previous base.svo --full-rebuild --edit cut-box,0.5,0.5,0.5,0.2 --out reference.svo
+cmp edited.svo reference.svo
+~~~
+
+The CLI verifies the unextended recipe against the previous canonical bytes and materials before applying the new strokes. In a live host, initialise a StudioKit SolidPublication once and keep the result of each throwing appending call. The cached state includes the exact solid fill, prior edits, packed attributes and remaining budget. The Mac ray preview reuses this state for a matching recipe prefix. Undo, source changes, root-only files and strokes whose combined boxes cover over two million potential block cells use a full rebuild. Pass fullRebuild set to true to select the reference explicitly.
+
+Each appended shape selects depth-five Morton ranges from its clipped bounds plus a one-cell margin. The baker decodes just these subtrees, applies the ordered operations with the original intersection rules, updates the six exposed neighbours of removed cells and encodes changed blocks with chunk-relative links. Rebuilding all resident masks and child indices propagates occupancy to the root. SVOB has no internal colour averages. The writer preserves unchanged ranges and versions and validates the assembled file. Publication still copies the finished byte stream and builds the canonical reader view. This limits the speedup for large files.
 
 ### Generations and chunk versions
 
@@ -431,7 +442,7 @@ std::size_t changed(svo::chunk_stream& held, const std::filesystem::path& path) 
 
 The portable check compared all 2,097,152 coordinates of each cube generation and of the 5 cm Crater terrain, and all 262,144 of the root-only aqueduct, against the version 1 reader. It replaced the live stream by rename half way through a scan. The open reader finished and repeated the old generation without a mismatch, and a new reader saw generation 2. The Swift tests also reject ten single-byte corruptions and eleven structurally inconsistent files whose checksums were recomputed.
 
-**Limits.** A stream is limited to 4 GiB. The baker still rebuilds the whole tree before publishing, and the viewer still uploads a whole tree. Studio Link, edit logs and the refinement pair remain bound to version 1 snapshots. The stream has no per-chunk compression, authentication or partial-file transport of its own. A host that skips generations must compare the whole directory.
+**Limits.** A stream is limited to 4 GiB. The in-memory edit path keeps the original stream and a canonical snapshot while constructing a replacement. Studio Link, edit logs and the refinement pair remain bound to version 1 snapshots. The stream has no per-chunk compression, authentication or partial-file transport of its own. A host that skips generations must compare the whole directory.
 
 ## Optional terrain provenance
 
@@ -469,3 +480,5 @@ The payload is exactly three contiguous arrays in the following order.
 3. T records of nine little-endian binary32 values. Each unindexed triangle is A.xyz, B.xyz, C.xyz in grid coordinates after the bake's scale and origin transform. Degenerate faces keep their place in this array but get no references.
 
 CRC-32 uses the same IEEE convention as SVOE. Checksums identify accidental corruption or mismatched pairs. They cannot establish provenance or prove that a malicious producer listed every triangle. The companion file contains recoverable geometry. Consider that when sharing it.
+
+With a Release test build, set `SVO_EDIT_SEQUENCES=1` when running the partitionedEditsMatchSinglePassBytes test to compare every intermediate generation in the 30 seeded edit scenes. The ordinary stream tests include per-step cube comparisons, unchanged ranges, complete block retirement and restoration, checked v1 and v2 log replay and an unrelated base rejection.

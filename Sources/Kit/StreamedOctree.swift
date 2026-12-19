@@ -83,64 +83,91 @@ struct StreamedOctree: Sendable {
             throw StudioError("Over 65,535 closed shells. Merge shells or stream without solid interiors.")
         }
         let v1 = [UInt8](tree.bytes.prefix(128))
-        var old = [Int: (Entry, [UInt8])]()
-        if let previous {
-            guard previous.sharesGrid(with: tree) else {
-                throw StudioError("The grid changed since the previous stream. Start a new stream without --previous.")
-            }
-            let all = [UInt8](previous.bytes)
-            for entry in previous.entries {
-                old[entry.level == 0 ? -1 : entry.prefix] = (entry, Array(all[entry.offset..<(entry.offset + entry.byteCount)]))
-            }
+        if let previous, !previous.sharesGrid(with: tree) {
+            throw StudioError("The grid changed since the previous stream. Start a new stream without --previous.")
         }
-        let fresh = try payloads(tree)
+        var fresh = [Int:Chunk]()
+        for item in try payloads(tree) {
+            fresh[item.prefix] = Chunk(nodes:item.nodes, leaves:item.leaves, bytes:Data(item.bytes))
+        }
+        return try pack(header:v1, solid:solid, materials:materials, previous:previous, live:fresh)
+    }
+
+    struct Chunk {
+        let nodes, leaves: Int
+        let bytes: Data
+    }
+
+    /// The full and incremental writers share the generation and tombstone rules.
+    /// Unmodified ranges can borrow slices of the previous stream until publication.
+    private static func pack(header v1: [UInt8], solid: Bool, materials: [[UInt8]],
+                             previous: StreamedOctree?, live: [Int:Chunk]) throws -> Data {
+        var old = [Int:Entry]()
+        if let previous {
+            for e in previous.entries { old[e.level == 0 ? -1 : e.prefix] = e }
+        }
         var changed = previous.map { $0.solid != solid || $0.materials != materials } ?? true
-        var plan = [(prefix: Int, nodes: Int, leaves: Int, bytes: [UInt8], kept: Int?)]()
-        var next = fresh.makeIterator(), pending = next.next()
-        let retired = old.keys.sorted()
-        var cursor = retired.startIndex
-        // Merge the new live chunks with the previous entries in prefix order.
-        while pending != nil || cursor < retired.endIndex {
-            if let chunk = pending, cursor == retired.endIndex || chunk.prefix <= retired[cursor] {
-                var kept: Int?
-                if let before = old[chunk.prefix], !before.0.isEmpty, before.1 == chunk.bytes { kept = before.0.version }
-                if cursor < retired.endIndex, retired[cursor] == chunk.prefix { cursor += 1 }
-                if kept == nil { changed = true }
-                plan.append((chunk.prefix, chunk.nodes, chunk.leaves, chunk.bytes, kept))
-                pending = next.next()
-            } else {
-                // A block of the previous stream with no cells now. Keep an older empty entry as it is.
-                if let before = old[retired[cursor]]?.0 {
-                    if !before.isEmpty { changed = true }
-                    plan.append((before.prefix, 0, 0, [], before.isEmpty ? before.version : nil))
-                }
-                cursor += 1
-            }
+        let generation = (previous?.generation ?? 0) + 1
+        let keys = Set(live.keys).union(old.keys).sorted()
+        let table = headerLength + keys.count * entryLength
+        var offset = table + materials.count * 8
+        var directory = [UInt8](), nodes = 0, leaves = 0
+        directory.reserveCapacity(keys.count * entryLength)
+        for prefix in keys {
+            let chunk = live[prefix], prior = old[prefix]
+            let kept: Bool
+            if let previous, let prior, let chunk {
+                kept = !prior.isEmpty && prior.nodes == chunk.nodes && prior.leaves == chunk.leaves &&
+                    previous.bytes[prior.offset..<(prior.offset + prior.byteCount)] == chunk.bytes
+            } else { kept = chunk == nil && prior?.isEmpty == true }
+            if !kept { changed = true }
+            let checksum = kept ? Int(prior!.crc) : chunk.map { Int(EditLog.checksum($0.bytes)) } ?? 0
+            directory += words([max(0,prefix), prefix < 0 ? 0 : 5, kept ? prior!.version : generation,
+                                chunk == nil ? 0 : offset, chunk?.nodes ?? 0, chunk?.leaves ?? 0, checksum, 0])
+            nodes += chunk?.nodes ?? 0
+            leaves += chunk?.leaves ?? 0
+            offset += chunk?.bytes.count ?? 0
         }
         if let previous, !changed { return previous.bytes }
-        let generation = (previous?.generation ?? 0) + 1
-        let table = headerLength + plan.count * entryLength
-        var offset = table + materials.count * 8
-        var directory = [UInt8](), payload = [UInt8](), nodes = 0, leaves = 0, live = 0
-        for item in plan {
-            let empty = item.nodes == 0
-            directory += words([max(0, item.prefix), item.prefix < 0 ? 0 : 5, item.kept ?? generation, empty ? 0 : offset,
-                                item.nodes, item.leaves, empty ? 0 : Int(crc(item.bytes)), 0])
-            payload += item.bytes
-            offset += item.bytes.count
-            nodes += item.nodes
-            leaves += item.leaves
-            live += empty ? 0 : 1
+        guard generation <= Int(UInt32.max), offset <= Int(UInt32.max) else {
+            throw StudioError("The SVOB version 2 size or generation limit was reached. Start a smaller, new stream.")
         }
-        guard offset <= Int(UInt32.max) else { throw StudioError("The stream exceeds the 4 GiB limit of SVOB version 2.") }
         let middle = directory + materials.flatMap { $0 }
-        var header = Array("SVOB".utf8) + words([2, headerLength, tree.depth, nodes, leaves, plan.count])
+        var header = Array("SVOB".utf8) + words([2,headerLength,word(v1,12),nodes,leaves,keys.count])
         header += v1[28..<44]
-        header += words([headerLength, table, table + materials.count * 8])
+        header += words([headerLength,table,table + materials.count * 8])
         header += v1[56..<128]
-        header += words([solid ? 1 : 0, generation, materials.count, live, offset, Int(crc(middle)), 0])
+        header += words([solid ? 1 : 0,generation,materials.count,live.count,offset,Int(crc(middle)),0])
         header += words([Int(crc(header))])
-        return Data(header + middle + payload)
+        var file = Data(capacity:offset)
+        file.append(contentsOf:header)
+        file.append(contentsOf:middle)
+        for key in keys { if let chunk = live[key] { file.append(chunk.bytes) } }
+        return file
+    }
+
+    func replacing(_ edits: [Int:[Int:UInt64]]) throws -> StreamedOctree {
+        guard !edits.isEmpty else { return self }
+        let builder = try PartitionedBake.Assembler(depth:depth,spools:nil,leafLimit:nil,dry:false)
+        var active = [Int:Chunk](), masks = [Int:UInt8]()
+        let root = entries[0]
+        let resident = Array(bytes[root.offset..<(root.offset + root.byteCount)])
+        try Self.links(resident,nodes:root.nodes) { at, prefix in masks[prefix] = resident[at] }
+        for e in entries.dropFirst() where !e.isEmpty && edits[e.prefix] == nil {
+            active[e.prefix] = Chunk(nodes:e.nodes,leaves:e.leaves,bytes:bytes[e.offset..<(e.offset+e.byteCount)])
+        }
+        for (prefix, cells) in edits where !cells.isEmpty {
+            try Task.checkCancellation()
+            let result = builder.localChunk(cells)
+            masks[prefix] = result.mask
+            active[prefix] = result.chunk
+        }
+        let keys = active.keys.sorted()
+        guard !keys.isEmpty else { throw StudioError("The edits remove the entire scene. Undo the last edit or reduce its size.") }
+        let top = PartitionedBake.Assembler.resident(keys) { index,_ in (masks[keys[index]]!,0) }
+        active[-1] = Chunk(nodes:top.count,leaves:0,bytes:top.withUnsafeBytes { Data($0) })
+        return try StreamedOctree(data: Self.pack(header:Array(flattened.prefix(128)),solid:solid,
+                                                   materials:materials,previous:self,live:active))
     }
 
     /// Same depth, cell size and origin, bit for bit.
@@ -161,5 +188,143 @@ struct StreamedOctree: Sendable {
         entries = info.directory
         bytes = data
         flattened = file.canonicalData
+    }
+}
+
+/// Immutable binding between a validated recipe, its edit budget and a stream.
+/// A grid match alone cannot prove that a file represents the intended mesh.
+public struct SolidPublication: Sendable {
+    let state: SolidPaint
+    let stream: StreamedOctree
+    public let rebuiltPrefixes: Set<Int>
+    public var bytes: Data { stream.bytes }
+    public var generation: Int { stream.generation }
+    public var removedCells: Int { state.stats.removed }
+
+    public init(_ project: Project, previous: Data? = nil) throws {
+        guard project.solid == true, !project.isOctree, !project.isTerrain else {
+            throw StudioError("Use a closed source mesh with solid interiors to start an editable stream.")
+        }
+        let (tree, stats) = try Engine.bakeWithStats(project)
+        guard let stats, tree.leaves <= PartitionedBake.residentLeafLimit else {
+            throw StudioError("Use a smaller solid mesh or export a partitioned snapshot.")
+        }
+        let binding = SolidPaint(recipe:project,tree:tree,stats:stats)
+        let materials = try Solid.interiorMaterials(Triangle.scene(project))
+        let base: StreamedOctree
+        if let previous {
+            base = try StreamedOctree(data:previous)
+            guard base.solid, base.materials == materials, base.flattened == tree.bytes else {
+                throw StudioError("The previous stream does not match the solid recipe. Supply the matching recipe or use --full-rebuild.")
+            }
+        } else {
+            base = try StreamedOctree(data:StreamedOctree.encode(tree,solid:true,materials:materials))
+        }
+        self.init(state:binding,stream:base)
+    }
+
+    init(state: SolidPaint, stream: StreamedOctree, rebuilt: Set<Int> = []) {
+        self.state = state
+        self.stream = stream
+        rebuiltPrefixes = rebuilt
+    }
+
+    public func appending(_ edits: [VolumeEdit], fullRebuild: Bool = false) throws -> Self {
+        var next = state.recipe
+        let all = (next.edits ?? []) + edits
+        try VolumeEdit.validate(all)
+        next.edits = all
+        let tree = state.tree, levels = tree.depth - 5
+        func rebuild() throws -> Self {
+            let (baked, stats) = try Engine.bakeWithStats(next)
+            guard let stats, baked.leaves <= PartitionedBake.residentLeafLimit else {
+                throw StudioError("Use a smaller solid mesh or export a partitioned snapshot.")
+            }
+            let data = try StreamedOctree.encode(baked,solid:true,materials:stream.materials,previous:stream)
+            let result = try StreamedOctree(data:data)
+            return Self(state:SolidPaint(recipe:next,tree:baked,stats:stats),stream:result,
+                        rebuilt:Set(result.entries.dropFirst().map(\.prefix)))
+        }
+        guard !fullRebuild, levels > 1 else { return try rebuild() }
+        let side = 1 << tree.depth, shift = levels * 3, mask = (1 << shift) - 1
+        let shapes = edits.map { EditShape($0,origin:tree.origin,cell:tree.cell,side:side) }
+        var affected = Set<Int>()
+        func window(_ r: ClosedRange<Int>) -> ClosedRange<Int> {
+            (max(0,r.lowerBound-1) >> levels)...(min(side-1,r.upperBound+1) >> levels)
+        }
+        for shape in shapes {
+            for z in window(shape.zs) { for y in window(shape.ys) { for x in window(shape.xs) {
+                affected.insert(Grid.morton(x,y,z))
+            } } }
+        }
+        // Bound transient dictionaries for very broad strokes on deep trees.
+        guard affected.count * (mask+1) <= 2_000_000 else { return try rebuild() }
+        var blocks = [Int:[Int:UInt64]]()
+        var stats = state.stats, count = tree.leaves, work = SolidPaint.Work()
+        // Earlier operations, including shell parity and cut normals, are already
+        // materialised in the immutable attributes. Never re-quantise them.
+        try tree.bytes.withUnsafeBytes { raw in
+            try tree.visitLeaves(in:affected) { key,index in
+                if index & 4095 == 0 { try Task.checkCancellation() }
+                let value = raw.loadUnaligned(fromByteOffset:tree.attributeStart+index*8,as:UInt64.self)
+                blocks[key >> shift,default:[:]][key & mask] = UInt64(littleEndian:value)
+            }
+        }
+        var dirty = Set<Int>()
+        func store(_ key: Int, _ value: UInt64?) {
+            let block = key >> shift
+            blocks[block,default:[:]][key & mask] = value
+            dirty.insert(block)
+        }
+        let limit = next.partitioned == true ? PartitionedBake.residentLeafLimit : 2_000_000
+        for (edit,shape) in zip(edits,shapes) {
+            var impact = CellImpact(), budget = stats.remainingBudget
+            let colour = (edit.effectiveMaterial ?? .amber).color
+            let rgb = Surface(color:colour,normal:V3(0,1,0)).packed & 0x00ff_ffff
+            work.candidates += shape.candidates
+            try shape.visit(budget:&budget) { coordinate,key,p in
+                let old = blocks[key >> shift]?[key & mask]
+                if edit.operation.isCut {
+                    guard old != nil else { return }
+                    store(key,nil)
+                    stats.removed += 1
+                    count -= 1
+                    impact.include(coordinate)
+                    for axis in 0..<3 { for sign in [-1,1] {
+                        var q = coordinate
+                        q[axis] += sign
+                        guard (0..<side).contains(q[axis]) else { continue }
+                        let k = Grid.morton(q.x,q.y,q.z)
+                        guard let neighbour = blocks[k >> shift]?[k & mask] else { continue }
+                        let normal = -shape.normal(SIMD3<Double>(q) + SIMD3(repeating:0.5))
+                        let bytes = Surface(color:.zero,normal:normal).packed
+                        let channels: UInt64 = 0xffff << 32
+                        store(k, (neighbour & ~channels) | (bytes & channels))
+                    } }
+                } else if edit.operation.isPaint {
+                    guard let old else { return }
+                    let value: UInt64
+                    if let roughness = edit.roughness {
+                        value = (old & ~(UInt64(255) << 24)) | (UInt64(roughness) << 24)
+                    } else { value = (old & ~UInt64(0x00ff_ffff)) | rgb }
+                    if value != old { store(key,value); work.leafWrites += 1 }
+                    impact.include(coordinate,changed:value != old)
+                    stats.painted += 1
+                } else if old == nil {
+                    count += 1
+                    guard count <= limit else { throw StudioError("Edit exceeds the cell limit. Use a smaller brush or larger cells.") }
+                    store(key,Surface(color:colour,normal:shape.normal(p)).packed)
+                    stats.added += 1
+                    impact.include(coordinate)
+                }
+            }
+            stats.remainingBudget = budget
+            stats.impacts.append(impact)
+        }
+        let updated = try stream.replacing(blocks.filter { dirty.contains($0.key) })
+        work.prefixes = dirty
+        let painted = edits.allSatisfy { $0.operation.isPaint }
+        let cached = SolidPaint(recipe:next,tree:try Octree(data:updated.flattened),stats:stats,work:painted ? work : nil)
+        return Self(state:cached,stream:updated,rebuilt:dirty)
     }
 }

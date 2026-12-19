@@ -113,9 +113,10 @@ struct Octree: Sendable {
 
     /// Walk each occupied cell exactly once, carrying the physical attribute
     /// index through chunk boundaries. A validated tree is at most ten levels deep.
-    func visitLeaves(_ visit: (Int, Int) throws -> Void) rethrows {
+    func visitLeaves(in prefixes: Set<Int>? = nil, _ visit: (Int, Int) throws -> Void) rethrows {
         try bytes.withUnsafeBytes { raw in
             func walk(_ node: Int, _ prefix: Int, _ level: Int) throws {
+                if level == 5, let prefixes, !prefixes.contains(prefix) { return }
                 let offset = 128 + node * 8
                 let mask = raw[offset]
                 var index = Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset + 4, as: UInt32.self)))

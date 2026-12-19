@@ -76,3 +76,5 @@ With exclusive GPU access, set `SVO_VIEW_METAL=1` and `SVO_REPLAY_IMAGES` to a n
 cameras. It now saves paired PPM images, suppressing the procedural room on both sides. The separate per-pixel
 checks retain the hit mask, leaf number, colour and projected depth. Inspect the surrounding cells before
 attributing a bright pixel to a material. The shared GPU lock prevented a new comparison at the baseline.
+
+The later run at e06af99 used the original shaders and reader from a231e20. All three CPU and Metal PPM pairs matched byte for byte with 753, 627 and 778 hits respectively. Hit, leaf and colour mismatches were zero over 12,288 aqueduct rays. Maximum projected depth error was 1.193e-7 or less. No Metal-only speck reproduced on those views. The original two pixel coordinates were not recorded, so this does not identify their historical cause. See build/aqueduct-gate1 and build/replay-gate1.log locally. The full four-fixture replay passed 49,152 rays.
