@@ -6,10 +6,11 @@
 #include <iterator>
 #include <list>
 #include <random>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
-// leaves <file.svo>...
+// leaves [--noise] <file.svo>...
 //   Measurement only: the SVOB format is unchanged. Each chunk of a version 1
 //   file is re-encoded in memory with two leaf attribute schemes, both over the
 //   chunk's leaves in their stored (Morton) order:
@@ -146,7 +147,7 @@ std::uint32_t morton_prefix(svo::coord c, int shift) {
     return key;
 }
 
-int measure(const char* path) {
+int measure(const char* path, bool noise) {
     std::ifstream file(path,std::ios::binary);
     const std::vector<std::uint8_t> data{std::istreambuf_iterator<char>(file),{}};
     const svo::tree tree(data);
@@ -154,6 +155,14 @@ int measure(const char* path) {
         entries = word(data,24), leaf_offset = word(data,48), directory = word(data,52);
     std::vector<std::uint64_t> leaves(leaf_count);
     std::memcpy(leaves.data(),data.data()+leaf_offset,8ull*leaf_count);
+    // A deterministic high-entropy material field on the same topology.
+    // Only RGB changes; roughness, normals and final channels remain intact.
+    // mt19937 output is specified, unlike uniform_int_distribution mapping.
+    if (noise) {
+        std::mt19937 colour(20261219);
+        for (auto& leaf:leaves) leaf = (leaf & ~std::uint64_t(0xffffff)) | (colour() & 0xffffff);
+        std::cout << "Seeded RGB field, seed 20261219 (in memory only)\n";
+    }
     std::vector<chunk> chunks;
     for (std::uint32_t e=0;e<entries;++e) {
         const auto at = directory + 24ull*e;
@@ -294,6 +303,8 @@ int measure(const char* path) {
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
-    for (int f=1;f<argc;++f) if (const int status = measure(argv[f])) return status;
+    const bool noise = std::string_view(argv[1]) == "--noise";
+    if (noise && argc < 3) return 2;
+    for (int f=noise ? 2 : 1;f<argc;++f) if (const int status = measure(argv[f],noise)) return status;
     return 0;
 }

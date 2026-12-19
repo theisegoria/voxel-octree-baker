@@ -49,3 +49,4 @@ xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O2 Tests/Runtime/crc.cpp -o "$ou
 "$out/crc" "$out/demo.svo" "$out/crater-stream.svo" "$out/live.svo"
 xcrun clang++ -std=c++20 -Wall -Wextra -Werror -O2 Tests/Runtime/leaves.cpp -o "$out/leaves"
 "$out/leaves" "$out/demo.svo" "$out/crater.svo" "$out/cut.svo"
+"$out/leaves" --noise "$out/cut.svo"

@@ -114,7 +114,15 @@ On one Apple silicon Mac, the C++20 check decoded every chunk and compared all b
 | Crater | 1,752,920 B | 18.5% | 18.8% | 1.94 | 3.40 | 5.28 |
 | Carved cube | 4,774,896 B | 19.7% | 21.0% | 2.51 | 3.88 | 7.77 |
 
-The palette cut simulated 4 MiB cache misses on the carved cube from 74,478 to 8,749. Every compressed variant slowed individual lookups on these scenes. The reader still uses raw attributes. Repeat with a less repetitive material library before choosing a storage format.
+The palette cut simulated 4 MiB cache misses on the carved cube from 74,478 to 8,749. Every compressed variant slowed individual lookups on these scenes. The reader still uses raw attributes. A follow-up with `leaves --noise` uses the same 495,504-leaf carved cube as the stream test. Seed 20261219 replaces only the RGB bytes with an mt19937 field in memory. There were 489,251 distinct attributes. The check compares both decoders and individual lookups against that altered input. One Apple M5 run measured four million random leaf fetches and simulated two million uniform coordinate lookups.
+
+| Scheme | Leaf bytes | 4 MiB misses | 16 MiB misses | 64 MiB misses | ns per fetch |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Raw | 3,964,032 | 74,478 | 8,749 | 8,749 | 4.119 |
+| Palette | 3,964,032 | 74,478 | 8,749 | 8,749 | 3.351 |
+| Runs | 3,964,032 | 74,478 | 8,749 | 8,749 | 3.107 |
+
+Keep raw attributes. Both experiments fell back to raw for all 8,750 chunks, giving exactly the same bytes and misses. The timing spread in this single run therefore provides no evidence of a compression benefit. Highly varied RGB is a stress case. Real game materials can have intermediate repetition.
 
 The version 2 reader now computes the same CRC-32 eight bytes at a time. The C++20 check compared 32,812 slices at all eight alignments with a bitwise implementation, then checked three files and loaded 11,624 live subtrees. On a single 4 MiB buffer the table measured 2.14 GB/s and the bitwise loop 0.154 GB/s. That difference measures checksum computation alone. A complete paged-reader comparison also needs file reads and cache misses.
 
@@ -163,7 +171,7 @@ The two S-11 checks used the same local geometry as the import measurements and 
 
 ## Source and scope
 
-The CLI uses the same `studio.bench` schema 1 implementation in each independent repository. [StudioBench.swift](../Sources/Kit/StudioBench.swift) has SHA-256 `56038f34a992d909c4a6649537c5965c0761642c1e3f64079c0c1d63de462507`. [BenchMeasurements.swift](../Sources/Kit/BenchMeasurements.swift) contains the tool-specific fixture and metric list. Tests cover threshold direction, machine separation, clean-history selection, duplicates, missing and renamed metrics, deterministic reporting and malformed input. Longer validation suites remain separate from these quick runs.
+The CLI uses studio.bench schema 1 with a local two-gate parser. [StudioBench.swift](../Sources/Kit/StudioBench.swift) has SHA-256 `b3002b929226d89726b52f8f69917012f27764db5aae60ce34abb77ce23e0363`. [BenchMeasurements.swift](../Sources/Kit/BenchMeasurements.swift) contains the tool-specific fixture and metric list. Tests cover threshold direction, machine separation, clean-history selection, duplicates, missing and renamed metrics, deterministic reporting and malformed input. Longer validation suites remain separate from these quick runs.
 
 ### Available gates
 
