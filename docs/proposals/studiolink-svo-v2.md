@@ -1,0 +1,7 @@
+# Studio Link support for SVOB 2 and SVOE 2
+
+U3-1 stops at the shared Studio Link 1.0 manifest. The sender descriptors, receiver version maxima and declared asset table all limit svo and svoedits to 1. The inspector and transport tests are pinned too. The current ticket already carries a numeric formatVersion. No ticket schema change is needed.
+
+The [candidate patch](studiolink-svo-v2.patch) is for review in studio-suite only. Raise both maxima to 2 in the next shared revision. Include the declared numeric version in unsupported-version acknowledgements. Keep wire schema 1, presentation authority, sequence order, limits, canonical JSON and CRC coverage unchanged. Check an incoming v2 payload with the stream or log reader before swapping. For an edit log the target remains the original unedited canonical v1 snapshot, even when the display uses v2. Reject a mismatched base or expected sequence and preserve the last good generation.
+
+Run script/check_svo_link.py on the current pin to check v1 payload bytes, the C99 inspection host and refusal of both v2 files before publication. After updating and re-pinning all shared copies together, run it with --expect-v2 to exercise ordered delivery of all four payloads. Also build the new receiver with only the v1 maxima restored and verify rejection names formatVersion 2. The old receiver reports a generic version error and cannot retrospectively provide the number. Never relabel or flatten a v2 file in the sender.

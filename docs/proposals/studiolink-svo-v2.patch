@@ -1,0 +1,35 @@
+--- a/Sources/Kit/StudioLink.swift
++++ b/Sources/Kit/StudioLink.swift
+@@ -54,4 +54,4 @@
+         "terrain_scatter": .init("terrain-studio",1,"SLB1"),
+-        "svo": .init("svo-bake",1,"SVOB"),
+-        "svoedits": .init("svo-bake",1,"SVOE"),
++        "svo": .init("svo-bake",2,"SVOB"),
++        "svoedits": .init("svo-bake",2,"SVOE"),
+         "facetrack": .init("face-animation",3,"FTRK"),
+--- a/Runtime/studiolink.h
++++ b/Runtime/studiolink.h
+@@ -155,4 +155,4 @@
+     SL_MATCH("terrain_scatter","terrain-studio",1);
+-    SL_MATCH("svo","svo-bake",1);
+-    SL_MATCH("svoedits","svo-bake",1);
++    SL_MATCH("svo","svo-bake",2);
++    SL_MATCH("svoedits","svo-bake",2);
+     SL_MATCH("facetrack","face-animation",3);
+@@ -292,4 +292,7 @@
+             return sl_reject(l,"invalid ticket or authority");
+-        if (!out->formatVersion || out->formatVersion>sl_version_max(out))
+-            return sl_reject(l,"unsupported formatVersion or asset kind");
++        if (!out->formatVersion || out->formatVersion>sl_version_max(out)) {
++            char reason[80];
++            snprintf(reason,sizeof(reason),"unsupported formatVersion %u or asset kind",(unsigned)out->formatVersion);
++            return sl_reject(l,reason);
++        }
+         fd=sl_regular(l->dir,out->path,1073741824);
+--- a/docs/STUDIOLINK.md
++++ b/docs/STUDIOLINK.md
+@@ -27,3 +27,3 @@
+ | terrain-studio | terrain_scatter 1 | presentation |
+-| svo-bake | svo 1, svoedits 1 | presentation |
++| svo-bake | svo 1–2, svoedits 1–2 | presentation |
+ | face-animation | facetrack 1–3, facestyle 1–3 | presentation |
