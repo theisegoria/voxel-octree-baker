@@ -98,3 +98,16 @@ private func observation(_ value: Double, day: Int = 1, machine: String = "one",
     let painted = try Engine.grid(p,preview:false)
     #expect(StudioBench.cellMismatch(filled,painted) == filled.cells.count)
 }
+
+@Test func benchmarkOnlyParsesRunnableGates() {
+    for gate in ["long","unknown"] {
+        do {
+            _ = try StudioBench.run(["--gate",gate])
+            Issue.record("Accepted an unsupported gate")
+        } catch let error as StudioError {
+            #expect(error.message == StudioBench.usage)
+        } catch {
+            Issue.record("Unexpected error: \(error)")
+        }
+    }
+}

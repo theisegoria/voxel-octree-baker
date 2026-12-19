@@ -164,3 +164,7 @@ The two S-11 checks used the same local geometry as the import measurements and 
 ## Source and scope
 
 The CLI uses the same `studio.bench` schema 1 implementation in each independent repository. [StudioBench.swift](../Sources/Kit/StudioBench.swift) has SHA-256 `56038f34a992d909c4a6649537c5965c0761642c1e3f64079c0c1d63de462507`. [BenchMeasurements.swift](../Sources/Kit/BenchMeasurements.swift) contains the tool-specific fixture and metric list. Tests cover threshold direction, machine separation, clean-history selection, duplicates, missing and renamed metrics, deterministic reporting and malformed input. Longer validation suites remain separate from these quick runs.
+
+### Available gates
+
+Only CPU and GPU are accepted. The standalone app and CLI ship without the SwiftPM history test target or a C++ test compiler. Running a build from the caller's working directory would execute an unrelated package outside a checkout. The parser therefore rejects `long` like any other unsupported gate. The opt-in `STUDIO_HISTORY_LONG=1 swift test -c release --filter projectHistoryReplay` and the [paged reader study](Engine.md#multi-subtree-cache) remain separate developer checks. Neither is included in a CPU timing.
