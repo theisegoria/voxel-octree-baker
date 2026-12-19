@@ -92,3 +92,10 @@ if "$cli" bake Examples/Cube.obj --solid --cell-cm 0.625 --out "$out/large.svo" 
 (cd "$out"; shasum -a 256 *.svo *.svoedits) > "$run/hashes.log"
 xcrun clang++ -std=c++23 -O2 -Wall -Wextra -Werror Tests/Runtime/solid.cpp -o "$out/solid"
 "$out/solid" "$out/direct.svo" "$out/capsule.svo" "$out/plain.svo" "$out/paint.svo" | tee "$run/portable.log"
+
+# An independent trilinear reference for the distance-brick cavity.
+xcrun clang++ -std=c++23 -O2 -Wall -Wextra -Werror Tests/Runtime/brick.cpp -o "$out/brick-check"
+"$out/brick-check" --write-brick "$out/octahedron.i16"
+"$cli" bake Examples/Cube.obj --solid --cell-cm 2 --brick "$out/octahedron.i16" \
+    --edit cut-brick,0.5,0.5,0.5,0.2 --out "$out/cavity.svo"
+"$out/brick-check" "$out/cavity.svo" | tee "$run/brick-rays.log"
