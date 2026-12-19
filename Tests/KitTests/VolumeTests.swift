@@ -59,10 +59,10 @@ private struct BundleField {
     }
 
     /// Trilinear field in metres at a world position, clamped to the lattice in X, Z and below.
-    func value(_ world: SIMD3<Double>) -> Double {
+    func value(_ world: SIMD3<Double>, minimumY: Double = 0) -> Double {
         let last = Double(width-1)/cellM
-        let p = SIMD3(min(last,max(0,world.x/cellM)),max(0,world.y/cellM),min(last,max(0,world.z/cellM)))
-        let x0 = min(Int(last)-1,Int(p.x)), y0 = Int(p.y), z0 = min(Int(last)-1,Int(p.z))
+        let p = SIMD3(min(last,max(0,world.x/cellM)),max(minimumY,world.y/cellM),min(last,max(0,world.z/cellM)))
+        let x0 = min(Int(last)-1,Int(p.x)), y0 = Int(floor(p.y)), z0 = min(Int(last)-1,Int(p.z))
         let t = p-SIMD3(Double(x0),Double(y0),Double(z0))
         var sum = 0.0
         for k in 0..<8 {
@@ -553,4 +553,60 @@ private func ballProject() throws -> Project {
     let project = try Project.read(Data(contentsOf:URL(fileURLWithPath:path("cut.svoproject"))))
     #expect(project.isVolume && project.solid != true && project.edits?.count == 3)
     #expect(try Engine.preview(project,mode:4,time:0).octree == direct)
+}
+
+
+@Test func distanceBricksBelowZeroAreExplicitAndMatchBothReferences() throws {
+    // Hollow is an exporter-authored fixture and already includes [1,-1,1].
+    // Keep the old crop as the default; opting in extends the base ground too.
+    let reference = try BundleField(hollow)
+    var project = try Engine.importing(hollow,into:Project(),distanceBricks:true)
+    for cm in [100.0,50.0] {
+        project["cell"] = cm
+        let legacy = try VolumeField(project).encode()
+        #expect(try legacy == VolumeField(project,belowZero:false).encode())
+        let field = try VolumeField(project,belowZero:true)
+        let bytes = try field.encode()
+        let tree = try Octree(data:bytes)
+        #expect(field.minimumY == -8 && tree.origin == V3(-1,-17,-1))
+        #expect(bytes != legacy)
+        #expect(try field.encode() == bytes)
+        var partitioned = Data()
+        _ = try field.partitioned(spools:nil,leafLimit:nil,dry:false) { partitioned.append($0) }
+        #expect(partitioned == bytes)
+        var extra = 0, missing = 0, expectedCount = 0, below = 0
+        for z in 0..<field.voxels.z { for y in 0..<field.voxels.y { for x in 0..<field.voxels.x {
+            let world = centre(tree,x,y,z)
+            let expected = reference.value(world,minimumY:-8) <= 0
+            let actual = tree.attribute(Grid.morton(x,y,z)) != nil
+            if expected { expectedCount += 1 }
+            if actual && world.y < 0 { below += 1 }
+            if actual && !expected { extra += 1 }
+            if expected && !actual { missing += 1 }
+        } } }
+        #expect(extra == 0 && missing == 0 && expectedCount == tree.leaves && below > 0)
+        let comparison = try field.comparison()
+        #expect(comparison["extra_cells"] as? Int == 0)
+        #expect(comparison["missing_cells"] as? Int == 0)
+    }
+}
+
+@Test func belowZeroCLIKeepsDefaultBytesAndRefusesRecipePersistence() throws {
+    let work = try scratch()
+    defer { try? FileManager.default.removeItem(at:work) }
+    let flags = [hollow.path,"--sdf","--sdf-below-zero","--cell-cm","100"]
+    let out = work.appendingPathComponent("extended.svo")
+    _ = try Engine.run(["bake"]+flags+["--out",out.path])
+    let bytes = try Data(contentsOf:out)
+    let mapped = work.appendingPathComponent("mapped.svo")
+    _ = try Engine.run(["bake"]+flags+["--partitioned","--out",mapped.path])
+    #expect(try Data(contentsOf:mapped) == bytes)
+    _ = try Engine.run(["stream"]+flags+["--out",mapped.path])
+    #expect(try StreamedOctree(data:Data(contentsOf:mapped)).flattened == bytes)
+    #expect(throws:StudioError.self) {
+        try Engine.run(["recipe"]+flags+["--out",work.appendingPathComponent("new.svoproject").path])
+    }
+    let p = try Engine.importing(hollow,into:Project(),distanceBricks:true)
+    let hash = SHA256.hash(data:try VolumeField(p).encode()).map { String(format:"%02x",$0) }.joined()
+    #expect(hash == "b95228e58e31dd60ca0ce00d4b8e035bd4052ead4f5801a9958657fa5dc1a606")
 }

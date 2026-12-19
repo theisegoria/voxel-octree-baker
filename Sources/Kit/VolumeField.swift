@@ -98,6 +98,8 @@ struct VolumeField {
     let sub: Int
     /// Lattice node counts. X and Z cover the map. Y ends one layer above the last solid node.
     let nodes: I
+    /// World lattice Y of the first stored row. Zero preserves legacy bakes.
+    let minimumY: Int
     let brickCount, denseCount: Int
     private let codes: [Int16]
     private let slots: [UInt8]
@@ -107,10 +109,10 @@ struct VolumeField {
 
     var voxels: I { nodes &* sub }
     var cell: Float { Float(source.cellM/Double(sub)) }
-    var origin: V3 { V3(repeating:Float(-source.cellM/2)) }
+    var origin: V3 { V3(Float(-source.cellM/2), Float((Double(minimumY)-0.5)*source.cellM), Float(-source.cellM/2)) }
 
     /// A partitioned bake samples one block at a time, so only the lattice and the axes bound it.
-    init(_ project: Project, partitioned: Bool = false) throws {
+    init(_ project: Project, partitioned: Bool = false, belowZero: Bool = false) throws {
         guard let source = project.volume else { throw StudioError("A Terrain 1.3 bundle with distance bricks is required.") }
         try VolumeSource.validateCuts(project.edits ?? [])
         let c = source.cellM, sizes = Self.cellSizes(c)
@@ -142,12 +144,13 @@ struct VolumeField {
                 top = max(top,Int(floor(h/c))+1)
             }
         }
+        var minimumY = 0
         var dense = 0, prior: I?, lookup = [I:StudioLink.VolumeAssets.Index.Brick]()
         for brick in index.bricks {
             let key = brick.index
             if let p = prior { guard (p.z,p.y,p.x) < (key.z,key.y,key.x) else { throw invalid } }
             prior = key
-            guard (0...2).allSatisfy({ abs(key[$0]) <= 4096 }) else { throw invalid }
+            guard (0...2).allSatisfy({ (-4096...4096).contains(key[$0]) }) else { throw invalid }
             if let first = brick.firstSample {
                 guard first == dense*512, brick.constant == nil, brick.material == nil else { throw invalid }
                 dense += 1
@@ -155,11 +158,14 @@ struct VolumeField {
                 guard let value = brick.constant, abs(Int(value)) == Self.band, brick.material != nil else { throw invalid }
             }
             lookup[key] = brick
-            // Bricks below the base plane are outside the baked range.
+            // Negative-Y extent is opt-in to preserve existing fixture bytes.
+            if belowZero, key.x >= 0, key.z >= 0, key.x*8 < n, key.z*8 < n {
+                minimumY = min(minimumY,key.y*8)
+            }
             if key.y >= 0 { top = max(top,key.y*8+7) }
         }
         guard source.sdf.count == dense*1024, source.material.count == dense*512 else { throw invalid }
-        let ny = top+2
+        let ny = top+2-minimumY
         guard n*n*ny <= Self.nodeBudget, partitioned || n*n*ny*sub*sub*sub <= Self.voxelBudget, n*sub <= 1024, ny*sub <= 1024 else {
             throw StudioError("The distance field exceeds the 1024-cell axis or 64-million-sample budget. Increase cell size.")
         }
@@ -168,14 +174,14 @@ struct VolumeField {
             if z%16 == 0 { try Task.checkCancellation() }
             for x in 0..<n {
                 let h = ground[z*n+x]
-                for y in 0..<ny { codes[x+n*(y+ny*z)] = Self.code(Double(y)-h/c) }
+                for y in 0..<ny { codes[x+n*(y+ny*z)] = Self.code(Double(y+minimumY)-h/c) }
             }
         }
         for brick in index.bricks {
             try Task.checkCancellation()
             let base = brick.index &* 8
             for local in 0..<512 {
-                let p = base &+ I(local & 7,(local>>3) & 7,local>>6)
+                let p = base &+ I(local & 7,((local>>3) & 7)-minimumY,local>>6)
                 guard (0..<n).contains(p.x), (0..<ny).contains(p.y), (0..<n).contains(p.z) else { continue }
                 let at = p.x+n*(p.y+ny*p.z)
                 if let first = brick.firstSample {
@@ -193,6 +199,7 @@ struct VolumeField {
         self.source = source
         self.sub = sub
         self.nodes = I(n,ny,n)
+        self.minimumY = minimumY
         self.codes = codes
         self.slots = slots
         self.ground = ground
@@ -418,7 +425,8 @@ struct VolumeField {
 
     /// One node straight from the bundle members: a dense sample, a constant
     /// brick or the unedited ground. It never touches the baked lattice.
-    private func stored(_ p: I) -> (code: Int, slot: UInt8) {
+    private func stored(_ local: I) -> (code: Int, slot: UInt8) {
+        let p = local &+ I(0,minimumY,0)
         if let brick = lookup[I(p.x>>3,p.y>>3,p.z>>3)] {
             if let first = brick.firstSample {
                 let i = first+(p.x & 7)+8*(p.y & 7)+64*(p.z & 7)

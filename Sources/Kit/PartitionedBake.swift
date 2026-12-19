@@ -53,7 +53,7 @@ enum PartitionedBake {
     }
 
     /// `faces` collects the triangle lists of a refinement index. It needs a CPU surface bake.
-    private static func bake(_ project: Project, spools: URL?, leafLimit: Int?, dry: Bool = false,
+    private static func bake(_ project: Project, spools: URL?, leafLimit: Int?, dry: Bool = false, belowZero: Bool = false,
                              faces: RefinedScene.Builder? = nil, collecting: RemovalCollector? = nil,
                              emit: (Data) throws -> Void) throws -> PartitionedReport {
         try check(project)
@@ -64,7 +64,7 @@ enum PartitionedBake {
             throw StudioError("Terrain columns use the CPU. Turn off Metal surface bake.")
         }
         if project.isVolume {
-            return try VolumeField(project, partitioned: true).partitioned(spools: spools, leafLimit: leafLimit, dry: dry, emit: emit)
+            return try VolumeField(project, partitioned:true, belowZero:belowZero).partitioned(spools: spools, leafLimit: leafLimit, dry: dry, emit: emit)
         }
         if project.isTerrain {
             return try TerrainColumns(project, leafLimit: .max).partitioned(spools: spools, leafLimit: leafLimit, dry: dry, emit: emit)
@@ -105,7 +105,7 @@ enum PartitionedBake {
     /// Stream the snapshot to `url`. The finished file is validated through a
     /// read-only mapping before it replaces the destination.
     @discardableResult
-    static func write(_ project: Project, to url: URL, exclusive: Bool = false,
+    static func write(_ project: Project, to url: URL, exclusive: Bool = false, belowZero: Bool = false,
                       faces: RefinedScene.Builder? = nil) throws -> PartitionedReport {
         try check(project)
         let folder = url.deletingLastPathComponent()
@@ -124,7 +124,7 @@ enum PartitionedBake {
         let report: PartitionedReport
         do {
             defer { try? handle.close() }
-            report = try bake(project, spools: folder.appendingPathComponent(stem), leafLimit: nil, faces: faces) { block in
+            report = try bake(project, spools: folder.appendingPathComponent(stem), leafLimit: nil, belowZero:belowZero, faces: faces) { block in
                 pending.append(block)
                 if pending.count >= 1 << 20 {
                     try autoreleasepool { try handle.write(contentsOf: pending) }

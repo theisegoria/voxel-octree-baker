@@ -29,6 +29,7 @@ public enum Engine {
       columns from a .terrain height map. Digs and placement use the original sample coordinates.
       Terrain 1.0–1.2 uses height columns and repeatable digs. Terrain 1.3 uses its combined cave mesh.
       svo-bake bake <caves.terrain> --sdf [--cell-cm N] --out caves.svo
+      Add --sdf-below-zero to bake, stream or compare with --sdf to include signed Y brick rows.
       With --sdf, bake, recipe, compare and stream read the Terrain 1.3 distance bricks directly
       as a solid volume. The cell size is the volume cell divided by 1, 2, 4 or 8, up to 100 cm.
       Repeat --edit cut,x,y,z,r or --edit cut-box,x,y,z,halfExtent in world metres.
@@ -350,7 +351,13 @@ public enum Engine {
             }
             return list
         }
+        let belowZero = arguments.contains("--sdf-below-zero")
         func applyGridOptions(_ project: inout Project) throws {
+            if belowZero {
+                guard arguments.contains("--sdf"), project.isVolume, ["bake","stream","compare"].contains(command) else {
+                    throw StudioError("Use --sdf-below-zero with --sdf on bake, compare or stream. Recipes keep the zero-plane crop.")
+                }
+            }
             let parity = arguments.contains("--shell-parity"), union = arguments.contains("--shell-union")
             if parity || union {
                 guard parity != union else { throw StudioError("Choose one solid fill rule.") }
@@ -707,14 +714,14 @@ public enum Engine {
                 project = try load(url)
             }
             try validateFlags(after:arguments.count > 1 && !arguments[1].hasPrefix("--") ? 2 : 1,
-                              values:["--cell-cm","--width","--edit","--brick","--dig","--excavate","--region","--scale","--view"],switches:["--fit","--json","--solid","--shell-parity","--shell-union","--gpu","--cpu","--refine","--partitioned","--sdf"])
+                              values:["--cell-cm","--width","--edit","--brick","--dig","--excavate","--region","--scale","--view"],switches:["--fit","--json","--solid","--shell-parity","--shell-union","--gpu","--cpu","--refine","--partitioned","--sdf","--sdf-below-zero"])
             try applyGridOptions(&project)
             let refine = arguments.contains("--refine")
             if refine && project.isTerrain { throw StudioError("Use a triangle mesh for refinement, not terrain columns.") }
             let views = try arguments.indices.filter { arguments[$0] == "--view" }.flatMap { try ComparisonView.parse(arguments[$0+1]) }
             if !views.isEmpty && project.isTerrain { throw StudioError("Views apply to triangle meshes. Terrain comparison walks the whole tree.") }
             let split = project.partitioned == true
-            if project.isVolume { return try format(VolumeField(project,partitioned:split).comparison(partitioned:split)) }
+            if project.isVolume { return try format(VolumeField(project,partitioned:split,belowZero:belowZero).comparison(partitioned:split)) }
             if project.isTerrain {
                 return try format(TerrainColumns(project,leafLimit:split ? .max : 8_000_000).comparison(partitioned:split))
             }
@@ -727,11 +734,18 @@ public enum Engine {
                 let input = URL(fileURLWithPath: arguments[1])
                 project = try load(input)
             }
-            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--brick","--dig","--excavate","--region","--scale"],switches:["--fit","--solid","--shell-parity","--shell-union","--gpu","--cpu","--partitioned","--sdf"])
+            try validateFlags(after:command == "demo" ? 1 : 2,values:["--out","--cell-cm","--edit","--brick","--dig","--excavate","--region","--scale"],switches:["--fit","--solid","--shell-parity","--shell-union","--gpu","--cpu","--partitioned","--sdf","--sdf-below-zero"])
             try applyGridOptions(&project)
             let out = try destination()
             let url = URL(fileURLWithPath: out)
-            if command != "demo" && arguments[1].lowercased().hasSuffix(".svobake") {
+            if belowZero {
+                if project.partitioned == true {
+                    try PartitionedBake.write(project,to:url,belowZero:true)
+                } else {
+                    let tree = try Octree(data:VolumeField(project,belowZero:true).encode())
+                    try tree.bytes.write(to:url,options:.atomic)
+                }
+            } else if command != "demo" && arguments[1].lowercased().hasSuffix(".svobake") {
                 let expected = command == "recipe" ? Studio.projectExtension : "svo"
                 guard url.pathExtension.lowercased() == expected else {
                     throw StudioError("Use a new .\(expected) destination.")
@@ -759,7 +773,7 @@ public enum Engine {
             return out
         case "stream":
             try validateFlags(after:2,values:["--out","--previous","--cell-cm","--edit","--brick","--dig","--excavate","--region","--scale"],
-                              switches:["--fit","--solid","--shell-parity","--shell-union","--gpu","--cpu","--partitioned","--json","--sdf","--incremental","--full-rebuild"])
+                              switches:["--fit","--solid","--shell-parity","--shell-union","--gpu","--cpu","--partitioned","--json","--sdf","--sdf-below-zero","--incremental","--full-rebuild"])
             var project = try load(URL(fileURLWithPath:arguments[1]))
             try applyGridOptions(&project)
             let out = try value("--out")
@@ -769,7 +783,19 @@ public enum Engine {
             }
             let previous = arguments.contains("--previous") ? try Data(contentsOf:URL(fileURLWithPath:value("--previous"))) : nil
             let stream: StreamedOctree
-            if arguments.contains("--incremental") {
+            if belowZero {
+                guard !arguments.contains("--incremental") else { throw StudioError("Terrain volumes need a full stream rebuild.") }
+                let split = project.partitioned == true
+                let field = try VolumeField(project,partitioned:split,belowZero:true)
+                let tree: Octree
+                if split {
+                    tree = try MappedBake.emitted {
+                        try field.partitioned(spools:$0,leafLimit:PartitionedBake.residentLeafLimit,dry:false,emit:$1)
+                    }.0
+                } else { tree = try Octree(data:field.encode()) }
+                let before = try previous.map { try StreamedOctree(data:$0) }
+                stream = try StreamedOctree(data:StreamedOctree.encode(tree,solid:false,materials:[],previous:before))
+            } else if arguments.contains("--incremental") {
                 let changes = try parsedEdits()
                 guard let previous, !changes.isEmpty, !arguments.contains("--full-rebuild") else {
                     throw StudioError("Use --incremental with --previous and new --edit operations, or choose --full-rebuild.")
