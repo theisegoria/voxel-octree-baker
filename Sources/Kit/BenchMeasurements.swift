@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 
 extension StudioBench {
     // Compiled into the standalone tool so bench does not depend on the checkout.
@@ -82,6 +83,18 @@ extension StudioBench {
         rows.append(BenchMetric("voxel.aqueduct.chunks",Double(octree.chunks),"chunks"))
         if gate == "gpu" {
             let cpu = try Engine.grid(Project(),preview:false)
+            guard let queue = MTLCreateSystemDefaultDevice()?.makeCommandQueue() else {
+                throw StudioError("Metal is required for the GPU gate.")
+            }
+            let cache = try ViewerUpload(queue:queue)
+            let base = try SolidPublication(editCube())
+            _ = try cache.upload(base)
+            let cut = try base.appending([VolumeEdit(operation:.cut,center:SIMD3(0.5,0.5,-0.8),radius:1)])
+            let uploadStart = DispatchTime.now().uptimeNanoseconds
+            _ = try cache.upload(cut)
+            rows.append(BenchMetric("voxel.solidcube.edit.upload.ms",elapsed(uploadStart),"ms"))
+            rows.append(BenchMetric("voxel.solidcube.edit.upload.bytes",Double(cache.payloadBytes),"bytes"))
+            rows.append(BenchMetric("voxel.solidcube.edit.upload.control_bytes",Double(cache.controlBytes),"bytes"))
             rows.append(BenchMetric("voxel.aqueduct.gpu_parity.cell_mismatch",
                                     Double(cellMismatch(grid,cpu)),"cells",threshold:0))
         }

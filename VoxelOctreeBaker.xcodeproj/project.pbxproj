@@ -67,6 +67,7 @@
 		7B51F1907AE3861E4B46F0B3 /* TerrainColumns.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43348133A0BF21DB4A372E3C /* TerrainColumns.swift */; };
 		7C591C84D726231D6C9541D9 /* TerrainExcavationSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81E482A61B71B524BBC9C924 /* TerrainExcavationSheet.swift */; };
 		7F4C7E64EE81AE9A9854307A /* ViewerMeasurement.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51311FD7154F00F359766609 /* ViewerMeasurement.swift */; };
+		55D69FD68F7B763C99A76775 /* ViewerUpload.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90FA239D6ACCC8D64F03F97D /* ViewerUpload.swift */; };
 		7FA5A05A3FC12F8DF7CA5E74 /* TerrainExcavationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDA8BFDAE5EB8556BCCD8EB2 /* TerrainExcavationTests.swift */; };
 		801B749061A4C3E202861294 /* ScanImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34509C169926BD3364F483E4 /* ScanImportTests.swift */; };
 		80DEE2C51A18D0EF13B39A7F /* RemovedCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14FA9DB30101A9C201D6E530 /* RemovedCells.swift */; };
@@ -332,6 +333,7 @@
 		501E23FEA889412410F86939 /* Benchmarks.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = Benchmarks.md; sourceTree = "<group>"; };
 		50CAF023E9DC8704DA4CC490 /* PaletteGLTF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaletteGLTF.swift; sourceTree = "<group>"; };
 		51311FD7154F00F359766609 /* ViewerMeasurement.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerMeasurement.swift; sourceTree = "<group>"; };
+		90FA239D6ACCC8D64F03F97D /* ViewerUpload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewerUpload.swift; sourceTree = "<group>"; };
 		51FEE6F454AB0CEC3399BEB5 /* VoxelOctreeBaker.icon */ = {isa = PBXFileReference; path = VoxelOctreeBaker.icon; sourceTree = "<group>"; };
 		53DF72AE95F4F4A7F7CE86C3 /* HistoryTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTimeline.swift; sourceTree = "<group>"; };
 		54F87C01F072CCE8B916476E /* ReplayMetal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplayMetal.swift; sourceTree = "<group>"; };
@@ -914,6 +916,7 @@
 				1884397B211D8E03A8349C04 /* ViewComparison.swift */,
 				09A499CB60EEFCBC3CEDC9C0 /* ViewerComparison.swift */,
 				51311FD7154F00F359766609 /* ViewerMeasurement.swift */,
+				90FA239D6ACCC8D64F03F97D /* ViewerUpload.swift */,
 				D142B641E6A4C74B82F04201 /* VolumeCuts.swift */,
 				DB5929E243C0F33CEAE144BC /* VolumeField.swift */,
 				D0EFC0ABF56D34C0EA8AC1A3 /* VoxelIrradiance.swift */,
@@ -1297,6 +1300,7 @@
 				F902B4849D3DE4CB0EAF5726 /* ViewComparison.swift in Sources */,
 				88F3210A1F9D49F9B3C3F651 /* ViewerComparison.swift in Sources */,
 				7F4C7E64EE81AE9A9854307A /* ViewerMeasurement.swift in Sources */,
+				55D69FD68F7B763C99A76775 /* ViewerUpload.swift in Sources */,
 				F29AC58346366BBFD97F1668 /* VolumeCuts.swift in Sources */,
 				EC9E834B6780499B90F68B38 /* VolumeField.swift in Sources */,
 				B900DD32E9AFDF91699BA3CC /* VoxelIrradiance.swift in Sources */,

@@ -215,7 +215,7 @@ struct Editor: View {
                             let size = geometry.size
                             let texture = quality.textureSize(width: size.width, height: size.height,
                                                               displayScale: displayScale, lowPower: lowPower)
-                            RayViewport(tree: tree, revision: revision, lens: lens, mode: mode,
+                            RayViewport(tree: tree, publication: preview.publication, revision: revision, lens: lens, mode: mode,
                                         texture: texture, pick: measure.pending, instrument: measure) { rendererFailure = $0 }
                                 .contentShape(Rectangle())
                                 .simultaneousGesture(SpatialTapGesture().onEnded { event in
@@ -418,6 +418,7 @@ struct Editor: View {
 
 private struct RayViewport: NSViewRepresentable {
     let tree: Data
+    let publication: SolidPublication?
     let revision: Int
     let lens: ViewerLens
     let mode: Int
@@ -446,10 +447,7 @@ private struct RayViewport: NSViewRepresentable {
         let size = CGSize(width: texture.x, height: texture.y)
         if view.drawableSize != size { view.drawableSize = size }
         if revision != renderer.revision, let gpu = view.device {
-            renderer.mapping = tree.withUnsafeBytes { bytes in
-                guard let address = bytes.baseAddress else { return nil }
-                return gpu.makeBuffer(bytes:address,length:bytes.count,options:.storageModeShared)
-            }
+            renderer.update(tree, publication:publication, device:gpu)
             renderer.revision = revision
             if renderer.mapping == nil { Task { @MainActor in onError("Unable to allocate the octree buffer.") } }
         }
@@ -465,6 +463,25 @@ private struct RayViewport: NSViewRepresentable {
     var lens = ViewerLens(yaw: Studio.yaw, pitch: Studio.pitch, zoom: 1)
     var mode = 0
     var mapping: MTLBuffer?
+    private var chunks: ViewerUpload?
+
+    func update(_ tree: Data, publication: SolidPublication?, device: MTLDevice) {
+        if let publication, let queue {
+            do {
+                let cache = try chunks ?? ViewerUpload(queue:queue)
+                mapping = try cache.upload(publication)
+                chunks = cache
+                return
+            } catch {
+                // A full mapping also works on devices without the relocation kernel.
+            }
+        }
+        chunks = nil
+        mapping = tree.withUnsafeBytes { bytes in
+            guard let address = bytes.baseAddress else { return nil }
+            return device.makeBuffer(bytes:address,length:bytes.count,options:.storageModeShared)
+        }
+    }
     private var sampler: SurfaceSampler?
     private var queue: MTLCommandQueue?
     private var pipeline: MTLComputePipelineState?

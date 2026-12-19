@@ -178,6 +178,9 @@ The following metric names use schema 1. The edit fixture is the one-metre cube 
 | `voxel.aqueduct.gpu_parity.cell_mismatch` (occupancy or packed attribute, limit 0) | gpu | U1-3 |
 | `voxel.solidcube.edit.sphere_0_5m.ms`, `voxel.solidcube.edit.sphere_1m.ms`, `voxel.solidcube.edit.sphere_2m.ms` | cpu | U1-3 |
 | `voxel.solidcube.edit.chunks_rewritten`, `voxel.solidcube.edit.chunks_total` | cpu | U1-3 |
+| `voxel.solidcube.edit.upload.bytes`, `voxel.solidcube.edit.upload.control_bytes`, `voxel.solidcube.edit.upload.ms` | gpu | U2-2 |
+
+For the same 1 m cut the GPU gate records uploaded payload, separate header and relocation metadata, and time through GPU completion. The initial upload and pipeline creation are excluded. The host still edits on the CPU.
 
 ## Verification
 

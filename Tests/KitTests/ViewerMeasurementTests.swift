@@ -103,7 +103,7 @@ import Testing
         let mapping: MTLBuffer
         let probe: ViewerProbe
 
-        init(_ tree: Octree) throws {
+        init(_ tree: Octree, uploaded: MTLBuffer? = nil) throws {
             let gpu = try #require(MTLCreateSystemDefaultDevice())
             device = gpu
             queue = try #require(gpu.makeCommandQueue())
@@ -111,7 +111,7 @@ import Testing
             let source = try String(contentsOf: root.appendingPathComponent("App/Scene.metal"), encoding: .utf8)
                 .replacingOccurrences(of: "#include \"../Runtime/svo_cast.metal\"", with: traversal)
             library = try gpu.makeLibrary(source: source + "\n" + direct, options: nil)
-            mapping = try tree.bytes.withUnsafeBytes { bytes in
+            mapping = try uploaded ?? tree.bytes.withUnsafeBytes { bytes in
                 try #require(gpu.makeBuffer(bytes: bytes.baseAddress!, length: bytes.count, options: .storageModeShared))
             }
             probe = try ViewerProbe(tree.bytes)
@@ -433,6 +433,31 @@ import Testing
             #expect(differentPixels == 0)
             #expect(reliefChanges > hits / 2)
             if i == 0 { #expect(rear == 0) }
+        }
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Requires Metal"))
+    func incrementalMetalUploadMatchesCanonicalPixelsAndPicks() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let cache = try ViewerUpload(queue:#require(device.makeCommandQueue()))
+        var current = try SolidPublication(StudioBench.editCube())
+        _ = try cache.upload(current)
+        let size = SIMD2(64,64), lens = ViewerLens(yaw:0.37,pitch:0.76,zoom:1.33)
+        for op in ["cut-box,0.5,0.5,0.5,0.2","add-box,0.5,0.5,0.5,0.2,amber","roughness,0.2,0.2,0.01,0.05,37"] {
+            current = try current.appending([VolumeEdit.parse(op)])
+            let mapping = try cache.upload(current)
+            let expected = current.stream.entries.filter { $0.level == 0 || $0.version == current.generation }
+                .reduce(0) { $0+$1.byteCount }
+            #expect(cache.payloadBytes == expected)
+            #expect(cache.reused > 0)
+            let tree = current.state.tree
+            #expect(Data(bytes:mapping.contents(),count:mapping.length) == tree.bytes.prefix(mapping.length))
+            let a = try Renderer(tree,uploaded:mapping), b = try Renderer(tree)
+            let left = try a.samples(4096,lens:lens,size:size)
+            let right = try b.samples(4096,lens:lens,size:size)
+            #expect(left == right)
+            #expect(try a.pixels(size,lens:lens,mode:0) == b.pixels(size,lens:lens,mode:0))
+            print("Upload \(op) payload \(cache.payloadBytes) control \(cache.controlBytes) reused \(cache.reused)")
         }
     }
 }
