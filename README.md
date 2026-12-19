@@ -182,6 +182,18 @@ The following metric names use schema 1. The edit fixture is the one-metre cube 
 
 For the same 1 m cut the GPU gate records uploaded payload, separate header and relocation metadata, and time through GPU completion. The initial upload and pipeline creation are excluded. The host still edits on the CPU.
 
+## Feature status
+
+| Capability | Checked behaviour |
+| --- | --- |
+| Solid publications | The Mac preview and StudioKit reuse an exact recipe prefix. The CLI supports `--incremental` with a verified `--previous` base and a `--full-rebuild` reference. Ordered edits and both log versions matched the reference on the cube. The extended 30-scene test is pending. |
+| Metal uploads | Cut, restore and paint matched the full mapping, pixel colours, depth and picks offscreen. One box cut reused 8,289 ranges, wrote 321,744 payload bytes and used 265,376 control bytes. |
+| Brick brushes | All 100,000 seeded rays hit the octahedral cavity wall within a voxel diagonal. |
+| Edit cost | [Three CPU timings](docs/SVO_FORMAT.md#edit-timings) include file publication. Metal edit voxelisation is unavailable. |
+| Studio Link | The pinned v1 sender and C99 inspection host passed. Both v2 file types are refused pending the [suite change](docs/proposals/studiolink-svo-v2.md). |
+| Signed terrain rows | Add `--sdf-below-zero` with `--sdf` on bake, stream or compare. Two independent checks on Hollow at 100 and 50 cm matched. Default files at 100 and 25 cm retained their hashes. |
+| Direct terrain backend | CPU only. The [Hollow measurements](docs/Engine.md#direct-distance-bricks) distinguish baking from display. |
+
 ## Verification
 
 Run `swift test` for package checks. Run `./script/verify_xcode.sh` to test all three shared schemes and compare the standalone and embedded commands. On a Mac with a graphical login, `./script/test.sh` also builds the application, checks sample reproducibility and export, opens the sample in a dedicated instance and waits for a completed offscreen Metal frame and verified test process exit. Use a new output path for each export.
