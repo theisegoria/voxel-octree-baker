@@ -1,6 +1,68 @@
 import Foundation
 
 extension StudioBench {
+    // Compiled into the standalone tool so bench does not depend on the checkout.
+    static func editCube() -> Project {
+        var p = Project()
+        p.inputName = "Cube.obj"
+        p.input = Data("""
+        v 0 0 0
+        v 1 0 0
+        v 1 1 0
+        v 0 1 0
+        v 0 0 1
+        v 1 0 1
+        v 1 1 1
+        v 0 1 1
+        f 4 3 2 1
+        f 5 6 7 8
+        f 1 2 6 5
+        f 2 3 7 6
+        f 3 4 8 7
+        f 4 1 5 8
+        """.utf8)
+        p["cell"] = 1.25
+        p.solid = true
+        return p
+    }
+
+    static func editMetrics() throws -> [BenchMetric] {
+        var cube = editCube()
+        let base = try Engine.streamed(cube)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let path = folder.appendingPathComponent("edit.svo")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var rows = [BenchMetric]()
+        let name = "voxel.solidcube.edit."
+        for (radius, label) in [(0.5,"0_5"), (1.0,"1"), (2.0,"2")] {
+            // Constant penetration at the centre of the near face. A centred
+            // sphere of either larger radius would erase the entire fixture.
+            cube.edits = [VolumeEdit(operation:.cut, center:SIMD3(0.5,0.5,0.2-radius), radius:radius)]
+            try base.bytes.write(to:path, options:.atomic)
+            let start = DispatchTime.now().uptimeNanoseconds
+            let next = try Engine.streamed(cube,previous:base.bytes)
+            try next.bytes.write(to:path, options:.atomic)
+            let ms = Double(DispatchTime.now().uptimeNanoseconds-start)/1e6
+            guard next.generation == base.generation + 1 else { throw StudioError("The benchmark cut removed no cells.") }
+            rows.append(BenchMetric(name+"sphere_\(label)m.ms",ms,"ms"))
+            if radius == 1 {
+                let subtrees = next.entries.dropFirst()
+                let rewritten = subtrees.filter { !$0.isEmpty && $0.version == next.generation }.count
+                rows.append(BenchMetric(name+"chunks_rewritten",Double(rewritten),"chunks"))
+                rows.append(BenchMetric(name+"chunks_total",Double(subtrees.count),"chunks"))
+            }
+        }
+        return rows
+    }
+
+    static func cellMismatch(_ a: Grid, _ b: Grid) -> Int {
+        var mismatches = 0
+        for (key, sample) in a.cells where b.cells[key]?.packed != sample.packed { mismatches += 1 }
+        for key in b.cells.keys where a.cells[key] == nil { mismatches += 1 }
+        return mismatches
+    }
+
     static func measure(_ gate: String) throws -> ([BenchMetric],Int) {
         guard ["cpu","gpu"].contains(gate) else {
             throw StudioError("Available benchmark gates for this build: cpu, gpu.")
@@ -16,6 +78,13 @@ extension StudioBench {
         let octree = try Octree(data:Octree.encode(grid))
         rows.append(.bytes("voxel.aqueduct.file",octree.bytes))
         rows.append(BenchMetric("voxel.aqueduct.resident",Double(octree.bytes.count)/Double(octree.leaves),"bytes/cell"))
+        rows.append(BenchMetric("voxel.aqueduct.nodes",Double(octree.nodes),"nodes"))
+        rows.append(BenchMetric("voxel.aqueduct.chunks",Double(octree.chunks),"chunks"))
+        if gate == "gpu" {
+            let cpu = try Engine.grid(Project(),preview:false)
+            rows.append(BenchMetric("voxel.aqueduct.gpu_parity.cell_mismatch",
+                                    Double(cellMismatch(grid,cpu)),"cells",threshold:0))
+        }
         let stats = try DepthComparison.run(p,width:128)
         for key in ["missed_triangle_hits","extra_voxel_hits","mean_absolute_depth_m","p95_absolute_depth_m"] {
             if let number = stats[key] as? NSNumber {
@@ -24,6 +93,7 @@ extension StudioBench {
             }
         }
         if gate == "cpu" {
+            rows += try editMetrics()
             // Half-centimetre cells give a depth-eight tree with separate chunks.
             var fine = Project()
             fine["cell"] = 0.5

@@ -83,3 +83,18 @@ private func observation(_ value: Double, day: Int = 1, machine: String = "one",
     #expect(throws:StudioError.self) { try StudioBench.run(args) }
     #expect(try Data(contentsOf:out.appendingPathComponent("index.md")) == Data(board.markdown.utf8))
 }
+
+@Test func benchmarkComparesBothOccupancyAndAttributes() throws {
+    var p = Project()
+    let surface = try Engine.grid(p,preview:false)
+    #expect(StudioBench.cellMismatch(surface,surface) == 0)
+    p.solid = true
+    let filled = try Engine.grid(p,preview:false)
+    let added = filled.cells.count - surface.cells.count
+    #expect(added > 0)
+    #expect(StudioBench.cellMismatch(surface,filled) == added)
+    #expect(StudioBench.cellMismatch(filled,surface) == added)
+    p.edits = [try VolumeEdit.parse("roughness,0,0,0,10,15")]
+    let painted = try Engine.grid(p,preview:false)
+    #expect(StudioBench.cellMismatch(filled,painted) == filled.cells.count)
+}

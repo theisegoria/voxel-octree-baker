@@ -166,6 +166,19 @@ Run `svo-bake bench` to record a local measurement. The [benchmark guide](docs/B
 
 Both gates measure the aqueduct surface build, exact SVOB file digest, bytes per occupied cell, and 128 × 128 depth comparisons against the triangle reference. The GPU gate uses the Metal surface backend. The CPU gate also times a partitioned half-centimetre aqueduct bake and checks that its bytes match the single-pass bake. This single-shot command includes first-use costs. For warm medians see the [engine guide](docs/Engine.md#metal-surface-voxelisation).
 
+The following metric names use schema 1. The edit fixture is the one-metre cube at 1.25 cm. All three sphere centres are (0.5, 0.5, 0.2 − radius) m so the cut extends 20 cm into the near face. Centring a 1 or 2 m sphere would remove every cell. Timings include the edit, stream validation and atomic file publication from a loaded base. Counts exclude the resident chunk and distinguish rewritten payloads from emptied entries.
+
+| Metric | Gate | Item |
+| --- | --- | --- |
+| `voxel.aqueduct.surface`, `voxel.aqueduct.file`, `voxel.aqueduct.resident` | both | 0.2-S2 |
+| `voxel.aqueduct.missed_triangle_hits`, `voxel.aqueduct.extra_voxel_hits` | both | 0.2-S2 |
+| `voxel.aqueduct.mean_absolute_depth_m`, `voxel.aqueduct.p95_absolute_depth_m` | both | 0.2-S2 |
+| `voxel.aqueduct5mm.partitioned`, `voxel.aqueduct5mm.partitioned_mismatch` | cpu | 0.2-P0-1 |
+| `voxel.aqueduct.nodes`, `voxel.aqueduct.chunks` | both | U1-3 |
+| `voxel.aqueduct.gpu_parity.cell_mismatch` (occupancy or packed attribute, limit 0) | gpu | U1-3 |
+| `voxel.solidcube.edit.sphere_0_5m.ms`, `voxel.solidcube.edit.sphere_1m.ms`, `voxel.solidcube.edit.sphere_2m.ms` | cpu | U1-3 |
+| `voxel.solidcube.edit.chunks_rewritten`, `voxel.solidcube.edit.chunks_total` | cpu | U1-3 |
+
 ## Verification
 
 Run `swift test` for package checks. Run `./script/verify_xcode.sh` to test all three shared schemes and compare the standalone and embedded commands. On a Mac with a graphical login, `./script/test.sh` also builds the application, checks sample reproducibility and export, opens the sample in a dedicated instance and waits for a completed offscreen Metal frame and verified test process exit. Use a new output path for each export.
