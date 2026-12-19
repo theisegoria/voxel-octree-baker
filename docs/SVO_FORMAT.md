@@ -322,6 +322,18 @@ A separate 1.5 cm cube fixture painted chalk and roughness 32 into 1,263 of 314,
 
 ### Edit timings
 
+The December Release benchmark on one Apple M5 (24 GiB, macOS 27.3 build 26C62) used the one-metre solid cube at 1.25 cm. Each sphere enters the near face by 20 cm to leave a valid solid at all three radii. Two clean runs per commit, in milliseconds, include validated stream assembly and atomic replacement. The initial loaded base and mesh import are outside the incremental timer. The full path receives the previous file bytes and rebuilds the edited recipe. These are single-shot observations on a shared Mac.
+
+| Radius | Full at e06af99 | Incremental at 8a91d99 | Incremental with viewer code at 2556f2f |
+| --- | ---: | ---: | ---: |
+| 0.5 m | 208.813, 205.290 | 40.572, 47.424 | 51.966, 47.704 |
+| 1 m | 188.452, 205.619 | 59.230, 54.005 | 57.870, 59.236 |
+| 2 m | 280.506, 198.575 | 87.309, 71.378 | 71.280, 65.056 |
+
+The 1 m edit rewrote 593 live payloads among 9,261 subtree entries on every run. Empty entries and the resident block are separate. This measures CPU publication only. Metal covers triangle tests and display. It has no solid edit kernel.
+
+#### Earlier slab measurements
+
 Build the Release CLI, then run `python3 script/measure_edits.py`. Set `SVO_METAL_SURFACE=1` to repeat the cut with the Metal triangle path and compare output bytes. Each number below is the median of three Apple M5 runs in milliseconds. Each sphere sat at the centre of a closed 5 × 0.2 × 5 m slab at the default 2 cm cell size. All radii cross the slab faces.
 
 | Radius | Local roughness | Source bake | Full roughness command | CPU cut command | Metal surface cut command |
