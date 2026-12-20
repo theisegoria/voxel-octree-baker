@@ -103,7 +103,7 @@ struct Editor: View {
         .inspector(isPresented: $inspector) {
             Controls(document:document,metrics:preview?.metrics ?? [],preview:preview,mesh:meshMode,compare:{ comparing = true },
                      canExport:!busy && !exporting && failure == nil && preview != nil,exportPair:{ save(.pair) },
-                     exportStream:{ save(.stream) },exportRecipe:{ save(.recipe) })
+                     exportStream:{ save(.stream) },exportRecipe:{ save(.recipe) },didExport:{ output = $0 })
                 .inspectorColumnWidth(min: 245, ideal: 285, max: 380)
         }
         .sheet(item: $terrainImport) { input in

@@ -23,6 +23,7 @@ enum EngineExports {
         let reference: Project?
 
         init(_ bytes: Data, reference: Project? = nil, requireSolid: Bool = true) throws {
+            let tree: Octree
             if requireSolid {
                 guard StreamedOctree.isStreamed(bytes) else {
                     throw StudioError("No solid declaration. Use stream --solid on the original closed mesh.")
@@ -33,9 +34,7 @@ enum EngineExports {
                 }
                 tree = try Octree(data:stream.flattened)
             } else { tree = try Octree.reading(bytes) }
-            guard tree.leaves <= 8_000_000 else {
-                throw StudioError("Engine exports support eight million occupied cells. Use a coarser bake.")
-            }
+            var verified: Project?
             if var recipe = reference {
                 guard !recipe.isOctree, !recipe.isTerrain, (recipe.edits ?? []).isEmpty else {
                     throw StudioError("Supply the matching unedited closed mesh or solid project.")
@@ -48,8 +47,17 @@ enum EngineExports {
                 guard try Engine.baked(recipe).bytes == tree.bytes else {
                     throw StudioError("The source does not reproduce this snapshot. Supply the exact unedited solid recipe.")
                 }
-                self.reference = recipe
-            } else { self.reference = nil }
+                verified = recipe
+            }
+            try self.init(tree:tree,verifiedReference:verified)
+        }
+
+        init(tree: Octree, verifiedReference: Project?) throws {
+            guard tree.leaves <= 8_000_000 else {
+                throw StudioError("Engine exports support eight million occupied cells. Use a coarser bake.")
+            }
+            self.tree = tree
+            self.reference = verifiedReference
             let n = 1 << tree.depth
             var occupied = Set<Int>()
             occupied.reserveCapacity(tree.leaves)
@@ -250,6 +258,7 @@ enum EngineExports {
         let boxes = try occluders(source,cap:cap)
         let file = try encodeBoxes(source,boxes)
         let scene = try gltf(source,boxes)
+        try Task.checkCancellation()
         try scene.write(to:preview,options:.withoutOverwriting)
         do { try file.write(to:url,options:.withoutOverwriting) }
         catch {
@@ -258,5 +267,80 @@ enum EngineExports {
         }
         return ["boxes":boxes.count,"coverage":Double(boxes.reduce(0) { $0+$1.volume })/Double(source.occupied.count),
                 "domain":source.reference == nil ? "voxels" : "source triangles","gltf":preview.path]
+    }
+}
+
+/// Options shared by the command line and the Mac export sheet.
+public enum EngineOutput: Equatable, Sendable {
+    case occluders(cap: Int)
+    case density(factor: Int, occupancy: Bool)
+    case farfield(level: Int, merged: Bool)
+
+    public var fileExtension: String {
+        switch self {
+        case .occluders: "svoocc"
+        case .density: "svodensity"
+        case .farfield: "svofar"
+        }
+    }
+
+    func write(_ source: EngineExports.Source, to url: URL) throws -> [String:Any] {
+        try Task.checkCancellation()
+        switch self {
+        case let .occluders(cap):
+            guard (1...2_000_000).contains(cap) else { throw StudioError("Use a box cap between 1 and 2,000,000.") }
+            return try EngineExports.publishOccluders(source,cap:cap,to:url)
+        case let .density(factor,bits):
+            guard url.pathExtension.lowercased() == fileExtension else { throw StudioError("Choose a new .svodensity file.") }
+            let file = try EngineExports.density(source,factor:factor,occupancy:bits)
+            try Task.checkCancellation()
+            try file.write(to:url,options:.withoutOverwriting)
+            return ["side":source.side/factor,"bytes":file.count,"sample_metres":source.cell*Double(factor),
+                    "kind":bits ? "occupancy" : (source.reference == nil ? "voxel distance" : "triangle distance")]
+        case let .farfield(level,merged):
+            guard url.pathExtension.lowercased() == fileExtension else { throw StudioError("Choose a new .svofar file.") }
+            let result = try EngineExports.farfield(source,level:level,merged:merged)
+            let file = try EngineExports.encodeBoxes(source,result.boxes,magic:"SFAR",factor:result.factor)
+            try Task.checkCancellation()
+            try file.write(to:url,options:.withoutOverwriting)
+            return ["level":level,"boxes":result.boxes.count,"bytes":file.count,
+                    "source_triangles":Int(EngineExports.word(source.tree.bytes,56))]
+        }
+    }
+}
+
+/// Bound by Engine.preview after validation. Opening a sheet retains this exact bake.
+public struct EngineExportSnapshot: Identifiable, Sendable {
+    public let id = UUID()
+    private let tree: Octree
+    private let project: Project
+    public let solid: Bool
+    public var depth: Int { tree.depth }
+    public var name: String { project.name }
+    public var canUseMesh: Bool { solid && !project.isOctree && (project.edits ?? []).isEmpty }
+
+    init(project: Project, tree: Octree) {
+        self.tree = tree
+        self.project = project
+        if project.isOctree, let bytes = project.input {
+            // Octree.reading has already checked the directory, flags and both CRCs.
+            solid = StreamedOctree.isStreamed(bytes) && EngineExports.word(bytes,128) == 1
+        } else { solid = project.solid == true && !project.isTerrain }
+    }
+
+    public func matches(_ current: Project) -> Bool { current == project }
+
+    public func export(_ output: EngineOutput, to url: URL, useMesh: Bool = false) throws {
+        try Task.checkCancellation()
+        if case .farfield = output {
+            guard !useMesh else { throw StudioError("Far-field boxes use the baked voxels.") }
+        } else if !solid {
+            throw StudioError("Use Solid interiors on a closed mesh or open a solid version 2 stream.")
+        }
+        guard !useMesh || canUseMesh else { throw StudioError("Use the original unedited solid mesh for triangle comparisons.") }
+        var recipe = project
+        recipe.metal = nil
+        let source = try EngineExports.Source(tree:tree,verifiedReference:useMesh ? recipe : nil)
+        _ = try output.write(source,to:url)
     }
 }

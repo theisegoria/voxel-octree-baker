@@ -225,6 +225,58 @@ import simd
         }
     }
 
+    @Test func inspectorUsesTheValidatedBakeAndMatchesTheCLI() throws {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:work,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:work) }
+        let project = cube()
+        let mesh = work.appendingPathComponent("source.svoproject")
+        let input = work.appendingPathComponent("scene.svo")
+        try project.encoded().write(to:mesh)
+        let stream = try Engine.streamed(project)
+        try stream.bytes.write(to:input)
+        func snapshot(_ p: Project) throws -> EngineExportSnapshot {
+            try #require(Engine.preview(p,mode:4,time:0).engineSnapshot)
+        }
+        let authored = try snapshot(project)
+        let imported = try snapshot(Engine.importing(stream.bytes,named:"scene.svo",into:Project()))
+        let plain = try snapshot(Engine.importing(stream.flattened,named:"scene.svo",into:Project()))
+        #expect(authored.canUseMesh && authored.matches(project) && !authored.matches(cube(2)))
+        #expect(imported.solid && !imported.canUseMesh && !plain.solid)
+        let cases: [(EngineOutput,String,[String])] = [
+            (.occluders(cap:64),"occluders",["--cap","64","--source",mesh.path]),
+            (.density(factor:2,occupancy:false),"density",["--factor","2","--source",mesh.path]),
+            (.density(factor:4,occupancy:true),"density",["--factor","4","--occupancy"]),
+            (.density(factor:4,occupancy:false),"density",[]),
+            (.farfield(level:3,merged:true),"farfield",["--level","3","--merge"])
+        ]
+        for (output,command,options) in cases {
+            let useMesh = options.contains("--source")
+            let file = work.appendingPathComponent(UUID().uuidString+"."+output.fileExtension)
+            let reference = work.appendingPathComponent(UUID().uuidString+"."+output.fileExtension)
+            let source = useMesh ? authored : (command == "farfield" ? plain : imported)
+            try source.export(output,to:file,useMesh:useMesh)
+            _ = try Engine.run([command,input.path,"--out",reference.path]+options)
+            let data = try Data(contentsOf:reference)
+            try checkFile(Data(contentsOf:file),data)
+            if command == "occluders" {
+                let left = try Data(contentsOf:file.deletingPathExtension().appendingPathExtension("gltf"))
+                let right = try Data(contentsOf:reference.deletingPathExtension().appendingPathExtension("gltf"))
+                #expect(left == right)
+            }
+            #expect(throws:(any Error).self) { try source.export(output,to:file,useMesh:useMesh) }
+            #expect(try Data(contentsOf:file) == data)
+        }
+        let rejected = work.appendingPathComponent("refused.svoocc")
+        var cut = project
+        cut.edits = [try VolumeEdit.parse("cut,0.5,0.5,0.5,0.2")]
+        for p in [plain,imported,try snapshot(cut),try snapshot(Project())] {
+            #expect(throws:StudioError.self) { try p.export(.occluders(cap:256),to:rejected,useMesh:true) }
+        }
+        #expect(throws:StudioError.self) { try plain.export(.occluders(cap:256),to:rejected) }
+        #expect(!FileManager.default.fileExists(atPath:rejected.path))
+    }
+
     @Test func engineSidecarCommandsAreRepeatableAndProtectExistingFiles() throws {
         let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:work,withIntermediateDirectories:false)

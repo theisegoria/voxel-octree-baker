@@ -52,6 +52,10 @@ Use **Save Log** to write ordered edits separately and **Replay Log** to apply t
 
 The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, controls, measurements and limits. To reproduce the sphere and capsule cavities and test 100,000 rays per shape, run `./script/test_solids.sh`. For hosts that update chunks, `svo-bake stream` writes the optional [version 2 layout](docs/SVO_FORMAT.md#svob-version-2-streaming-layout) with per-chunk versions. Check it with `./script/test_stream.sh`.
 
+**Export Streaming Octree…** reuses the current chunked solid bake. A new file starts at generation one. Saving over a compatible stream keeps that file’s unchanged versions, even after undo.
+
+From the ray view, open **Inspector → Export Engine Data…**. Select **Occluders** for interior boxes and a glTF preview, **Density** for signed distances or packed occupancy, or **Far-field proxies** for coarse boxes. Use a new name for each export. Unedited solid projects offer **Use original triangles**. Turn that off for voxel-only culling or distance to the baked surface. An imported solid v2 stream or an edited solid can only describe the voxel shape. Surface bakes and v1 snapshots offer far-field proxies.
+
 For ground probes and picking, [cast a bounded ray in metres](docs/WorldQueries.md) from C++20 or Swift. The hit includes the exact voxel coordinates, entry faces and material, even after the streaming cache evicts the cell.
 
 ## Metal baking

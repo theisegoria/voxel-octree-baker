@@ -12,6 +12,8 @@ struct Controls: View {
     let exportPair: () -> Void
     let exportStream: () -> Void
     let exportRecipe: () -> Void
+    let didExport: (URL) -> Void
+    @State private var engineExport: EngineExportSnapshot?
     @State private var lighting = false
     @State private var coverage = false
     @Environment(\.undoManager) private var undo
@@ -83,6 +85,19 @@ struct Controls: View {
                     Button("Export Streaming Octree…",action:exportStream).disabled(!canExport)
                     Text("Writes the optional version 2 layout with a version for every chunk. Older readers need the normal export.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    }
+                    Button("Export Engine Data…",systemImage:"shippingbox") {
+                        if let source = preview?.engineSnapshot, source.matches(document.project) {
+                            engineExport = source
+                        }
+                    }
+                    .disabled(!canExport || mesh || preview?.engineSnapshot == nil)
+                    .sheet(item:$engineExport) { source in
+                        EngineExportSheet(source:source,didExport:didExport)
+                    }
+                    if mesh {
+                        Text("Turn off Mesh to export engine data at bake resolution.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Button("Sample Light Field…", systemImage: "lightbulb") { lighting = true }
                         .disabled(!canExport)

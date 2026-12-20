@@ -178,6 +178,7 @@ public enum Engine {
                 }
             }
             view.publication = publication
+            view.engineSnapshot = EngineExportSnapshot(project:project,tree:tree)
             view.octree = tree.bytes
             return view
         }
@@ -822,35 +823,26 @@ public enum Engine {
         case "occluders":
             try validateFlags(after:2,values:["--out","--source","--cap"],switches:["--json"])
             let cap = arguments.contains("--cap") ? Int(try value("--cap")) : 256
-            guard let cap, (1...2_000_000).contains(cap) else { throw StudioError("Use a box cap between 1 and 2,000,000.") }
+            guard let cap else { throw StudioError("Use a box cap between 1 and 2,000,000.") }
             let reference = arguments.contains("--source") ? try load(URL(fileURLWithPath:value("--source"))) : nil
             let source = try EngineExports.Source(Data(contentsOf:URL(fileURLWithPath:arguments[1])),reference:reference)
-            return try format(EngineExports.publishOccluders(source,cap:cap,to:URL(fileURLWithPath:value("--out"))))
+            return try format(EngineOutput.occluders(cap:cap).write(source,to:URL(fileURLWithPath:value("--out"))))
         case "density":
             try validateFlags(after:2,values:["--out","--factor","--source"],switches:["--json","--occupancy"])
             let url = URL(fileURLWithPath:try value("--out"))
-            guard url.pathExtension.lowercased() == "svodensity" else { throw StudioError("Choose a new .svodensity file.") }
             let reference = arguments.contains("--source") ? try load(URL(fileURLWithPath:value("--source"))) : nil
             let source = try EngineExports.Source(Data(contentsOf:URL(fileURLWithPath:arguments[1])),reference:reference)
             let factor = arguments.contains("--factor") ? Int(try value("--factor")) : min(4,source.side)
             guard let factor else { throw StudioError("Use a power-of-two sample factor.") }
             let bits = arguments.contains("--occupancy")
-            let file = try EngineExports.density(source,factor:factor,occupancy:bits)
-            try file.write(to:url,options:.withoutOverwriting)
-            return try format(["side":source.side/factor,"bytes":file.count,"sample_metres":source.cell*Double(factor),
-                               "kind":bits ? "occupancy" : (reference == nil ? "voxel distance" : "triangle distance")])
+            return try format(EngineOutput.density(factor:factor,occupancy:bits).write(source,to:url))
         case "farfield":
             try validateFlags(after:2,values:["--out","--level"],switches:["--json","--merge"])
             let url = URL(fileURLWithPath:try value("--out"))
-            guard url.pathExtension.lowercased() == "svofar" else { throw StudioError("Choose a new .svofar file.") }
             let source = try EngineExports.Source(Data(contentsOf:URL(fileURLWithPath:arguments[1])),requireSolid:false)
             let level = arguments.contains("--level") ? Int(try value("--level")) : min(5,source.tree.depth)
             guard let level else { throw StudioError("Use a whole-number octree level.") }
-            let result = try EngineExports.farfield(source,level:level,merged:arguments.contains("--merge"))
-            let file = try EngineExports.encodeBoxes(source,result.boxes,magic:"SFAR",factor:result.factor)
-            try file.write(to:url,options:.withoutOverwriting)
-            return try format(["level":level,"boxes":result.boxes.count,"bytes":file.count,
-                               "source_triangles":Int(EngineExports.word(source.tree.bytes,56))])
+            return try format(EngineOutput.farfield(level:level,merged:arguments.contains("--merge")).write(source,to:url))
         case "flatten":
             try validateFlags(after:2,values:["--out"],switches:[])
             let data = try Data(contentsOf:URL(fileURLWithPath:arguments[1]))
