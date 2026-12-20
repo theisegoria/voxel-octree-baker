@@ -232,3 +232,30 @@ func linkVolumeFixture(_ root: URL) throws -> URL {
         #expect(throws:LinkError.self) { try StudioLink.send(file,channel:"versions",id:ext,tool:tool,root:dir) }
     }
 }
+
+@Test func linkVoxelVersionsPreserveCanonicalTicketsAndPayloads() throws {
+    let root = try linkSandbox()
+    defer { try? FileManager.default.removeItem(at:root) }
+    var seq: UInt64 = 0
+    for major: UInt8 in [1,2,0,3] {
+        for (kind,magic) in [("svo","SVOB"),("svoedits","SVOE")] {
+            let path = root.appendingPathComponent("fixture."+kind)
+            let bytes = Data(magic.utf8)+Data([major,0,0,0,0xff,1,2,3])
+            try bytes.write(to:path)
+            if major == 0 || major == 3 {
+                #expect(throws:LinkError.self) { try StudioLink.send(path,channel:"world",id:"wall",tool:"svo-bake",root:root) }
+                continue
+            }
+            seq += 1
+            let ticket = try StudioLink.send(path,channel:"world",id:"wall",tool:"svo-bake",root:root)
+            #expect(ticket.seq == seq && ticket.assetKind == kind && ticket.formatVersion == Int(major))
+            #expect(ticket.bytes == bytes.count && ticket.crc32 == StudioLink.checksum(bytes))
+            let folder = root.appendingPathComponent("world")
+            let expected = #"{"assetId":"wall","assetKind":"\#(kind)","authority":"presentation","bytes":12,"crc32":\#(ticket.crc32),"format":"studiolink.ticket","formatVersion":\#(major),"path":"asset-\#(seq).\#(kind)","schemaVersion":1,"seq":\#(seq),"tool":"svo-bake","toolVersion":"0.1.0"}"#
+            #expect(try Data(contentsOf:folder.appendingPathComponent("ticket-\(seq).json")) == Data(expected.utf8))
+            #expect(try Data(contentsOf:folder.appendingPathComponent(ticket.path)) == bytes)
+        }
+    }
+    let slots = try StudioLink.slots(root.appendingPathComponent("world"))
+    #expect(slots.count == 4)
+}

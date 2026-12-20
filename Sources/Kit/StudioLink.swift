@@ -52,8 +52,8 @@ public enum StudioLink {
         "nlightcurves": .init("neural-light",1),
         "terrain_bundle": .init("terrain-studio",1,"SLB1"),
         "terrain_scatter": .init("terrain-studio",1,"SLB1"),
-        "svo": .init("svo-bake",1,"SVOB"),
-        "svoedits": .init("svo-bake",1,"SVOE"),
+        "svo": .init("svo-bake",2,"SVOB"),
+        "svoedits": .init("svo-bake",2,"SVOE"),
         "facetrack": .init("face-animation",3,"FTRK"),
         "facestyle": .init("face-animation",3)
     ]

@@ -158,7 +158,7 @@ cli=.build/release/svo-bake
 
 Use **Send to Game** (⌥⌘L) to publish a snapshot into a local development channel. The [Studio Link guide](docs/STUDIOLINK.md) covers optional sending after save, file transfer and host acknowledgements. This tool supports `.svo` octrees and `.svoedits` edit logs. An edit log needs a compatible solid source recipe. Check the base size, checksum and expected sequence before replay.
 
-To send an existing asset, substitute its path in `svo-bake link send Aqueduct.svo --channel preview --id sample`. Use the returned sequence number with `svo-bake link status --channel preview --seq 1`. Run `./script/check_link.sh` for an isolated sender and C99 receiver check. The inspection receiver deliberately rejects updates.
+To send an existing asset, substitute its path in `svo-bake link send Aqueduct.svo --channel preview --id sample`. Use the returned sequence number with `svo-bake link status --channel preview --seq 1`. Run `./script/check_link.sh` for an isolated sender and C99 receiver check. Run `python3 script/check_svo_link.py` after a Release build for both SVOB and SVOE versions. Use **Send File** to transfer an existing stream or brick log intact. The inspection receiver deliberately rejects updates.
 
 ## Local benchmarks
 
@@ -191,11 +191,11 @@ Engine sidecars use new paths and leave the input untouched. See the [interior b
 
 | Capability | Checked behaviour |
 | --- | --- |
-| Solid publications | The Mac preview and StudioKit reuse an exact recipe prefix. The CLI supports `--incremental` with a verified `--previous` base and a `--full-rebuild` reference. Ordered edits and both log versions matched the reference on the cube. The extended 30-scene test is pending. |
+| Solid publications | The Mac preview and StudioKit reuse an exact recipe prefix. The CLI supports `--incremental` with a verified `--previous` base and a `--full-rebuild` reference. Ordered edits and both log versions matched the reference on the cube. Every intermediate generation in the 30 seeded scenes matched the reference. |
 | Metal uploads | Cut, restore and paint matched the full mapping, pixel colours, depth and picks offscreen. One box cut reused 8,289 ranges, wrote 321,744 payload bytes and used 265,376 control bytes. |
 | Brick brushes | All 100,000 seeded rays hit the octahedral cavity wall within a voxel diagonal. |
 | Edit cost | [Three CPU timings](docs/SVO_FORMAT.md#edit-timings) include file publication. Metal edit voxelisation is unavailable. |
-| Studio Link | The pinned v1 sender and C99 inspection host passed. Both v2 file types are refused pending the [suite change](docs/proposals/studiolink-svo-v2.md). |
+| Studio Link | Both versions of SVOB and SVOE passed ordered C99 inspection, with explicit old-host refusal and corruption checks. [Shared revision](docs/proposals/studiolink-svo-v2.md) c96ae45. |
 | Signed terrain rows | Add `--sdf-below-zero` with `--sdf` on bake, stream or compare. Two independent checks on Hollow at 100 and 50 cm matched. Default files at 100 and 25 cm retained their hashes. |
 | Direct terrain backend | CPU only. The [Hollow measurements](docs/Engine.md#direct-distance-bricks) distinguish baking from display. |
 | Occluders | The solid v2 exporter writes .svoocc and embedded glTF. Supplying the matching unedited source excludes the conservative triangle shell. |
