@@ -322,6 +322,12 @@ A separate 1.5 cm cube fixture painted chalk and roughness 32 into 1,263 of 314,
 
 ### Edit timings
 
+The Mac streaming export reuses the current deep solid preview when the complete recipe matches.
+Each save compares its live payloads with the destination. A fresh file or a different grid starts
+at generation one without stale empty entries. A separate file history keeps its own chunk versions.
+An old preview, including one from before an undo, falls back to the reference bake.
+
+
 The December Release benchmark on one Apple M5 (24 GiB, macOS 27.3 build 26C62) used the one-metre solid cube at 1.25 cm. Each sphere enters the near face by 20 cm to leave a valid solid at all three radii. Two clean runs per commit, in milliseconds, include validated stream assembly and atomic replacement. The initial loaded base and mesh import are outside the incremental timer. The full path receives the previous file bytes and rebuilds the edited recipe. These are single-shot observations on a shared Mac.
 
 | Radius | Full at e06af99 | Incremental at 8a91d99 | Incremental with viewer code at 2556f2f |

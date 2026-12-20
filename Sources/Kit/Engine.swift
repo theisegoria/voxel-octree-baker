@@ -297,10 +297,16 @@ public enum Engine {
     /// Publish a version 2 stream. A valid stream of the same grid already at
     /// `url` becomes the previous generation. Returns the published generation.
     @discardableResult
-    public static func exportStream(_ project: Project, to url: URL) throws -> Int {
-        var previous = try? Data(contentsOf:url)
-        if let data = previous, (try? StreamedOctree(data:data)) == nil { previous = nil }
-        let next = try streamed(project,previous:previous,restartOnNewGrid:true)
+    public static func exportStream(_ project: Project, to url: URL, publication: SolidPublication? = nil) throws -> Int {
+        let previous = try? StreamedOctree(data:Data(contentsOf:url))
+        let next: StreamedOctree
+        if let publication, publication.state.recipe == project {
+            let compatible = previous?.sharesGrid(with:publication.state.tree) == true
+            next = try publication.stream.republished(over:compatible ? previous : nil)
+        } else {
+            next = try streamed(project,previous:previous?.bytes,restartOnNewGrid:true)
+        }
+        try Task.checkCancellation()
         try next.bytes.write(to:url,options:.atomic)
         return next.generation
     }

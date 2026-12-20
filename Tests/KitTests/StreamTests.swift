@@ -197,6 +197,34 @@ private func payload(_ stream: StreamedOctree, _ entry: StreamedOctree.Entry) ->
     #expect(try Data(contentsOf:url) == old)
 }
 
+@Test func previewStreamSaveTracksTheDestinationHistory() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
+    defer { try? FileManager.default.removeItem(at:folder) }
+    let url = folder.appendingPathComponent("scene.svo")
+    let original = try cube(cell:1.25)
+    let cut = try cube(["cut-box,0.5,0.5,0.5,0.2"],cell:1.25)
+    let base = try Engine.preview(original,mode:4,time:0)
+    let preview = try Engine.preview(cut,mode:4,time:0,previous:base)
+    let cache = try #require(preview.publication)
+    #expect(cache.generation == 2 && cache.stream.entries.contains(where:{ $0.isEmpty }))
+    // A new file starts at one even if its preview has already removed chunks.
+    let fresh = try Engine.streamed(cut)
+    #expect(try Engine.exportStream(cut,to:url,publication:cache) == 1)
+    #expect(try Data(contentsOf:url) == fresh.bytes)
+    #expect(try Engine.exportStream(cut,to:url,publication:cache) == 1)
+    // A stale preview must not supply the bytes for an undo.
+    let restored = try Engine.streamed(original,previous:fresh.bytes)
+    #expect(try Engine.exportStream(original,to:url,publication:cache) == 2)
+    #expect(try Data(contentsOf:url) == restored.bytes)
+    let third = try Engine.streamed(cut,previous:restored.bytes)
+    #expect(try Engine.exportStream(cut,to:url,publication:cache) == 3)
+    #expect(try Data(contentsOf:url) == third.bytes)
+    #expect(try Engine.exportStream(cube(cell:5),to:url) == 1)
+    #expect(try Engine.exportStream(cut,to:url,publication:cache) == 1)
+    #expect(try Data(contentsOf:url) == fresh.bytes)
+}
+
 @Test func incrementalAndReferenceGenerationsAgreeAfterEveryStroke() throws {
     let recipe = try cube(cell:1.25)
     var current = try SolidPublication(recipe)

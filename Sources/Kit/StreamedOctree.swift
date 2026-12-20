@@ -146,6 +146,21 @@ struct StreamedOctree: Sendable {
         return file
     }
 
+    /// A preview and a file can have independent edit histories. Keep the live
+    /// payloads, resolving versions and deletions against the file being saved.
+    func republished(over destination: StreamedOctree?) throws -> StreamedOctree {
+        if destination?.bytes == bytes { return self }
+        var live = [Int:Chunk]()
+        for entry in entries where !entry.isEmpty {
+            let id = entry.level == 0 ? -1 : entry.prefix
+            let data = bytes[entry.offset..<(entry.offset + entry.byteCount)]
+            live[id] = Chunk(nodes:entry.nodes,leaves:entry.leaves,bytes:data)
+        }
+        let file = try Self.pack(header:Array(flattened.prefix(128)),solid:solid,
+                                 materials:materials,previous:destination,live:live)
+        return try StreamedOctree(data:file)
+    }
+
     func replacing(_ edits: [Int:[Int:UInt64]]) throws -> StreamedOctree {
         guard !edits.isEmpty else { return self }
         let builder = try PartitionedBake.Assembler(depth:depth,spools:nil,leafLimit:nil,dry:false)

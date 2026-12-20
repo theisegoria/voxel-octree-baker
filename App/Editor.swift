@@ -102,7 +102,7 @@ struct Editor: View {
         }
         .inspector(isPresented: $inspector) {
             Controls(document:document,metrics:preview?.metrics ?? [],preview:preview,mesh:meshMode,compare:{ comparing = true },
-                     canExport:!exporting && failure == nil && preview != nil,exportPair:{ save(.pair) },
+                     canExport:!busy && !exporting && failure == nil && preview != nil,exportPair:{ save(.pair) },
                      exportStream:{ save(.stream) },exportRecipe:{ save(.recipe) })
                 .inspectorColumnWidth(min: 245, ideal: 285, max: 380)
         }
@@ -136,7 +136,7 @@ struct Editor: View {
                 .keyboardShortcut("0", modifiers: .command)
             Button("Export", systemImage: "square.and.arrow.up") { save() }
                 .primaryStudioAction().keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(exporting || failure != nil || preview == nil)
+                .disabled(busy || exporting || failure != nil || preview == nil)
             Button("Inspector", systemImage: "sidebar.right") { inspector.toggle() }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: Engine.inputExtensions.map { $0 == "terrain" ? UTType.folder : UTType(filenameExtension:$0) ?? UTType.data }) { result in
@@ -365,6 +365,7 @@ struct Editor: View {
 
     private func save(_ kind:ExportKind = .snapshot) {
         let source = document.project
+        let publication = preview?.publication
         let panel = NSSavePanel()
         let scene: URL?
         if kind == .recipe {
@@ -398,7 +399,7 @@ struct Editor: View {
                 try await Task.detached(priority: .userInitiated) {
                     switch kind {
                     case .pair: _ = try RefinedScene.export(source,to:url)
-                    case .stream: try Engine.exportStream(source,to:url)
+                    case .stream: try Engine.exportStream(source,to:url,publication:publication)
                     case .snapshot: try Engine.export(source,to:url)
                     case .recipe:
                         guard let scene else { throw StudioError("Choose the original OBJ or glTF mesh for this project.") }
