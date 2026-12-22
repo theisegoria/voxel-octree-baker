@@ -219,7 +219,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
         }
         let sceneRef = try HistoryReference.make(file:scene,relativeTo:output,kind:kind,role:"scene")
         let envelope = Envelope(format:"studio.project",schemaVersion:1,projectId:UUID(),tool:Studio.cli,
-                                toolFormatVersion:settings.version,createdWith:"0.1.0",references:[sceneRef])
+                                toolFormatVersion:settings.version,createdWith:Studio.version,references:[sceneRef])
         let recipe = Self(format:fileType,version:settings.version,suite:envelope,options:Options(settings))
         try recipe.publish(to:output,matching:matchingEmbedded ? settings : nil)
     }

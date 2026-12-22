@@ -431,7 +431,7 @@ public enum StudioLink {
         let last = index.last?.seq ?? 0
         guard last < UInt64.max else { throw LinkError("Sequence exhausted. Choose a new channel.") }
         let slot = Slot(seq:last+1,kind:kind,id:id)
-        let ticket = Ticket(format:"studiolink.ticket",schemaVersion:1,seq:slot.seq,tool:tool,toolVersion:"0.1.0",
+        let ticket = Ticket(format:"studiolink.ticket",schemaVersion:1,seq:slot.seq,tool:tool,toolVersion:Studio.version,
                             assetKind:kind,assetId:id,path:slot.file,bytes:payload.count,crc32:crc,
                             formatVersion:major,authority:kind == "terrain_bundle" ? "simulation" : "presentation")
         let expired = index.filter { $0.kind == kind && $0.id == id }.dropLast(31)

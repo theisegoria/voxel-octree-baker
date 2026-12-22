@@ -1,6 +1,6 @@
 # Studio Link support for SVOB 2 and SVOE 2
 
-**Adopted.** With owner approval the shared implementation landed in studio-suite at c96ae45. The baker alone has refreshed its pin. The [original proposed patch](studiolink-svo-v2.patch) is historical. Do not apply it to the updated files.
+**Adopted.** With owner approval the shared implementation landed in studio-suite at c96ae45. Each tool takes the shared files from there and pins its own copy. The [original proposed patch](studiolink-svo-v2.patch) is historical. Do not apply it to the updated files.
 
 The [current contract](../STUDIOLINK.md#voxel-snapshots-and-edit-logs) keeps schema 1 and uses the payload major version. Shared C99 hosts can set `SL_SVO_MAX_VERSION` to 1 before including the header. Previously shipped binaries retain their original generic refusal message.
 

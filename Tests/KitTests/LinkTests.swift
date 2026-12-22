@@ -26,7 +26,7 @@ private func linkFixture(_ dir: URL) throws -> URL {
     #expect(StudioLink.checksum(Data("123456789".utf8)) == 0xcbf43926)
     let t = try StudioLink.send(f,channel:"test",id:"slot_1",tool:"face-animation",root:root)
     let folder = root.appendingPathComponent("test")
-    let exact = #"{"assetId":"slot_1","assetKind":"facetrack","authority":"presentation","bytes":12,"crc32":\#(t.crc32),"format":"studiolink.ticket","formatVersion":3,"path":"asset-1.facetrack","schemaVersion":1,"seq":1,"tool":"face-animation","toolVersion":"0.1.0"}"#
+    let exact = #"{"assetId":"slot_1","assetKind":"facetrack","authority":"presentation","bytes":12,"crc32":\#(t.crc32),"format":"studiolink.ticket","formatVersion":3,"path":"asset-1.facetrack","schemaVersion":1,"seq":1,"tool":"face-animation","toolVersion":"\#(Studio.version)"}"#
     #expect(try Data(contentsOf:folder.appendingPathComponent("ticket-1.json")) == Data(exact.utf8))
     #expect(try Data(contentsOf:folder.appendingPathComponent(t.path)) == bytes)
     #expect(try StudioLink.status(channel:"test",sequence:1,root:root) == nil)
@@ -251,7 +251,7 @@ func linkVolumeFixture(_ root: URL) throws -> URL {
             #expect(ticket.seq == seq && ticket.assetKind == kind && ticket.formatVersion == Int(major))
             #expect(ticket.bytes == bytes.count && ticket.crc32 == StudioLink.checksum(bytes))
             let folder = root.appendingPathComponent("world")
-            let expected = #"{"assetId":"wall","assetKind":"\#(kind)","authority":"presentation","bytes":12,"crc32":\#(ticket.crc32),"format":"studiolink.ticket","formatVersion":\#(major),"path":"asset-\#(seq).\#(kind)","schemaVersion":1,"seq":\#(seq),"tool":"svo-bake","toolVersion":"0.1.0"}"#
+            let expected = #"{"assetId":"wall","assetKind":"\#(kind)","authority":"presentation","bytes":12,"crc32":\#(ticket.crc32),"format":"studiolink.ticket","formatVersion":\#(major),"path":"asset-\#(seq).\#(kind)","schemaVersion":1,"seq":\#(seq),"tool":"svo-bake","toolVersion":"\#(Studio.version)"}"#
             #expect(try Data(contentsOf:folder.appendingPathComponent("ticket-\(seq).json")) == Data(expected.utf8))
             #expect(try Data(contentsOf:folder.appendingPathComponent(ticket.path)) == bytes)
         }

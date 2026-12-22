@@ -6,6 +6,8 @@ shasum -a 256 -c script/capture-bundle-1.0.sha256
 swift test -j 3
 swift build -j 3
 cli="$(swift build --show-bin-path)/svo-bake"
+version="$(awk -F '"' '/public static let version = /{print $2}' Sources/Kit/Studio.swift)"
+test "$("$cli" --version)" = "svo-bake $version"
 example="$PWD/Examples/Sample.svoproject"
 work="$(mktemp -d "$PWD/build/check.XXXXXXXX")"
 "$cli" demo --out "$work/Sample.svoproject"
