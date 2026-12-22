@@ -171,7 +171,7 @@ The two S-11 checks used the same local geometry as the import measurements and 
 
 ## Source and scope
 
-The CLI uses studio.bench schema 1 with a local two-gate parser. [StudioBench.swift](../Sources/Kit/StudioBench.swift) has SHA-256 `b3002b929226d89726b52f8f69917012f27764db5aae60ce34abb77ce23e0363`. [BenchMeasurements.swift](../Sources/Kit/BenchMeasurements.swift) contains the tool-specific fixture and metric list. Tests cover threshold direction, machine separation, clean-history selection, duplicates, missing and renamed metrics, deterministic reporting and malformed input. Longer validation suites remain separate from these quick runs.
+The CLI uses studio.bench schema 1 with a local two-gate parser. [StudioBench.swift](../Sources/Kit/StudioBench.swift) has SHA-256 `b4574f695ad89b39f3778345a151415494cb72101ba0fdf189b761bf3010a2df`. [BenchMeasurements.swift](../Sources/Kit/BenchMeasurements.swift) contains the tool-specific fixture and metric list. Tests cover threshold direction, machine separation, clean-history selection, duplicates, missing and renamed metrics, deterministic reporting and malformed input. Longer validation suites remain separate from these quick runs.
 
 ### Available gates
 
