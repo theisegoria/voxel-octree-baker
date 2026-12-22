@@ -6,6 +6,8 @@ public struct StudioError: LocalizedError, Sendable {
     /// A completed machine-readable check may fail a requested quality gate.
     public let report: String?
     public init(_ message: String) { self.message = message; report = nil }
+    /// The shared files use this for text that is not a literal, or is already translated.
+    public init(verbatim message: String) { self.message = message; report = nil }
     init(_ message: String, report: String?) { self.message = message; self.report = report }
     public var errorDescription: String? { message }
 }

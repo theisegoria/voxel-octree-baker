@@ -76,7 +76,7 @@ public enum VoxelScan {
 
     /// Section 4.2 steps 1 to 6 on a world-space mesh and the keyframes that saw it.
     public static func prepare(_ world: ScanMesh, views: [ScanView], options: Options = Options()) throws -> Prepared {
-        if let fault = ScanGeometry.fault(in: world) { throw CaptureError(fault) }
+        if let fault = ScanGeometry.fault(in: world) { throw CaptureError(verbatim:fault) }
         let clean = ScanGeometry.cleaned(world, droppingClasses: options.droppedClasses)
         guard clean.triangleCount > 0 else { throw CaptureError("The scan has no triangles to export.") }
         let sampled = TriangleColour.sample(clean, views: views)
@@ -85,7 +85,7 @@ public enum VoxelScan {
 
     /// The same from a clean world-space mesh whose triangle colours are already known.
     public static func prepare(_ clean: ScanMesh, colours: [SIMD3<UInt8>], unseen: Int = 0, options: Options = Options()) throws -> Prepared {
-        if let fault = ScanGeometry.fault(in: clean) { throw CaptureError(fault) }
+        if let fault = ScanGeometry.fault(in: clean) { throw CaptureError(verbatim:fault) }
         guard clean.triangleCount > 0, colours.count == clean.triangleCount else { throw CaptureError("The scan does not have one colour per triangle.") }
         let frame = ScanGeometry.recentred(clean)
         let palette = ScanPalette.quantize(colours, limit: options.paletteLimit)

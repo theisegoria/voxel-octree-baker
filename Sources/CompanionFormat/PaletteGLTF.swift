@@ -18,7 +18,7 @@ public enum PaletteGLTF {
     public static func factor(_ byte: UInt8) -> Double { pow(Double(byte) / 255, 2.2) }
 
     public static func write(_ mesh: ScanMesh, palette: [SIMD3<UInt8>], assignment: [Int]) throws -> Scene {
-        if let fault = ScanGeometry.fault(in: mesh) { throw CaptureError(fault) }
+        if let fault = ScanGeometry.fault(in: mesh) { throw CaptureError(verbatim:fault) }
         guard mesh.triangleCount > 0 else { throw CaptureError("The scan has no triangles.") }
         guard mesh.triangleCount <= maximumTriangles else {
             throw CaptureError("The scan has \(mesh.triangleCount) triangles. The baker imports at most \(maximumTriangles).")
