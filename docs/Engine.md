@@ -257,6 +257,8 @@ swift test -j 3 --filter partitioned
 
 The baker places the grid with the single-pass arithmetic. It then bins each triangle into the depth-five Morton blocks its candidate bounds touch. A block is at most 32 cells per side. The blocks are baked one at a time in Morton order, with the triangles of a block visited in source order, so the last overlapping triangle still wins. Each block becomes one chunk of the [SVOB version 1](#svob-version-1) file. Chunk nodes and attributes go to two hidden temporary files beside the output. The resident levels are built last from the occupied block prefixes. The finished file is validated through a read-only mapping and then renamed over the destination. Temporary files are removed on success and on failure. Free disk space of about twice the output size is needed during the bake.
 
+The baker maps local coordinates to Morton order once. In each block it marks one bit per occupied cell and skips empty groups of 64. Margin bits follow the owned bits. Cuts can use these neighbours when computing normals, while counts and output exclude the margin. The precise ray index groups hits only for occupied cells and checks its remaining reference budget as it collects each hit.
+
 The file format is unchanged and has no partition marker. A reader cannot tell which baker wrote a file. On every scene that fits the single-pass limits the two bakers must agree byte for byte. A tree of depth six or less is a single chunk and uses the single-pass baker directly.
 
 | Limit | Single pass | Partitioned |
@@ -277,9 +279,20 @@ The partitioned ray preview, comparison and edit-log checksums read a memory-map
 
 The [regression tests](../Tests/KitTests/PartitionedTests.swift) compare 48 seeded scenes at depths six through ten, with faces that cross many blocks, coincident reversed faces, a degenerate face, a source scale and Fit. Every file matched the single-pass bytes and candidate count. A 600-cell cube is rejected by the single-pass baker. Its streamed tree held 2,160,002 leaves, and 60,000 sampled cells matched direct per-cell triangle tests for occupancy and attribute bytes.
 
+### Small CPU comparison, 23 December 2026
+
+On one Apple M5 with 24 GiB, Swift 6.4.4, macOS 27.3, both versions of the partitioned baker were compiled together with `-O` and the same unoptimised StudioKit dependencies. Each pair alternated execution order. The table gives medians of five pairs after one warm-up pair, timed in memory, without disk writes or hashing. All six pairs for each fixture produced identical bytes. These measurements isolate the partition code. They do not predict whole-app Release performance.
+
+| Fixture | Before (48a6d7d) | Bitset and sibling reuse |
+| --- | ---: | ---: |
+| 384 sparse triangles at 1 mm, depth ten | 15.75 ms | 6.01 ms |
+| One-metre solid cube at 1/64 m, central 10 cm sphere cut | 467.65 ms | 360.25 ms |
+
+For the sparse fixture, triangle k starts at (k mod 32, floor(k / 32), 7k mod 32) / 32 metres. The other vertices add (1, 0, 0) and (0, 1, 0.5) mm. An earlier bitset-only measurement improved sparse time but the solid median rose from 466.44 to 480.72 ms. Reusing the column scans addressed this case. The tests check paired blocks both with caching and forced overflow, including nested shells, even-odd fill and a cut margin.
+
 ### Partitioned solids and edit logs
 
-`--solid` fills closed meshes block by block. The connected shells are found once from the whole triangle list, as in the single pass. Each triangle is also binned by the 32 × 32 column tiles under its projection. For a tile, the baker scan-converts those triangles with the single-pass arithmetic, sorts the crossings of every column by shell, height and triangle, and pairs them into spans. One pass over all tiles checks that every column has an even number of crossings per shell, charges the budget and marks the blocks a span enters. An interior block holds no triangle, so this mark is the only reason it is baked. The spans of a tile are rebuilt for each block above it and fill the cells the shell left empty, the first shell and the lowest span first. More than two million crossings in one tile are sorted in halves of the tile, down to single columns, so memory does not follow the scene.
+`--solid` fills closed meshes block by block. The connected shells are found once from the whole triangle list, as in the single pass. Each triangle is also binned by the 32 × 32 column tiles under its projection. For a tile, the baker scan-converts those triangles with the single-pass arithmetic, sorts the crossings of every column by shell, height and triangle, and pairs them into spans. One pass over all tiles checks that every column has an even number of crossings per shell, charges the budget and marks the blocks a span enters. An interior block holds no triangle, so this mark is the only reason it is baked. Pairs of adjacent blocks along Z share one ordered scan of their XY window. At most four lists of 2,048 spans are cached for sibling blocks. A longer list is rescanned in full. Each block clips the spans to its own Z window and fills the cells the shell left empty, the first shell and the lowest span first. More than two million crossings in one tile are sorted in halves of the tile, down to single columns, so memory does not follow the scene.
 
 The edit log then runs over each block in log order: sphere, cube and capsule cuts, additions and paint, roughness, and the brick brushes of log version 2. A cell's occupancy after any edit depends on that cell alone. A cut also turns the normal of each surviving face neighbour, and that neighbour may lie in the next block. When the log holds a cut, a block is therefore baked with a one-cell margin, 34 cells per side at depth ten. The margin supplies the neighbours' occupancy and is not written. Cells are visited in the single-pass order inside the block. An addition marks every block its bounds touch, since it can occupy a block the mesh left empty. A block the edits empty is dropped. A log that removes every cell is rejected, as in the single pass.
 

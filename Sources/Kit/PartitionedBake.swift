@@ -434,6 +434,44 @@ enum PartitionedBake {
         }
     }
 
+    /// Owned cells are the first side³ bits in local Morton order. Margin
+    /// cells follow them and can affect cut normals, but never reach the file.
+    private struct BlockOccupancy {
+        private var words: [UInt64]
+        private let ownedWords: Int
+
+        init(volume: Int, owned: Int) {
+            // Partitioned blocks have sides 4, 8, 16 or 32.
+            precondition(owned.isMultiple(of:64))
+            ownedWords = owned / 64
+            words = Array(repeating:0,count:(volume+63)/64)
+        }
+
+        mutating func reset() {
+            words.withUnsafeMutableBufferPointer { $0.update(repeating:0) }
+        }
+
+        subscript(_ key: Int) -> Bool {
+            get { words[key >> 6] & (1 << (key & 63)) != 0 }
+            set {
+                let bit = UInt64(1) << (key & 63)
+                if newValue { words[key >> 6] |= bit }
+                else { words[key >> 6] &= ~bit }
+            }
+        }
+
+        func collect(into keys: inout [Int]) {
+            keys.removeAll(keepingCapacity:true)
+            for i in 0..<ownedWords {
+                var bits = words[i]
+                while bits != 0 {
+                    keys.append(i*64 + bits.trailingZeroBitCount)
+                    bits &= bits-1
+                }
+            }
+        }
+    }
+
     private struct Hit {
         let z: Double
         let index, column: UInt32
@@ -518,7 +556,7 @@ enum PartitionedBake {
         for block in 0..<32768 where starts[block] < starts[block + 1] { wanted[block] = true }
 
         // Solid fill. Triangles are binned again by the 32 × 32 column tiles under
-        // their footprints. The spans of a tile are rebuilt for every block above it.
+        // their footprints. Adjacent Z siblings share the same projected window.
         let scan = Solid.Scan(scale: frame.scale, origin: frame.base, cell: frame.cell, side: last + 1)
         var roots = [Int](), tiles = [Int](repeating: 0, count: 1025), tileBins = [UInt32]()
         var stats = SolidStats(impacts:Array(repeating:CellImpact(),count:solid ? edits.count : 0)), budget = solidBudget
@@ -529,6 +567,7 @@ enum PartitionedBake {
                    _ body: (Int, Int, ClosedRange<Int>, Int) throws -> Void) throws {
             var hits = [Hit]()
             for slot in slots {
+                if slot & 255 == 0 { try Task.checkCancellation() }
                 let index = tileBins[slot]
                 try scan.crossings(source[Int(index)], xs: xs, ys: ys) { x, y, z in
                     hits.append(Hit(z: z, index: index, column: UInt32((y - ys.lowerBound) * xs.count + x - xs.lowerBound)))
@@ -627,21 +666,35 @@ enum PartitionedBake {
         let assembler = try Assembler(depth: depth, spools: spools, leafLimit: leafLimit, dry: dry)
         let voxelizer = try metal.map { try MetalVoxelizer($0) }
         let width = side + 2 * pad, volume = width * width * width
-        var occupied = [Bool](repeating: false, count: volume)
+        var occupied = BlockOccupancy(volume:volume,owned:local+1)
         var samples = [Surface](repeating: Surface(color: .zero, normal: .zero), count: volume)
-        // Slot of each local Morton key in the padded block.
-        let slots: [Int32] = (0...local).map { key in
+        // Convert row-major coordinates to Morton slots once per bake. Even
+        // the largest padded block has only 34³ slots, which fit in UInt16.
+        var slots = [UInt16](repeating:.max,count:volume)
+        for key in 0...local {
             let p = Grid.position(key)
-            return Int32(p.x + pad + width * (p.y + pad + width * (p.z + pad)))
+            slots[p.x + pad + width * (p.y + pad + width * (p.z + pad))] = UInt16(key)
+        }
+        if pad != 0 {
+            var margin = local + 1
+            for index in slots.indices where slots[index] == .max {
+                slots[index] = UInt16(margin)
+                margin += 1
+            }
         }
         var keys = [Int](), visited = 0
         // Refinement only: each accepted test as a cell slot and a triangle, in test order.
         var hitSlots = [Int32](), hitFaces = [UInt32](), ordered = [UInt32]()
-        var firsts = [Int](repeating: 0, count: faces == nil ? 0 : volume + 1)
+        var firsts = [Int](repeating:0,count:faces == nil ? 0 : volume)
         // Metal only: the covered cells of a group of blocks, in queue order, tagged
         // with the block's place in the group. Each cell is tested as the CPU tests it.
         var groupTags = [Int32](), groupKeys = [Int32](), groupSamples = [Surface]()
         var groupEnd = 0, groupCursor = 0, groupSerial = 0
+        // The four XY pairs of a Morton sibling group differ only in Z.
+        // Retain complete lists only. A large list is recomputed as usual.
+        typealias Span = (x:Int, y:Int, zs:ClosedRange<Int>, face:Int)
+        var siblings = [(block:Int, spans:[Span])](repeating:(-1,[]),count:4)
+        let spanLimit = min(batch,2048)
         /// Candidate ranges of a block's triangles inside its padded window, in source order.
         func coverage(_ block: Int) -> [(xs: ClosedRange<Int>, ys: ClosedRange<Int>, zs: ClosedRange<Int>,
                                          test: BoxTest, sample: Surface)] {
@@ -662,19 +715,14 @@ enum PartitionedBake {
             let low = corner &- SIMD3(repeating: pad)
             func window(_ k: Int) -> ClosedRange<Int> { max(0, low[k])...min(last, corner[k] + side - 1 + pad) }
             let wx = window(0), wy = window(1), wz = window(2)
-            func slot(_ x: Int, _ y: Int, _ z: Int) -> Int { x - low.x + width * (y - low.y + width * (z - low.z)) }
-            /// Margin cells belong to a neighbouring block and are counted there.
-            func owned(_ x: Int, _ y: Int, _ z: Int) -> Bool {
-                pad == 0 || (x >= corner.x && x < corner.x + side && y >= corner.y && y < corner.y + side
-                             && z >= corner.z && z < corner.z + side)
+            func slot(_ x: Int, _ y: Int, _ z: Int) -> Int {
+                Int(slots[x - low.x + width * (y - low.y + width * (z - low.z))])
             }
-            occupied.withUnsafeMutableBufferPointer { $0.update(repeating: false) }
+            occupied.reset()
             func mark(_ x: Int, _ y: Int, _ z: Int, _ sample: Surface) {
                 let at = slot(x, y, z)
-                if !occupied[at] {
-                    occupied[at] = true
-                    if owned(x, y, z) { stats.shell += 1 }
-                }
+                if solid && at <= local && !occupied[at] { stats.shell += 1 }
+                occupied[at] = true
                 samples[at] = sample
             }
             if let voxelizer {
@@ -722,13 +770,18 @@ enum PartitionedBake {
                     groupCursor += 1
                 }
             } else {
+                let available = faces?.remainingReferences ?? 0
                 for entry in starts[block]..<starts[block + 1] {
+                    if entry & 255 == 0 { try Task.checkCancellation() }
                     guard let item = frame.candidate(source[Int(bins[entry])]),
                           let xs = clamp(item.xs, wx), let ys = clamp(item.ys, wy), let zs = clamp(item.zs, wz) else { continue }
                     for z in zs { for y in ys { for x in xs
                         where item.test.intersects(V3(Float(x) + 0.5, Float(y) + 0.5, Float(z) + 0.5)) {
                         mark(x, y, z, item.sample)
                         if faces != nil {
+                            guard hitFaces.count < available else {
+                                throw StudioError("Over eight million triangle references. Split the mesh or increase cell size.")
+                            }
                             hitSlots.append(Int32(slot(x, y, z)))
                             hitFaces.append(bins[entry])
                         }
@@ -737,7 +790,7 @@ enum PartitionedBake {
             }
             if solid {
                 let tile = place.y * 32 + place.x
-                try spans(tiles[tile]..<tiles[tile + 1], wx, wy) { x, y, span, index in
+                func fill(_ x: Int, _ y: Int, _ span: ClosedRange<Int>, _ index: Int) {
                     guard let zs = clamp(span, wz) else { return }
                     let material = Surface(color: source[index].color * 0.62, normal: V3(0, 0, -1))
                     for z in zs {
@@ -745,8 +798,26 @@ enum PartitionedBake {
                         if occupied[at] { continue }
                         occupied[at] = true
                         samples[at] = material
-                        if owned(x, y, z) { stats.filled += 1 }
+                        if at <= local { stats.filled += 1 }
                     }
+                }
+                let pair = block & 3
+                if siblings[pair].block == block {
+                    for row in siblings[pair].spans { fill(row.x,row.y,row.zs,row.face) }
+                    siblings[pair].block = -1
+                } else if block & 4 == 0 && wanted[block | 4] {
+                    siblings[pair].spans.removeAll(keepingCapacity:true)
+                    siblings[pair].block = block | 4
+                    try spans(tiles[tile]..<tiles[tile + 1], wx, wy) { x,y,zs,face in
+                        fill(x,y,zs,face)
+                        if siblings[pair].spans.count < spanLimit {
+                            siblings[pair].spans.append((x,y,zs,face))
+                        } else {
+                            siblings[pair].block = -1
+                        }
+                    }
+                } else {
+                    try spans(tiles[tile]..<tiles[tile + 1], wx, wy, fill)
                 }
                 // The edit log, in order, over this block and its margin. Each
                 // step repeats `Solid.fill` and visits cells in the same order.
@@ -761,7 +832,7 @@ enum PartitionedBake {
                         if edit.operation.isCut {
                             guard occupied[at] else { continue }
                             occupied[at] = false
-                            if owned(x, y, z) {
+                            if at <= local {
                                 if let collecting, collecting.index == step {
                                     try collecting.include(key:Grid.morton(x,y,z),surface:samples[at])
                                 }
@@ -778,14 +849,14 @@ enum PartitionedBake {
                         } else if edit.operation.isPaint {
                             guard occupied[at] else { continue }
                             let changed = samples[at].applyPaint(edit,accent:accent)
-                            if owned(x, y, z) {
+                            if at <= local {
                                 stats.painted += 1
                                 stats.impacts[step].include(SIMD3(x,y,z),changed:changed)
                             }
                         } else if !occupied[at] {
                             occupied[at] = true
                             samples[at] = Surface(color: accent, normal: shape.normal(p))
-                            if owned(x, y, z) {
+                            if at <= local {
                                 stats.added += 1
                                 stats.impacts[step].include(SIMD3(x,y,z))
                             }
@@ -793,29 +864,33 @@ enum PartitionedBake {
                     } } }
                 }
             }
-            keys.removeAll(keepingCapacity: true)
-            for key in 0...local where occupied[Int(slots[key])] { keys.append(key) }
+            occupied.collect(into:&keys)
             if let faces {
-                // A counting sort by cell keeps the source order of each cell's triangles.
-                firsts.withUnsafeMutableBufferPointer { $0.update(repeating: 0) }
-                for at in hitSlots { firsts[Int(at) + 1] += 1 }
-                for at in 0..<volume { firsts[at + 1] += firsts[at] }
-                var next = firsts
-                ordered.removeAll(keepingCapacity: true)
-                ordered.append(contentsOf: repeatElement(0, count: hitFaces.count))
-                for (at, id) in zip(hitSlots, hitFaces) {
-                    ordered[next[Int(at)]] = id
-                    next[Int(at)] += 1
-                }
+                // Count only occupied slots. Scatter backwards from cumulative
+                // ends so coincident faces remain in the original source order.
+                for at in hitSlots { firsts[Int(at)] += 1 }
+                var end = 0
                 for key in keys {
-                    let at = Int(slots[key])
-                    try faces.append(ordered[firsts[at]..<firsts[at + 1]])
+                    end += firsts[key]
+                    firsts[key] = end
+                }
+                ordered.removeAll(keepingCapacity:true)
+                ordered.append(contentsOf:repeatElement(0,count:hitFaces.count))
+                for i in hitSlots.indices.reversed() {
+                    let at = Int(hitSlots[i])
+                    firsts[at] -= 1
+                    ordered[firsts[at]] = hitFaces[i]
+                }
+                for (i,key) in keys.enumerated() {
+                    let limit = i+1 < keys.count ? firsts[keys[i+1]] : ordered.count
+                    try faces.append(ordered[firsts[key]..<limit])
+                    firsts[key] = 0
                 }
                 hitSlots.removeAll(keepingCapacity: true)
                 hitFaces.removeAll(keepingCapacity: true)
             }
             try assembler.add(block, keys) { key in
-                samples[Int(slots[key])].packed
+                samples[key].packed
             }
         }
         guard assembler.leaves > 0 else {

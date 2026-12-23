@@ -41,6 +41,7 @@ public struct RefinedScene: Sendable {
         private var offsets: [UInt32] = [0], references = [UInt32](), vertices = [UInt32]()
         private(set) var triangles = 0
         var leaves: Int { offsets.count - 1 }
+        var remainingReferences: Int { Self.referenceLimit - references.count }
 
         /// One leaf's overlapping source triangles, ascending.
         func append<S: Sequence>(_ ids: S) throws where S.Element == UInt32 {

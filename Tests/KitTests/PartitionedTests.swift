@@ -80,6 +80,64 @@ private func scratch() throws -> URL {
     return url
 }
 
+@Test func sparseBlocksKeepSourceOrderAtAllPartitionDepths() throws {
+    for depth in 7...10 {
+        let cell = 1 / Float(1 << (depth-1))
+        var triangles = [Triangle]()
+        for k in 0..<96 {
+            let a = V3(Float(k%16),Float(k/16),Float((k*7)%16))/15
+            let b = a + V3(cell,0,0), c = a + V3(0,cell,cell/2)
+            triangles.append(Triangle(a,b,c,V3(1,0,0)))
+            triangles.append(Triangle(a,c,b,V3(0,1,0)))
+        }
+        let grid = try Grid(triangles,size:cell,limit:1024,retainFaces:true)
+        let tree = try Octree(data:Octree.encode(grid))
+        let builder = RefinedScene.Builder()
+        let (bytes,report) = try PartitionedBake.data(triangles,size:cell,faces:builder)
+        #expect(report.depth == depth && report.partitions >= 96)
+        #expect(bytes == tree.bytes)
+        #expect(try builder.encode(snapshot:bytes) == RefinedScene.encode(tree:tree,grid:grid,faces:triangles,scale:1))
+        #expect(RefinedScene.Builder.referenceLimit - builder.remainingReferences == 2*report.leaves)
+    }
+}
+
+@Test func blockMarginsAffectNormalsButNeverOwnCells() throws {
+    var soup = Soup(seed:89)
+    for depth in 7...10 {
+        let cell = 1 / Float(1 << (depth-1))
+        let beam = soup.box(V3(0.5,2*cell,2*cell),V3(1,4*cell,4*cell),turned:false)
+        let centre = SIMD3<Double>(0.5,Double(cell)*2,Double(cell)*2)
+        let edits = [VolumeEdit(operation:.cutBox,center:centre,radius:Double(cell)*3),
+                     VolumeEdit(operation:.add,center:centre,radius:Double(cell)*1.5),
+                     VolumeEdit(operation:.paint,center:centre,radius:Double(cell)*2,material:.chalk)]
+        let grid = try Grid(beam,size:cell,limit:1024,solid:true,edits:edits)
+        let (bytes,report) = try PartitionedBake.data(beam,size:cell,solid:true,edits:edits)
+        #expect(report.depth == depth && bytes == Octree.encode(grid))
+        let counts = try #require(report.solid)
+        #expect(counts.impacts == grid.solidStats?.impacts)
+        #expect(counts.shell == grid.solidStats?.shell && counts.filled == grid.solidStats?.filled)
+        #expect(counts.removed > 0 && counts.added > 0 && counts.painted > 0)
+    }
+}
+
+@Test func siblingSpansRespectShellOrderAndFallBackOnOverflow() throws {
+    var soup = Soup(seed:904)
+    // Sixteen Z blocks per column, with a second shell inside the first.
+    let centre = V3(0.1,0.1,0.5)
+    let shells = soup.box(centre,V3(0.2,0.2,1),turned:false)
+        + soup.box(centre,V3(0.12,0.12,0.8),turned:false)
+    let cell: Float = 1/64
+    let edits = [VolumeEdit(operation:.cut,center:SIMD3(0.1,0.1,0.5),radius:0.08)]
+    for parity in [false,true] {
+        let grid = try Grid(shells,size:cell,limit:1024,solid:true,shellParity:parity,edits:edits)
+        let (bytes,report) = try PartitionedBake.data(shells,size:cell,solid:true,shellParity:parity,edits:edits)
+        #expect(bytes == Octree.encode(grid))
+        // Eight spans cannot hold the full padded XY window.
+        let (split,splitReport) = try PartitionedBake.data(shells,size:cell,solid:true,shellParity:parity,edits:edits,batch:8)
+        #expect(split == bytes && splitReport == report)
+    }
+}
+
 @Test func partitionedBakeMatchesSinglePassBytes() throws {
     var checked = 0, deepest = 0, blocks = 0
     for seed in 0..<48 {
