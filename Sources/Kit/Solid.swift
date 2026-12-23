@@ -112,6 +112,7 @@ public struct VolumeEdit: Codable, Equatable, Sendable {
 struct SolidStats: Sendable, Equatable {
     var impacts: [CellImpact] = []
     var remainingBudget = 75_000_000
+    var multipleShells = false
     var shell = 0, filled = 0, removed = 0, added = 0, painted = 0
 }
 
@@ -317,6 +318,7 @@ enum Solid {
         var budget = 75_000_000
         let shells = parity ? try roots(source,validating:scan) : []
         let groups = parity ? [Array(source.indices)] : try components(source)
+        stats.multipleShells = parity ? shells.contains { $0 != 0 } : groups.count > 1
         for group in groups {
             var columns = [Int:[Crossing]]()
             var count = 0

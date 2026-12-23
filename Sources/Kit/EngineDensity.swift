@@ -1,57 +1,118 @@
 import Foundation
 import simd
 
+/// Exact output dimensions, including the 64-byte header. Planning needs no
+/// voxel traversal and uses the same sample limits as the file reader.
+public struct DensityPlan: Equatable, Sendable {
+    public let side: Int
+    public let bytes: Int
+    public let sampleMetres: Double
+    public var samples: Int { side*side*side }
+    public var fitsSampleLimit: Bool { samples <= Self.limit(occupancy:occupancy) }
+    public var fitsTriangleLimit: Bool { triangles == 0 || samples <= Self.triangleBudget / triangles }
+    private let occupancy: Bool
+    private let triangles: Int
+
+    static let triangleBudget = 250_000_000
+    static func limit(occupancy: Bool) -> Int { occupancy ? 134_217_728 : 16_777_216 }
+
+    init(tree: Octree, factor: Int, occupancy: Bool, useMesh: Bool) throws {
+        let width = 1 << tree.depth
+        guard factor > 0, factor <= width, factor.nonzeroBitCount == 1 else {
+            throw StudioError("Use a power-of-two factor from 1 through the grid side.")
+        }
+        let n = width/factor, count = n*n*n
+        side = n
+        sampleMetres = Double(tree.cell)*Double(factor)
+        bytes = 64 + (occupancy ? (count+7)/8 : 4*count)
+        self.occupancy = occupancy
+        triangles = useMesh && !occupancy ? tree.bytes.svobWord(56) : 0
+    }
+}
+
 extension EngineExports {
-    /// Exact distance to the opposite phase. A uniform node is a closed box,
-    /// so the nearest point is its clamped query. Mixed nodes need refinement.
+    /// The validated tree already represents every empty child. Mark the
+    /// completely filled nodes with one bit each, without expanding the leaves.
     private struct OccupancyTree {
-        let source: Source
-        let counts: [[Int:Int]]
+        let full: [UInt64]
+        let side: Int
+        let cell: Double
 
         init(_ source: Source) throws {
-            self.source = source
-            var levels = [[Int:Int]()]
-            var parents = [Int:Int]()
-            for id in source.occupied {
-                let p = position(id,source.side)
-                parents[Grid.morton(p.x,p.y,p.z)>>3,default:0] += 1
+            side = source.side
+            cell = source.cell
+            var flags = [UInt64](repeating:0,count:(source.tree.nodes+63)/64)
+            try source.tree.bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                func classify(_ node: Int) throws -> Bool {
+                    if node & 4095 == 0 { try Task.checkCancellation() }
+                    let offset = 128 + 8*node
+                    let mask = raw[offset]
+                    var filled = mask == 255
+                    if raw[offset+1] == 0 {
+                        let start = Self.first(raw,offset)
+                        for child in start..<(start+mask.nonzeroBitCount) {
+                            // Visit all descendants even after finding an empty child.
+                            if try !classify(child) { filled = false }
+                        }
+                    }
+                    if filled { flags[node >> 6] |= 1 << (node & 63) }
+                    return filled
+                }
+                _ = try classify(0)
             }
-            levels.append(parents)
-            for _ in 1..<source.tree.depth {
-                try Task.checkCancellation()
-                var next = [Int:Int]()
-                for (prefix,count) in parents { next[prefix>>3,default:0] += count }
-                levels.append(next)
-                parents = next
-            }
-            counts = levels
+            full = flags
         }
 
-        func distance(_ p: D) -> Double {
-            let owner = I(Int(p.x),Int(p.y),Int(p.z)), side = source.side
-            let inside = source.occupied.contains(linear(owner,side))
-            let edge = min(simd_reduce_min(p),Double(side)-simd_reduce_max(p))
-            var best = inside ? edge*edge : Double.infinity
-            func search(_ low: I, _ width: Int, _ level: Int, _ prefix: Int) {
-                let lo = D(low), high = lo+D(repeating:Double(width))
-                let bound = simd_length_squared(p-simd_clamp(p,lo,high))
-                if bound >= best { return }
-                let n = level == 0 ? (source.occupied.contains(linear(low,side)) ? 1 : 0)
-                                   : (counts[level][prefix] ?? 0)
-                if n == 0 || n == width*width*width {
-                    if (n > 0) != inside { best = bound }
-                    return
-                }
-                let half = width/2, mid = low &+ I(repeating:half)
-                let first = (owner.x >= mid.x ? 1 : 0) | (owner.y >= mid.y ? 2 : 0) | (owner.z >= mid.z ? 4 : 0)
-                for order in 0..<8 {
-                    let child = first ^ order
-                    let step = I(child & 1,(child>>1) & 1,child>>2)
-                    search(low &+ step &* half,half,level-1,(prefix<<3)|child)
+        private static func first(_ raw: UnsafeRawBufferPointer, _ offset: Int) -> Int {
+            Int(UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:offset+4,as:UInt32.self)))
+        }
+
+        /// Coordinates in half-cells make every sample and box endpoint exact.
+        /// A centre on a shared face belongs to the cell on its positive side.
+        func distance(_ p: I, in raw: UnsafeRawBufferPointer) -> Double {
+            let extent = side*2
+            func contains() -> Bool {
+                var node = 0, half = side
+                while true {
+                    let offset = 128 + 8*node
+                    let child = (p.x & half != 0 ? 1 : 0) | (p.y & half != 0 ? 2 : 0) | (p.z & half != 0 ? 4 : 0)
+                    let bit = UInt8(1) << child
+                    let mask = raw[offset]
+                    if mask & bit == 0 { return false }
+                    if half == 2 { return true }
+                    node = Self.first(raw,offset) + (mask & (bit-1)).nonzeroBitCount
+                    half >>= 1
                 }
             }
-            search(.zero,side,source.tree.depth,0)
-            return (inside ? -1 : 1)*sqrt(best)*source.cell
+            let inside = contains()
+            let edge = min(p.x,p.y,p.z,extent-p.x,extent-p.y,extent-p.z)
+            var best = inside ? edge*edge : Int.max
+            // A negative index is an absent child. At width two the index
+            // addresses a leaf, so never use it to read the node bitset.
+            func search(_ node: Int, _ x: Int, _ y: Int, _ z: Int, _ width: Int) {
+                let occupied = node >= 0
+                let uniform = !occupied || width == 2 || full[node >> 6] & (1 << (node & 63)) != 0
+                if uniform && occupied == inside { return }
+                let dx = max(0,x-p.x,p.x-x-width)
+                let dy = max(0,y-p.y,p.y-y-width)
+                let dz = max(0,z-p.z,p.z-z-width)
+                let bound = dx*dx+dy*dy+dz*dz
+                if bound >= best { return }
+                if uniform { best = bound; return }
+                let half = width/2, offset = 128 + 8*node
+                let mask = raw[offset], start = Self.first(raw,offset)
+                let closest = (p.x >= x+half ? 1 : 0) | (p.y >= y+half ? 2 : 0) | (p.z >= z+half ? 4 : 0)
+                for order in 0..<8 {
+                    if best == 0 { return }
+                    let child = closest ^ order
+                    let bit = UInt8(1) << child
+                    let index = mask & bit == 0 ? -1 : start + (mask & (bit-1)).nonzeroBitCount
+                    search(index,x+(child & 1)*half,y+((child>>1) & 1)*half,z+(child>>2)*half,half)
+                }
+            }
+            search(0,0,0,0,extent)
+            let metres = sqrt(Double(best))*0.5*cell
+            return inside ? -metres : metres
         }
     }
 
@@ -83,28 +144,28 @@ extension EngineExports {
     }
 
     static func density(_ source: Source, factor: Int, occupancy: Bool) throws -> Data {
-        guard factor > 0, factor <= source.side, factor.nonzeroBitCount == 1 else {
-            throw StudioError("Use a power-of-two factor from 1 through the grid side.")
-        }
-        let n = source.side/factor, count = n*n*n
-        guard count <= (occupancy ? 134_217_728 : 16_777_216) else {
+        try Task.checkCancellation()
+        let plan = try DensityPlan(tree:source.tree,factor:factor,occupancy:occupancy,useMesh:source.reference != nil)
+        let n = plan.side, count = plan.samples
+        guard plan.fitsSampleLimit else {
             throw StudioError("Too many density samples. Increase --factor.")
         }
         var payload = Data()
         if occupancy {
             guard source.reference == nil else { throw StudioError("Use --occupancy without --source.") }
-            payload = Data(repeating:0,count:(count+7)/8)
-            for key in source.occupied {
-                let q = position(key,source.side) / I(repeating:factor)
-                let index = linear(q,n)
-                payload[index/8] |= 1 << (index%8)
+            payload = Data(count:plan.bytes-64)
+            try payload.withUnsafeMutableBytes { (bits: UnsafeMutableRawBufferPointer) in
+                try source.tree.visitOccupied(at:n.trailingZeroBitCount) { key, i in
+                    if i & 4095 == 0 { try Task.checkCancellation() }
+                    let index = linear(Grid.position(key),n)
+                    bits[index/8] |= 1 << (index%8)
+                }
             }
         } else {
-            payload.reserveCapacity(4*count)
-            let sample: (I) -> Double
+            let sample: (I, UnsafeRawBufferPointer) -> Double
             if let project = source.reference {
                 let triangles = try Triangle.scene(project)
-                guard count*triangles.count <= 250_000_000 else {
+                guard plan.fitsTriangleLimit, count*triangles.count <= DensityPlan.triangleBudget else {
                     throw StudioError("Too many triangle distance tests. Increase --factor or omit --source.")
                 }
                 let scale = Float(project["scale"])
@@ -114,11 +175,14 @@ extension EngineExports {
                 }
                 let faces = triangles.map { Face($0,scale:Double(scale)) }
                 var columns = [[Double]](repeating:[],count:n*n)
-                for t in triangles { try scan.crossings(t) { x,y,z in columns[x+y*n].append(z) } }
+                for (i,t) in triangles.enumerated() {
+                    if i & 255 == 0 { try Task.checkCancellation() }
+                    try scan.crossings(t) { x,y,z in columns[x+y*n].append(z) }
+                }
                 guard columns.allSatisfy({ $0.count.isMultiple(of:2) }) else {
                     throw StudioError("Ambiguous density sign. Check the closed mesh.")
                 }
-                sample = { i in
+                sample = { i,_ in
                     let p = source.origin + (D(i)+D(repeating:0.5))*(source.cell*Double(factor))
                     let z = Double(i.z)+0.5
                     var inside = false
@@ -129,15 +193,24 @@ extension EngineExports {
                 }
             } else {
                 let index = try OccupancyTree(source)
-                sample = { index.distance((D($0)+D(repeating:0.5))*Double(factor)) }
+                sample = { i,raw in
+                    index.distance((i &* 2 &+ I(repeating:1)) &* factor,in:raw)
+                }
             }
-            for z in 0..<n {
-                try Task.checkCancellation()
-                for y in 0..<n { for x in 0..<n {
-                    let d = Float(sample(I(x,y,z)))
-                    guard d.isFinite else { throw StudioError("Density distance exceeds Float32 range.") }
-                    append(d.bitPattern,to:&payload)
-                } }
+            payload = Data(count:plan.bytes-64)
+            try source.tree.bytes.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                try payload.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+                    var offset = 0
+                    for z in 0..<n { for y in 0..<n {
+                        try Task.checkCancellation()
+                        for x in 0..<n {
+                            let d = Float(sample(I(x,y,z),raw))
+                            guard d.isFinite else { throw StudioError("Density distance exceeds Float32 range.") }
+                            out.storeBytes(of:d.bitPattern.littleEndian,toByteOffset:offset,as:UInt32.self)
+                            offset += 4
+                        }
+                    } }
+                }
             }
         }
         return try envelope(source,magic:"SDEN",count:count,stride:occupancy ? 0 : 4,factor:factor,payload:payload)

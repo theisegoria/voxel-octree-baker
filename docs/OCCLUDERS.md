@@ -2,6 +2,8 @@
 
 Run `svo-bake occluders solid.svo --out scene.svoocc`. Use a solid SVOB 2 stream. An ordinary v1 snapshot has no solid declaration. Rebake the watertight source with `stream --solid` first. The companion scene.gltf draws the boxes for inspection with a shared unit mesh. Both output paths must be new.
 
+All three engine exports support up to eight million occupied source cells. The CLI checks the declared count in the first 128 bytes before mapping the file. It validates the full input and checks the count again before using the tree. The Mac sheet uses the current validated bake. It keeps Save disabled until a cancelled export finishes.
+
 ## What a box covers
 
 The default is an inner cover of the **voxel solid**. Reject cells on its six exposed faces before merging. Every point inside a box lies in an occupied source cell. A conservative surface bake can bridge a gap between triangles. Do not use a voxel-only cover to cull the original mesh.

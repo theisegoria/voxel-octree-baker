@@ -114,7 +114,7 @@ extension StudioBench {
             let cover = try EngineExports.occluders(source)
             let covered = cover.reduce(0) { $0+$1.volume }
             rows.append(BenchMetric("voxel.solidcube.occluders.boxes",Double(cover.count),"boxes"))
-            rows.append(BenchMetric("voxel.solidcube.occluders.coverage",Double(covered)/Double(source.occupied.count),"fraction",better:"higher"))
+            rows.append(BenchMetric("voxel.solidcube.occluders.coverage",Double(covered)/Double(source.tree.leaves),"fraction",better:"higher"))
             let voxelSource = try EngineExports.Source(boxFile)
             let densityStart = DispatchTime.now().uptimeNanoseconds
             let distances = try EngineExports.density(voxelSource,factor:4,occupancy:false)

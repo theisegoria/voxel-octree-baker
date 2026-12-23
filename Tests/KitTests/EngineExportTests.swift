@@ -91,7 +91,7 @@ import simd
                     if hit(eye,d,triangles) > last { falseHits += 1 }
                 }
             }
-            print("Occlusion triangles \(triangles.count), boxes \(boxes.count), coverage \(boxes.reduce(0) { $0+$1.volume })/\(source.occupied.count), blocked \(blocked), false \(falseHits)")
+            print("Occlusion triangles \(triangles.count), boxes \(boxes.count), coverage \(boxes.reduce(0) { $0+$1.volume })/\(source.tree.leaves), blocked \(blocked), false \(falseHits)")
             #expect(blocked > 0 && falseHits == 0)
             #expect(try Export.occluders(source,cap:1).count == 1)
         }
@@ -126,6 +126,82 @@ import simd
             worst = max(worst,abs(stored-signed*source.cell))
         }
         #expect(worst < 1e-6)
+    }
+
+    @Test func distancesMatchAnExhaustiveSearchAcrossCellBoundaries() throws {
+        // The first solid fills the root. The second has a cavity and an
+        // isolated addition. Include face, edge and corner ties at coarse factors.
+        var hollow = cube(20)
+        hollow.edits = try ["cut,0.4,0.4,0.4,0.18","add,1.4,1.4,1.4,0.04"].map(VolumeEdit.parse)
+        for project in [cube(14.5),hollow] {
+            let source = try Export.Source(Engine.streamed(project).bytes)
+            let side = source.side
+            try #require(side == 8)
+            var filled = Set<Int>()
+            source.tree.visitLeaves { key,_ in filled.insert(Export.linear(Grid.position(key),side)) }
+            if project.edits == nil { #expect(filled.count == side*side*side) }
+            let cells = (0..<(side*side*side)).map { (D(Export.position($0,side)),filled.contains($0)) }
+            for factor in [1,2,4,8] {
+                let data = try Export.density(source,factor:factor,occupancy:false)
+                let n = side/factor
+                var errors = 0
+                for i in 0..<(n*n*n) {
+                    let p = (D(Export.position(i,n))+D(repeating:0.5))*Double(factor)
+                    let inside = filled.contains(Export.linear(SIMD3(Int(p.x),Int(p.y),Int(p.z)),side))
+                    var distance = inside ? min(simd_reduce_min(p),Double(side)-simd_reduce_max(p)) : Double.infinity
+                    for (low,occupied) in cells where occupied != inside {
+                        let nearest = simd_clamp(p,low,low+D(repeating:1))
+                        distance = min(distance,simd_distance(p,nearest))
+                    }
+                    let exact = Float((inside ? -distance : distance)*source.cell)
+                    if Export.word(data,64+4*i) != exact.bitPattern { errors += 1 }
+                }
+                #expect(errors == 0)
+            }
+        }
+    }
+
+    @Test func coarseExportsMatchLeafReductionThroughEveryLevel() throws {
+        var p = cube(10)
+        p.edits = [try VolumeEdit.parse("cut,0.5,0.5,0.5,0.23")]
+        let source = try Export.Source(Engine.streamed(p).bytes)
+        for level in 0...source.tree.depth {
+            let n = 1 << level, factor = source.side/n
+            var expected = Set<Int>()
+            source.tree.visitLeaves { key,_ in
+                expected.insert(Export.linear(Grid.position(key) / SIMD3(repeating:factor),n))
+            }
+            let bits = try Export.density(source,factor:factor,occupancy:true)
+            var payload = Data(count:(n*n*n+7)/8)
+            for id in expected { payload[id/8] |= 1 << (id%8) }
+            #expect(bits.dropFirst(64) == payload)
+            let regular = try Export.farfield(source,level:level,merged:false)
+            let merged = try Export.farfield(source,level:level,merged:true)
+            let boxes = expected.sorted().map { id -> Export.Box in
+                let low = Export.position(id,n) &* factor
+                return Export.Box(low:low,high:low &+ SIMD3(repeating:factor))
+            }
+            #expect(regular.boxes == boxes)
+            let joined = try Export.merge(expected,side:n,tile:n,cap:Int.max)
+            #expect(merged.boxes == joined.map { Export.Box(low:$0.low &* factor,high:$0.high &* factor) })
+        }
+    }
+
+    @Test func boxRecordsRequireAlignedNonemptyBoundsEvenWithValidChecksums() throws {
+        let source = try Export.Source(Engine.streamed(cube(20)).bytes)
+        func file(_ bounds: [UInt32]) throws -> Data {
+            var payload = Data()
+            for value in bounds { Export.append(value,to:&payload) }
+            return try Export.envelope(source,magic:"SFAR",count:1,stride:24,factor:2,payload:payload)
+        }
+        let valid = try file([0,2,4,2,6,8])
+        let box = Export.Box(low:.init(0,2,4),high:.init(2,6,8))
+        #expect(try Export.encodeBoxes(source,[box],magic:"SFAR",factor:2) == valid)
+        #expect(throws:StudioError.self) { try file([1,2,4,2,6,8]) }
+        #expect(throws:StudioError.self) { try file([0,2,4,2,2,8]) }
+        #expect(throws:StudioError.self) { try file([0,2,4,2,6,10]) }
+        #expect(throws:StudioError.self) { try file([0,2,4,2,6]) }
+        #expect(try Export.encodeBoxes(source,[]).count == 64)
     }
 
     @Test func triangleDensityMatchesTheClosedCubeNearItsSurface() throws {
@@ -225,6 +301,96 @@ import simd
         }
     }
 
+    @Test func mappedExportRejectsOversizedHeadersAndDamagedStreams() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".svo")
+        defer { try? FileManager.default.removeItem(at:url) }
+        let stream = try Engine.streamed(cube(20))
+        try stream.bytes.write(to:url)
+        let mapped = try Export.Source(contentsOf:url)
+        #expect(mapped.tree.bytes == stream.flattened)
+
+        var corrupt = stream.bytes
+        corrupt[corrupt.endIndex-1] ^= 1
+        try corrupt.write(to:url,options:.atomic)
+        #expect(throws:StudioError.self) { try Export.Source(contentsOf:url) }
+        #expect(throws:StudioError.self) { try Export.Source(contentsOf:url,requireSolid:false) }
+
+        var header = Data(stream.flattened.prefix(128))
+        var count = Data()
+        Export.append(UInt32(Export.cellLimit+1),to:&count)
+        header.replaceSubrange(20..<24,with:count)
+        try header.write(to:url,options:.atomic)
+        do {
+            _ = try Export.Source(contentsOf:url,requireSolid:false)
+            Issue.record("Oversized input accepted")
+        } catch let error as StudioError {
+            #expect(error.message == "Engine exports support eight million occupied cells. Use a coarser bake.")
+        }
+    }
+
+    @Test func exportPlansCheckLimitsWithoutBuildingLargeOutputs() throws {
+        // Reach depth ten with a few tiny triangles in opposite corners.
+        let a = Triangle(.zero,V3(0.001,0,0),V3(0,0.001,0),V3(repeating:1))
+        let b = Triangle(V3(1,1,1),V3(0.999,1,1),V3(1,0.999,1),V3(repeating:1))
+        let grid = try Grid(Array(repeating:a,count:15)+[b],size:0.001,limit:1024)
+        let tree = try Octree(data:Octree.encode(grid))
+        try #require(tree.depth == 10)
+        let fine = try DensityPlan(tree:tree,factor:1,occupancy:false,useMesh:false)
+        #expect(fine.side == 1024 && fine.bytes == 4_294_967_360 && !fine.fitsSampleLimit)
+        #expect(fine.fitsTriangleLimit) // Voxel distances never evaluate triangles.
+        let bits = try DensityPlan(tree:tree,factor:2,occupancy:true,useMesh:false)
+        #expect(bits.side == 512 && bits.fitsSampleLimit && bits.bytes == 16_777_280)
+        let exact = try DensityPlan(tree:tree,factor:4,occupancy:false,useMesh:true)
+        #expect(exact.fitsSampleLimit && !exact.fitsTriangleLimit)
+        #expect(try DensityPlan(tree:tree,factor:8,occupancy:false,useMesh:true).fitsTriangleLimit)
+        #expect(throws:StudioError.self) { try DensityPlan(tree:tree,factor:0,occupancy:true,useMesh:false) }
+        #expect(throws:StudioError.self) { try FarFieldPlan(tree:tree,level:-1) }
+        #expect(throws:StudioError.self) { try FarFieldPlan(tree:tree,level:11) }
+        let source = try Export.Source(tree:tree,verifiedReference:nil)
+        #expect(throws:StudioError.self) { try Export.density(source,factor:1,occupancy:false) }
+        for level in [0,4,5,6,9,10] {
+            let plan = try FarFieldPlan(tree:tree,level:level)
+            let output = try Export.farfield(source,level:level,merged:false)
+            #expect(plan.boxes == output.boxes.count && plan.bytes == 64+output.boxes.count*24)
+            if level == 10 {
+                // Sparse boxes fit, but even one bit per cell exceeds the dense limit.
+                #expect(throws:StudioError.self) { try Export.density(source,factor:output.factor,occupancy:true) }
+                continue
+            }
+            let packed = try Export.density(source,factor:output.factor,occupancy:true)
+            for box in output.boxes {
+                let id = Export.linear(box.low / SIMD3(repeating:output.factor),1 << level)
+                #expect(packed[64+id/8] & (1 << (id%8)) != 0)
+            }
+        }
+    }
+
+    @Test func exportSheetKnowsWhenSeveralShellsRequireVoxelDistances() throws {
+        var project = Project()
+        project.solid = true
+        for split in [false,true] {
+            project.partitioned = split
+            let snapshot = try #require(Engine.preview(project,mode:4,time:0).engineSnapshot)
+            #expect(snapshot.canUseMesh && snapshot.multipleShells)
+        }
+    }
+
+    @Test func cancelledEngineExportsLeaveNoFiles() async throws {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:work,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:work) }
+        let snapshot = try #require(Engine.preview(cube(20),mode:4,time:0).engineSnapshot)
+        for output in [EngineOutput.occluders(cap:10),.density(factor:1,occupancy:false),.farfield(level:2,merged:false)] {
+            let url = work.appendingPathComponent("data."+output.fileExtension)
+            let result = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                try snapshot.export(output,to:url)
+            }
+            await #expect(throws:CancellationError.self) { try await result.value }
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath:work.path).isEmpty)
+    }
+
     @Test func inspectorUsesTheValidatedBakeAndMatchesTheCLI() throws {
         let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:work,withIntermediateDirectories:false)
@@ -242,12 +408,14 @@ import simd
         let imported = try snapshot(Engine.importing(stream.bytes,named:"scene.svo",into:Project()))
         let plain = try snapshot(Engine.importing(stream.flattened,named:"scene.svo",into:Project()))
         #expect(authored.canUseMesh && authored.matches(project) && !authored.matches(cube(2)))
+        #expect(authored.fitsCellLimit && !authored.multipleShells)
         #expect(imported.solid && !imported.canUseMesh && !plain.solid)
         let cases: [(EngineOutput,String,[String])] = [
             (.occluders(cap:64),"occluders",["--cap","64","--source",mesh.path]),
             (.density(factor:2,occupancy:false),"density",["--factor","2","--source",mesh.path]),
             (.density(factor:4,occupancy:true),"density",["--factor","4","--occupancy"]),
             (.density(factor:4,occupancy:false),"density",[]),
+            (.farfield(level:3,merged:false),"farfield",["--level","3"]),
             (.farfield(level:3,merged:true),"farfield",["--level","3","--merge"])
         ]
         for (output,command,options) in cases {
@@ -259,6 +427,15 @@ import simd
             _ = try Engine.run([command,input.path,"--out",reference.path]+options)
             let data = try Data(contentsOf:reference)
             try checkFile(Data(contentsOf:file),data)
+            switch output {
+            case let .density(factor,bits):
+                let plan = try source.densityPlan(factor:factor,occupancy:bits,useMesh:useMesh)
+                #expect(plan.bytes == data.count && plan.samples == Int(Export.word(data,8)))
+                #expect(plan.sampleMetres == Double(Float(bitPattern:Export.word(data,28)))*Double(factor))
+            case .farfield(let level,false):
+                #expect(try source.farFieldPlan(level:level).bytes == data.count)
+            default: break
+            }
             if command == "occluders" {
                 let left = try Data(contentsOf:file.deletingPathExtension().appendingPathExtension("gltf"))
                 let right = try Data(contentsOf:reference.deletingPathExtension().appendingPathExtension("gltf"))

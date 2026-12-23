@@ -1,10 +1,13 @@
 import Foundation
+import SVOReader
 import simd
 
 /// Engine sidecars never change the source snapshot, project or edit log.
 enum EngineExports {
     typealias I = SIMD3<Int>
     typealias D = SIMD3<Double>
+    static let cellLimit = 8_000_000
+    static let boxLimit = 2_000_000
 
     struct Box: Equatable {
         let low, high: I
@@ -19,21 +22,40 @@ enum EngineExports {
         var side: Int { 1 << tree.depth }
         var origin: D { D(tree.origin) }
         var cell: Double { Double(tree.cell) }
-        let occupied: Set<Int>
         let reference: Project?
 
+        /// Refuse oversized inputs from the header before allocating canonical
+        /// bytes. The mapped reader still checks the entire file before use.
+        init(contentsOf url: URL, reference: Project? = nil, requireSolid: Bool = true) throws {
+            guard let summary = try? OctreeSummary.read(from:url) else {
+                throw StudioError("Invalid or unsupported SVOB file.")
+            }
+            try Self.checkCount(summary.leafCount)
+            try Task.checkCancellation()
+            guard let file = try? OctreeFile(contentsOf:url) else {
+                throw StudioError("Invalid or unsupported SVOB file.")
+            }
+            try self.init(file,reference:reference,requireSolid:requireSolid)
+        }
+
         init(_ bytes: Data, reference: Project? = nil, requireSolid: Bool = true) throws {
-            let tree: Octree
+            guard let file = try? OctreeFile(data:bytes) else {
+                throw StudioError("Invalid or unsupported SVOB file.")
+            }
+            try self.init(file,reference:reference,requireSolid:requireSolid)
+        }
+
+        private init(_ file: OctreeFile, reference: Project?, requireSolid: Bool) throws {
+            try Self.checkCount(file.leafCount)
             if requireSolid {
-                guard StreamedOctree.isStreamed(bytes) else {
+                guard let stream = file.stream else {
                     throw StudioError("No solid declaration. Use stream --solid on the original closed mesh.")
                 }
-                let stream = try StreamedOctree(data:bytes)
                 guard stream.solid else {
                     throw StudioError("A surface has no solid interior. Close the mesh and bake with stream --solid.")
                 }
-                tree = stream.tree
-            } else { tree = try Octree.reading(bytes) }
+            }
+            let tree = Octree(validated:file)
             var verified: Project?
             if var recipe = reference {
                 guard !recipe.isOctree, !recipe.isTerrain, (recipe.edits ?? []).isEmpty else {
@@ -52,33 +74,41 @@ enum EngineExports {
             try self.init(tree:tree,verifiedReference:verified)
         }
 
-        init(tree: Octree, verifiedReference: Project?) throws {
-            guard tree.leaves <= 8_000_000 else {
+        private static func checkCount(_ count: Int) throws {
+            guard count <= cellLimit else {
                 throw StudioError("Engine exports support eight million occupied cells. Use a coarser bake.")
             }
+        }
+
+        init(tree: Octree, verifiedReference: Project?) throws {
+            try Self.checkCount(tree.leaves)
             self.tree = tree
             self.reference = verifiedReference
-            let n = 1 << tree.depth
+        }
+
+        /// Only occluder erosion needs random access to individual cells.
+        func interior() throws -> Set<Int> {
+            let n = side
             var occupied = Set<Int>()
             occupied.reserveCapacity(tree.leaves)
             try tree.visitLeaves { key, index in
                 if index & 4095 == 0 { try Task.checkCancellation() }
                 occupied.insert(linear(Grid.position(key),n))
             }
-            self.occupied = occupied
-        }
-
-        func interior() throws -> Set<Int> {
             if var recipe = reference {
                 recipe.solid = nil
                 recipe.setShellParity(false)
                 let shell = try Engine.baked(recipe)
-                var inside = occupied
-                shell.visitLeaves { key,_ in inside.remove(linear(Grid.position(key),side)) }
-                return inside
+                try shell.visitLeaves { key,index in
+                    if index & 4095 == 0 { try Task.checkCancellation() }
+                    occupied.remove(linear(Grid.position(key),n))
+                }
+                return occupied
             }
-            let n = side
-            return occupied.filter { id in
+            var visited = 0
+            return try occupied.filter { id in
+                if visited & 4095 == 0 { try Task.checkCancellation() }
+                visited += 1
                 let p = position(id,n)
                 return min(p.x,p.y,p.z) > 0 && max(p.x,p.y,p.z) < n-1 &&
                     occupied.contains(id-1) && occupied.contains(id+1) &&
@@ -95,8 +125,10 @@ enum EngineExports {
     static func merge(_ keys: Set<Int>, side: Int, tile: Int, cap: Int) throws -> [Box] {
         guard cap > 0, tile > 0 else { throw StudioError("Use a positive box cap and tile size.") }
         var remaining = keys, counts = [Int:Int](), result = [Box]()
-        for id in keys.sorted() where remaining.contains(id) {
-            if id & 1023 == 0 { try Task.checkCancellation() }
+        try Task.checkCancellation()
+        for (ordinal,id) in keys.sorted().enumerated() {
+            if ordinal & 4095 == 0 { try Task.checkCancellation() }
+            guard remaining.contains(id) else { continue }
             let low = position(id,side), region = low / I(repeating:tile)
             let tileID = linear(region,side)
             guard counts[tileID,default:0] < cap else { continue }
@@ -105,6 +137,7 @@ enum EngineExports {
                 let end = min(side,(region[axis]+1)*tile)
                 let u = (axis+1)%3, v = (axis+2)%3
                 expand: while high[axis] < end {
+                    if high[axis] & 63 == 0 { try Task.checkCancellation() }
                     var p = low
                     p[axis] = high[axis]
                     for b in low[v]..<high[v] {
@@ -117,11 +150,14 @@ enum EngineExports {
                     high[axis] += 1
                 }
             }
-            for z in low.z..<high.z { for y in low.y..<high.y { for x in low.x..<high.x {
-                remaining.remove(linear(I(x,y,z),side))
-            } } }
+            for z in low.z..<high.z {
+                try Task.checkCancellation()
+                for y in low.y..<high.y { for x in low.x..<high.x {
+                    remaining.remove(linear(I(x,y,z),side))
+                } }
+            }
             counts[tileID,default:0] += 1
-            guard result.count < 2_000_000 else { throw StudioError("Too many boxes. Choose a coarser grid.") }
+            guard result.count < boxLimit else { throw StudioError("Too many boxes. Choose a coarser grid.") }
             result.append(Box(low:low,high:high))
         }
         return result
@@ -133,26 +169,37 @@ enum EngineExports {
     }
 
     static func farfield(_ source: Source, level: Int, merged: Bool) throws -> (boxes:[Box],factor:Int) {
-        guard (0...source.tree.depth).contains(level) else {
-            throw StudioError("Choose a level between 0 and the source tree depth.")
-        }
+        let plan = try FarFieldPlan(tree:source.tree,level:level)
         let side = 1 << level, factor = source.side/side
-        var coarse = Set<Int>()
-        for key in source.occupied {
-            let p = position(key,source.side) / I(repeating:factor)
-            coarse.insert(linear(p,side))
-        }
-        let boxes: [Box]
+        let count = plan.boxes
+        try Task.checkCancellation()
         if merged {
-            boxes = try merge(coarse,side:side,tile:side,cap:Int.max)
-        } else {
-            guard coarse.count <= 2_000_000 else { throw StudioError("Choose a coarser level or use --merge.") }
-            boxes = coarse.sorted().map {
-                let p = position($0,side)
-                return Box(low:p,high:p &+ I(repeating:1))
+            var coarse = Set<Int>()
+            coarse.reserveCapacity(count)
+            try source.tree.visitOccupied(at:level) { key,index in
+                if index & 4095 == 0 { try Task.checkCancellation() }
+                coarse.insert(linear(Grid.position(key),side))
             }
+            var boxes = try merge(coarse,side:side,tile:side,cap:Int.max)
+            for i in boxes.indices {
+                boxes[i] = Box(low:boxes[i].low &* factor,high:boxes[i].high &* factor)
+            }
+            return (boxes,factor)
         }
-        return (boxes.map { Box(low:$0.low &* factor,high:$0.high &* factor) },factor)
+        guard plan.fitsBoxLimit else { throw StudioError("Choose a coarser level or use --merge.") }
+        var keys = [Int]()
+        keys.reserveCapacity(count)
+        try source.tree.visitOccupied(at:level) { key,index in
+            if index & 4095 == 0 { try Task.checkCancellation() }
+            keys.append(linear(Grid.position(key),side))
+        }
+        keys.sort()
+        let boxes = try keys.enumerated().map { index,key in
+            if index & 4095 == 0 { try Task.checkCancellation() }
+            let low = position(key,side) &* factor
+            return Box(low:low,high:low &+ I(repeating:factor))
+        }
+        return (boxes,factor)
     }
 
     static func append(_ value: UInt32, to data: inout Data) {
@@ -181,10 +228,18 @@ enum EngineExports {
     }
 
     static func encodeBoxes(_ source: Source, _ boxes: [Box], magic: String = "SOCC", factor: Int = 1) throws -> Data {
-        guard boxes.count <= 2_000_000 else { throw StudioError("Too many boxes. Choose a coarser grid.") }
-        var payload = Data(capacity:boxes.count*24)
-        for box in boxes {
-            for p in [box.low,box.high] { for axis in 0..<3 { append(UInt32(p[axis]),to:&payload) } }
+        guard boxes.count <= boxLimit else { throw StudioError("Too many boxes. Choose a coarser grid.") }
+        var payload = Data(count:boxes.count*24)
+        try payload.withUnsafeMutableBytes { (out: UnsafeMutableRawBufferPointer) in
+            for (i,box) in boxes.enumerated() {
+                if i & 4095 == 0 { try Task.checkCancellation() }
+                for axis in 0..<3 {
+                    let offset = i*24 + axis*4
+                    let lo = UInt32(box.low[axis]), hi = UInt32(box.high[axis])
+                    out.storeBytes(of:lo.littleEndian,toByteOffset:offset,as:UInt32.self)
+                    out.storeBytes(of:hi.littleEndian,toByteOffset:offset+12,as:UInt32.self)
+                }
+            }
         }
         return try envelope(source,magic:magic,count:boxes.count,stride:24,factor:factor,payload:payload)
     }
@@ -207,20 +262,33 @@ enum EngineExports {
             let n = side/factor
             guard count == n*n*n else { throw invalid }
             if stride == 0 {
-                guard domain == 0, count <= 134_217_728, file.count == 64+(count+7)/8 else { throw invalid }
+                guard domain == 0, count <= DensityPlan.limit(occupancy:true), file.count == 64+(count+7)/8 else { throw invalid }
                 if count%8 != 0, file.last! >> (count%8) != 0 { throw invalid }
             } else {
-                guard stride == 4, count <= 16_777_216, file.count == 64+4*count else { throw invalid }
-                for i in 0..<count where !Float(bitPattern:word(file,64+i*4)).isFinite { throw invalid }
+                guard stride == 4, count <= DensityPlan.limit(occupancy:false), file.count == 64+4*count else { throw invalid }
+                try file.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                    for i in 0..<count {
+                        if i & 4095 == 0 { try Task.checkCancellation() }
+                        let bits = raw.loadUnaligned(fromByteOffset:64+4*i,as:UInt32.self)
+                        guard Float(bitPattern:UInt32(littleEndian:bits)).isFinite else { throw invalid }
+                    }
+                }
             }
             return
         }
         guard (magic == "SOCC" && factor == 1) || (magic == "SFAR" && domain == 0), stride == 24,
-              count <= 2_000_000, file.count == 64+count*24 else { throw invalid }
-        for i in 0..<count { for axis in 0..<3 {
-            let lo = Int(word(file,64+i*24+axis*4)), hi = Int(word(file,76+i*24+axis*4))
-            guard lo < hi, hi <= side, lo%factor == 0, hi%factor == 0 else { throw invalid }
-        } }
+              count <= boxLimit, file.count == 64+count*24 else { throw invalid }
+        try file.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            for i in 0..<count {
+                if i & 4095 == 0 { try Task.checkCancellation() }
+                for axis in 0..<3 {
+                    let offset = 64 + i*24 + axis*4
+                    let lo = Int(UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:offset,as:UInt32.self)))
+                    let hi = Int(UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:offset+12,as:UInt32.self)))
+                    guard lo < hi, hi <= side, lo%factor == 0, hi%factor == 0 else { throw invalid }
+                }
+            }
+        }
     }
 
     /// Reuse one indexed cube. Node transformations place each box in metres.
@@ -260,13 +328,29 @@ enum EngineExports {
         let scene = try gltf(source,boxes)
         try Task.checkCancellation()
         try scene.write(to:preview,options:.withoutOverwriting)
-        do { try file.write(to:url,options:.withoutOverwriting) }
-        catch {
+        do {
+            try Task.checkCancellation()
+            try file.write(to:url,options:.withoutOverwriting)
+        } catch {
             if (try? Data(contentsOf:preview)) == scene { try? FileManager.default.removeItem(at:preview) }
             throw error
         }
-        return ["boxes":boxes.count,"coverage":Double(boxes.reduce(0) { $0+$1.volume })/Double(source.occupied.count),
+        return ["boxes":boxes.count,"coverage":Double(boxes.reduce(0) { $0+$1.volume })/Double(source.tree.leaves),
                 "domain":source.reference == nil ? "voxels" : "source triangles","gltf":preview.path]
+    }
+}
+
+/// Counts before any optional merge, available from the validated level table.
+public struct FarFieldPlan: Sendable, Equatable {
+    public let boxes: Int
+    public var bytes: Int { 64 + boxes*24 }
+    public var fitsBoxLimit: Bool { boxes <= EngineExports.boxLimit }
+
+    init(tree: Octree, level: Int) throws {
+        guard (0...tree.depth).contains(level) else {
+            throw StudioError("Choose a level between 0 and the source tree depth.")
+        }
+        boxes = level == tree.depth ? tree.leaves : tree.levelCounts[level]
     }
 }
 
@@ -319,7 +403,11 @@ public struct EngineExportSnapshot: Identifiable, Sendable {
     public var name: String { project.name }
     public var canUseMesh: Bool { solid && !project.isOctree && (project.edits ?? []).isEmpty }
 
-    init(project: Project, tree: Octree) {
+    public let multipleShells: Bool
+    public var fitsCellLimit: Bool { tree.leaves <= EngineExports.cellLimit }
+
+    init(project: Project, tree: Octree, stats: SolidStats?) {
+        multipleShells = stats?.multipleShells == true
         self.tree = tree
         self.project = project
         if project.isOctree, let bytes = project.input {
@@ -329,6 +417,14 @@ public struct EngineExportSnapshot: Identifiable, Sendable {
     }
 
     public func matches(_ current: Project) -> Bool { current == project }
+
+    public func densityPlan(factor: Int, occupancy: Bool, useMesh: Bool) throws -> DensityPlan {
+        try DensityPlan(tree:tree,factor:factor,occupancy:occupancy,useMesh:useMesh)
+    }
+
+    public func farFieldPlan(level: Int) throws -> FarFieldPlan {
+        try FarFieldPlan(tree:tree,level:level)
+    }
 
     public func export(_ output: EngineOutput, to url: URL, useMesh: Bool = false) throws {
         try Task.checkCancellation()

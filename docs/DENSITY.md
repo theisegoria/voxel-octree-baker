@@ -10,6 +10,10 @@ Validate both CRCs and require all twelve reserved bytes zero. Reject more than 
 
 ## Checks and limits
 
-The voxel evaluator searches mixed octants and uses distance to a clamped box on uniform nodes. A fully occupied root still has an outside boundary. On the 5 cm cube the check visits all 32³ signed samples and all 512 factor-four occupancy bits.
+The Mac sheet calculates N, spacing and total file bytes from the loaded bake before any sampling. It disables Save when the selected grid or triangle count exceeds a limit. For meshes with several shells the sheet offers voxel distances and occupancy. The CLI rejects an explicit triangle distance request on those meshes.
+
+The voxel evaluator marks completely filled nodes with one bit per node. It searches mixed octants nearest child first and skips a box if its lower distance bound cannot improve the result. Sample positions and squared distances use integer half-cell units until the final conversion to metres. Even a fully occupied root has an outside boundary. Occupancy visits each occupied prefix at the requested level just once.
+
+On the 5 cm cube the check visits all 32³ signed samples and all 512 factor-four occupancy bits. On two 8³ fixtures the check compares every float bit pattern to an exhaustive search at factors 1, 2, 4 and 8. This includes a full root, an internal cut, an isolated addition and sample centres exactly on cell boundaries.
 
 Triangle mode tests each sample against each face and charges a maximum of 250 million face tests. It uses the bake's half-open column scan for signs. For the 2 cm unit cube on the M5, trilinear samples at 100,000 seeded positions near its six faces differed from the analytic triangle solid by at most 6.723 mm (half a source voxel is 10 mm). The full grid had zero wrong signs beyond the one-voxel band. This measures that fixture at factor 1. Coarser output and different geometry require their own checks.

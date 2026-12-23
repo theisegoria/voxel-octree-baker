@@ -610,6 +610,7 @@ enum PartitionedBake {
         }
         if solid {
             roots = try Solid.roots(source,validating:shellParity ? scan : nil)
+            stats.multipleShells = roots.contains { $0 != 0 }
             var tileReferences = 0
             for (index, tri) in source.enumerated() {
                 if index % 256 == 0 { try Task.checkCancellation() }

@@ -182,7 +182,7 @@ public enum Engine {
             }
             view.publication = publication
             let snapshot = publication?.stream.tree ?? tree
-            view.engineSnapshot = EngineExportSnapshot(project:project,tree:snapshot)
+            view.engineSnapshot = EngineExportSnapshot(project:project,tree:snapshot,stats:stats)
             view.octree = snapshot.bytes
             return view
         }
@@ -833,13 +833,13 @@ public enum Engine {
             let cap = arguments.contains("--cap") ? Int(try value("--cap")) : 256
             guard let cap else { throw StudioError("Use a box cap between 1 and 2,000,000.") }
             let reference = arguments.contains("--source") ? try load(URL(fileURLWithPath:value("--source"))) : nil
-            let source = try EngineExports.Source(Data(contentsOf:URL(fileURLWithPath:arguments[1])),reference:reference)
+            let source = try EngineExports.Source(contentsOf:URL(fileURLWithPath:arguments[1]),reference:reference)
             return try format(EngineOutput.occluders(cap:cap).write(source,to:URL(fileURLWithPath:value("--out"))))
         case "density":
             try validateFlags(after:2,values:["--out","--factor","--source"],switches:["--json","--occupancy"])
             let url = URL(fileURLWithPath:try value("--out"))
             let reference = arguments.contains("--source") ? try load(URL(fileURLWithPath:value("--source"))) : nil
-            let source = try EngineExports.Source(Data(contentsOf:URL(fileURLWithPath:arguments[1])),reference:reference)
+            let source = try EngineExports.Source(contentsOf:URL(fileURLWithPath:arguments[1]),reference:reference)
             let factor = arguments.contains("--factor") ? Int(try value("--factor")) : min(4,source.side)
             guard let factor else { throw StudioError("Use a power-of-two sample factor.") }
             let bits = arguments.contains("--occupancy")
@@ -847,7 +847,7 @@ public enum Engine {
         case "farfield":
             try validateFlags(after:2,values:["--out","--level"],switches:["--json","--merge"])
             let url = URL(fileURLWithPath:try value("--out"))
-            let source = try EngineExports.Source(Data(contentsOf:URL(fileURLWithPath:arguments[1])),requireSolid:false)
+            let source = try EngineExports.Source(contentsOf:URL(fileURLWithPath:arguments[1]),requireSolid:false)
             let level = arguments.contains("--level") ? Int(try value("--level")) : min(5,source.tree.depth)
             guard let level else { throw StudioError("Use a whole-number octree level.") }
             return try format(EngineOutput.farfield(level:level,merged:arguments.contains("--merge")).write(source,to:url))

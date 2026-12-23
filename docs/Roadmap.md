@@ -8,7 +8,7 @@ A `.svoproject` project is a versioned JSON document with the tool identifier, a
 
 ## December engine outputs
 
-The standalone CLI can export [interior boxes and inspection geometry](OCCLUDERS.md), [signed distances and occupancy](DENSITY.md) and [coarse node boxes](FARFIELD.md). The [status table](../README.md#feature-status) covers the verified scope. The [Studio Link pin](STUDIOLINK.md#voxel-snapshots-and-edit-logs) transports both versions of voxel streams and edit logs with ticket schema 1.
+The Mac inspector and standalone CLI can export [interior boxes and inspection geometry](OCCLUDERS.md), [signed distances and occupancy](DENSITY.md) and [coarse node boxes](FARFIELD.md). The [status table](../README.md#feature-status) covers the verified scope. The [Studio Link pin](STUDIOLINK.md#voxel-snapshots-and-edit-logs) transports both versions of voxel streams and edit logs with ticket schema 1.
 
 ## Validation and development priorities
 

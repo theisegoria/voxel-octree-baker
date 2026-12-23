@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 struct EngineExportSheet: View {
     private enum Kind { case occluders, density, farfield }
 
-    private struct Job: Equatable, Sendable {
+    private struct Job: Sendable {
         let output: EngineOutput
         let destination: URL
         let useMesh: Bool
@@ -22,7 +22,8 @@ struct EngineExportSheet: View {
     @State private var useMesh: Bool
     @State private var level: Int
     @State private var merge = false
-    @State private var job: Job?
+    @State private var writer: Task<Void,Never>?
+    @State private var cancelling = false
     @State private var issue: String?
 
     init(source: EngineExportSnapshot, didExport: @escaping (URL) -> Void) {
@@ -43,7 +44,35 @@ struct EngineExportSheet: View {
     }
 
     private var allowsMesh: Bool {
-        source.canUseMesh && (kind == .occluders || (kind == .density && !occupancy))
+        source.canUseMesh && (kind == .occluders || (kind == .density && !occupancy && !source.multipleShells))
+    }
+
+    private var density: DensityPlan? {
+        guard kind == .density else { return nil }
+        return try? source.densityPlan(factor:1 << samplePower,occupancy:occupancy,useMesh:allowsMesh && useMesh)
+    }
+
+    private var proxies: FarFieldPlan? {
+        guard kind == .farfield else { return nil }
+        return try? source.farFieldPlan(level:level)
+    }
+
+    private var warning: String? {
+        if !source.fitsCellLimit {
+            return String(localized:"Engine exports support eight million occupied cells. Use a coarser bake.")
+        }
+        if let density {
+            if !density.fitsSampleLimit {
+                return String(localized:"Too many samples. Increase Voxels per sample edge.")
+            }
+            if !density.fitsTriangleLimit {
+                return String(localized:"Too many triangle tests. Increase Voxels per sample edge or turn off Use original triangles.")
+            }
+        }
+        if !merge, let proxies, !proxies.fitsBoxLimit {
+            return String(localized:"Too many boxes. Choose a lower level or turn on Merge adjacent boxes.")
+        }
+        return nil
     }
 
     var body: some View {
@@ -65,7 +94,10 @@ struct EngineExportSheet: View {
                     Toggle("Use original triangles",isOn:$useMesh)
                 }
             }
-            .disabled(job != nil)
+            .disabled(writer != nil)
+            dimensions
+                .font(.callout)
+                .monospacedDigit()
             Group {
                 switch kind {
                 case .occluders:
@@ -78,6 +110,8 @@ struct EngineExportSheet: View {
                         Text("One bit marks each block containing an occupied voxel.")
                     } else if allowsMesh && useMesh {
                         Text("Signed distance in metres to one closed mesh shell.")
+                    } else if source.canUseMesh && source.multipleShells {
+                        Text("This mesh has several shells. Distances use the boundary of the baked voxels.")
                     } else {
                         Text("Signed distance in metres to the boundary of the baked voxels.")
                     }
@@ -89,40 +123,55 @@ struct EngineExportSheet: View {
                 }
             }
             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-            if let issue {
-                Label { Text(verbatim:issue).textSelection(.enabled) } icon: {
+            if let message = warning ?? issue {
+                Label { Text(verbatim:message).textSelection(.enabled) } icon: {
                     Image(systemName:"exclamationmark.triangle")
                 }
                 .fixedSize(horizontal:false,vertical:true)
             }
             Divider()
             HStack {
-                if job != nil { ProgressView("Exporting…").controlSize(.small) }
+                if cancelling { ProgressView("Cancelling…").controlSize(.small) }
+                else if writer != nil { ProgressView("Exporting…").controlSize(.small) }
                 else { Text(verbatim:"." + output.fileExtension).monospaced().foregroundStyle(.secondary) }
                 Spacer()
                 Button("Cancel",role:.cancel) {
-                    if job == nil { dismiss() } else { job = nil }
-                }.keyboardShortcut(.cancelAction)
+                    if let writer {
+                        cancelling = true
+                        writer.cancel()
+                    } else { dismiss() }
+                }.keyboardShortcut(.cancelAction).disabled(cancelling)
                 Button("Save…",action:chooseDestination)
-                    .keyboardShortcut(.defaultAction).disabled(job != nil)
+                    .keyboardShortcut(.defaultAction).disabled(writer != nil || warning != nil)
             }
         }
         .padding(20)
         .frame(minWidth:420,idealWidth:470,maxWidth:600)
         .fixedSize(horizontal:false,vertical:true)
-        .interactiveDismissDisabled(job != nil)
-        .task(id:job) {
-            guard let request = job else { return }
-            do {
-                try await Self.write(source,request)
-                try Task.checkCancellation()
-                didExport(request.destination)
-                dismiss()
-            } catch {
-                guard !Task.isCancelled else { return }
-                job = nil
-                let message = (error as? StudioError)?.message ?? error.localizedDescription
-                issue = Bundle.main.localizedString(forKey:message,value:message,table:nil)
+        .interactiveDismissDisabled(writer != nil)
+        .onChange(of:output) { issue = nil }
+        .onChange(of:useMesh) { issue = nil }
+        .onDisappear { writer?.cancel() }
+    }
+
+    @ViewBuilder private var dimensions: some View {
+        if let density {
+            let n = density.side.formatted()
+            VStack(spacing:4) {
+                LabeledContent("Sample grid") { Text(verbatim:"\(n) × \(n) × \(n)") }
+                LabeledContent("Sample spacing (m)") {
+                    Text(density.sampleMetres,format:.number.precision(.significantDigits(1...6)))
+                }
+                LabeledContent("File size (bytes)") { Text(density.bytes,format:.number) }
+            }
+        } else if let proxies {
+            VStack(spacing:4) {
+                if merge {
+                    LabeledContent("Boxes before merging") { Text(proxies.boxes,format:.number) }
+                } else {
+                    LabeledContent("Boxes") { Text(proxies.boxes,format:.number) }
+                    LabeledContent("File size (bytes)") { Text(proxies.bytes,format:.number) }
+                }
             }
         }
     }
@@ -153,7 +202,22 @@ struct EngineExportSheet: View {
         panel.message = String(localized:"Choose a new filename. Existing engine data is preserved.")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         issue = nil
-        job = Job(output:output,destination:url,useMesh:allowsMesh && useMesh)
+        let request = Job(output:output,destination:url,useMesh:allowsMesh && useMesh)
+        // Keep the controls locked until the cancelled worker really returns.
+        // A successful write still counts if Cancel arrived during publication.
+        writer = Task {
+            defer { writer = nil; cancelling = false }
+            do {
+                try await Self.write(source,request)
+                didExport(request.destination)
+                dismiss()
+            } catch is CancellationError {
+                return
+            } catch {
+                let message = (error as? StudioError)?.message ?? error.localizedDescription
+                issue = Bundle.main.localizedString(forKey:message,value:message,table:nil)
+            }
+        }
     }
 
     @concurrent private static func write(_ source: EngineExportSnapshot, _ job: Job) async throws {

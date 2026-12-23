@@ -102,6 +102,20 @@ Wet.terrain --cell-cm 50
 
 The writer builds a compact tree of child masks for each block, reserves siblings together and emits eight-byte words. It fills whole blocks below the lowest surviving rock surface in one pass. Partial blocks and blocks with a deep cut retain per-cell material checks. The final file is verified directly on a read-only mapping before the destination changes. These figures describe v1 file exports. Interactive previews, comparison and v2 conversion have separate memory costs.
 
+## Engine export CPU comparison
+
+On 23 December 2026 the input was the one-metre solid cube from `StudioBench.editCube()` at 5 cm, with 9,261 occupied cells in a 32³ grid. Each timed call opens the same in-memory SVOB 2 bytes, validates them and builds and checks the entire sidecar. The timer excludes the source bake, filesystem and result comparison. Both versions of the export code used `swiftc -O`, the same unoptimised StudioKit dependencies and the same process on an Apple M5 with 24 GiB, macOS 27.3 and Swift 6.4.4.
+
+After a warm-up pair, 21 pairs alternated execution order per output. Every pair produced identical bytes. These are median elapsed times for this comparison only. The regular CPU gate times density from an already open source at factor four.
+
+| Output | Earlier code (48a6d7d) | Updated | Faster pairs |
+| --- | ---: | ---: | ---: |
+| [Voxel distance](DENSITY.md), factor 2 | 12.51 ms | 5.43 ms | 21 / 21 |
+| Occupancy, factor 4 | 7.75 ms | 2.70 ms | 21 / 21 |
+| [Far-field boxes](FARFIELD.md), level 3, separate | 4.69 ms | 4.31 ms | 14 / 21 |
+
+The far-field timings overlapped considerably. The earlier code ranged from 3.90 to 7.98 ms and the updated code from 2.62 to 7.15 ms. The main change here is that coarse traversal no longer materialises all occupied leaves. Measure larger production scenes separately. See the [partitioned bake comparison](Engine.md#small-cpu-comparison-23-december-2026) for separate measurements of the bake itself.
+
 ## Leaf attributes and checksums
 
 `script/test_stream.sh` checks two candidate encodings in memory. The public SVOB layouts are unchanged. A palette stores distinct eight-byte attributes per chunk and a packed index per leaf. The run variant stores the starts and packed indices of consecutive equal attributes. Either variant keeps raw attributes when compression would make the chunk larger.

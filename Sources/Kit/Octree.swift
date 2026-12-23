@@ -123,6 +123,15 @@ struct Octree: Sendable {
     /// Walk each occupied cell exactly once, carrying the physical attribute
     /// index through chunk boundaries. A validated tree is at most ten levels deep.
     func visitLeaves(in prefixes: Set<Int>? = nil, _ visit: (Int, Int) throws -> Void) rethrows {
+        try visitOccupied(at:depth,in:prefixes,visit)
+    }
+
+    /// Stop at the requested level. Each occupied prefix is unique and its
+    /// index addresses a node, or an attribute at the finest level.
+    func visitOccupied(at target: Int, in prefixes: Set<Int>? = nil,
+                       _ visit: (Int, Int) throws -> Void) rethrows {
+        precondition((0...depth).contains(target))
+        if target == 0 { return try visit(0,0) }
         try bytes.withUnsafeBytes { raw in
             func walk(_ node: Int, _ prefix: Int, _ level: Int) throws {
                 if level == 5, let prefixes, !prefixes.contains(prefix) { return }
@@ -131,7 +140,7 @@ struct Octree: Sendable {
                 var index = Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: offset + 4, as: UInt32.self)))
                 for child in 0..<8 where mask & (1 << child) != 0 {
                     let key = (prefix << 3) | child
-                    if level == depth - 1 { try visit(key, index) }
+                    if level == target - 1 { try visit(key, index) }
                     else { try walk(index, key, level + 1) }
                     index += 1
                 }

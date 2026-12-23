@@ -54,7 +54,11 @@ The [solid authoring guide](docs/SVO_FORMAT.md) describes supported meshes, cont
 
 **Export Streaming Octree…** reuses the current chunked solid bake. A new file starts at generation one. Saving over a compatible stream keeps that file’s unchanged versions, even after undo.
 
-From the ray view, open **Inspector → Export Engine Data…**. Select **Occluders** for interior boxes and a glTF preview, **Density** for signed distances or packed occupancy, or **Far-field proxies** for coarse boxes. Use a new name for each export. Unedited solid projects offer **Use original triangles**. Turn that off for voxel-only culling or distance to the baked surface. An imported solid v2 stream or an edited solid can only describe the voxel shape. Surface bakes and v1 snapshots offer far-field proxies.
+From the ray view, open **Inspector → Export Engine Data…**. Choose a new filename for each export.
+
+- **Occluders** writes interior boxes and a glTF preview. For culling the original mesh, enable **Use original triangles** on its unedited solid project. Voxel-only boxes can hide visible parts of the original.
+- **Density** shows the grid dimensions, spacing and file size before saving. Choose packed occupancy or signed distances. Triangle distances require one closed shell. Edited solids, imported solid v2 streams and meshes with several shells use the baked voxel boundary.
+- **Far-field proxies** shows the box count and file size at the selected level. When merging, the count is the number of boxes before merging. Surface bakes and v1 snapshots support this output too.
 
 For ground probes and picking, [cast a bounded ray in metres](docs/WorldQueries.md) from C++20 or Swift. The hit includes the exact voxel coordinates, entry faces and material, even after the streaming cache evicts the cell.
 
