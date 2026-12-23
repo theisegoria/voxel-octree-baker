@@ -146,9 +146,24 @@ The measurements below were taken with two partitioned bakes on an Apple M5 with
 | Solid, surface random walk | 2,000,000 | 207,445, 904.7 | 16 MiB | 34,195, 97.9 %, 145.0 |
 | Solid, uniform random cells | 2,000,000 | 1,666,350, 7,414 | 64 MiB | 794,416, 52.3 %, 3,467 |
 
-Coherent rays, scans and walks gain the most. Camera rays on the shell took 38 to 46 ms with a 4 MiB budget against 119 ms for `disk_tree`. Slab scans of the solid took 15 to 29 ms against 126 ms. Random lookups gain only once the budget holds most of the scene. With 1 to 4 MiB, shuffled surface cells and uniform cells miss on 83 to 98 % of subtree visits. They then read nearly as much as `disk_tree`, and their times were within run-to-run noise of it, up to 30 % slower in some runs. Version 2 streams gave the same reads and hit rates. They ran 2 to 8 times slower than version 1 on miss-heavy patterns because the bitwise CRC-32 in `chunk_stream` checks every loaded byte. Uniform cells with a 4 MiB budget took 9.2 s against 1.6 s for version 1.
+Coherent rays, scans and walks gain the most. Camera rays on the shell took 38 to 46 ms with a 4 MiB budget against 119 ms for `disk_tree`. Slab scans of the solid took 15 to 29 ms against 126 ms. Random lookups gain only once the budget holds most of the scene. With 1 to 4 MiB, shuffled surface cells and uniform cells miss on 83 to 98 % of subtree visits. They then read nearly as much as `disk_tree`, and their times were within run-to-run noise of it, up to 30 % slower in some runs. The original version 2 reader checked every byte with a bitwise CRC-32. With that implementation, version 2 took 2 to 8 times as long on patterns with many misses at the same read counts and hit rates. Uniform cells with a 4 MiB budget took 9.2 s against 1.6 s for version 1. The current reader uses a [table-driven CRC](Benchmarks.md#leaf-attributes-and-checksums).
 
 Empty-space skipping on the shell cut 14,777,367 ray lookups to 389,392. Camera rays took 17 ms instead of 40 ms, and scattered rays took 38 ms instead of 100 ms. On the solid, lookups fell from 314,275 to 148,407. The grid step count is unchanged.
+
+### Rays with repeated cache eviction
+
+Run `paged --miss-rays cut.svo live.svo` with the matched [carved cube and generation two stream](SVO_FORMAT.md#svob-version-2-streaming-layout) from `script/test_stream.sh`. The reader gets its resident data plus twice the largest subtree payload. Each run opens a fresh reader for each layout and casts 20,000 axis-aligned rays from random faces (seed 21). Timing includes opening, subtree reads and version 2 checksums. After timing, the check compares hit presence, distance bits and all eight attribute bytes with the in-memory tree. It also samples 4,096 cells (seed 29). Those samples expose the cavity even when the first hit from outside is unchanged. The script requires rejection of a pair containing the uncut snapshot and the cut stream.
+
+On 23 December 2026, Apple M5, macOS 27.3, `clang++ -std=c++23 -O2`, one warm-up and nine measured runs with files in the OS cache yielded these medians. The 8,056 ray hits, 12,365 subtree misses, 16,606 subtree hits and 12,362 evictions agreed across all runs and both layouts.
+
+| Reader | Budget in bytes | Bytes read | Median |
+| --- | ---: | ---: | ---: |
+| v1 | 424,488 | 3,869,272 | 57.31 ms |
+| v2 | 510,912 | 3,955,696 | 29.52 ms |
+
+This measures the complete reader on one fixture. The layouts have different read patterns and the timings cannot isolate the checksum cost. A paired experiment retained directory indices across eviction within the same 128 KiB table. The v1 median fell to 53.65 ms, while v2 rose to 32.23 ms and improved in four of nine pairs. The runtime retains the existing table.
+
+The longer `paged --bench` comparison also checks each layout's hit counts against the same v1 reference for every access pattern. If no surface cell is available to seed its walk, the command reports that the fixture is too sparse.
 
 ## Surface coverage
 

@@ -138,7 +138,7 @@ The palette cut simulated 4 MiB cache misses on the carved cube from 74,478 to 8
 
 Keep raw attributes. Both experiments fell back to raw for all 8,750 chunks, giving exactly the same bytes and misses. The timing spread in this single run therefore provides no evidence of a compression benefit. Highly varied RGB is a stress case. Real game materials can have intermediate repetition.
 
-The version 2 reader now computes the same CRC-32 eight bytes at a time. The C++20 check compared 32,812 slices at all eight alignments with a bitwise implementation, then checked three files and loaded 11,624 live subtrees. On a single 4 MiB buffer the table measured 2.14 GB/s and the bitwise loop 0.154 GB/s. That difference measures checksum computation alone. A complete paged-reader comparison also needs file reads and cache misses.
+The version 2 reader now computes the same CRC-32 eight bytes at a time. The C++20 check compared 32,812 slices at all eight alignments with a bitwise implementation, then checked three files and loaded 11,624 live subtrees. On a single 4 MiB buffer the table measured 2.14 GB/s and the bitwise loop 0.154 GB/s. That difference measures checksum computation alone. The [carved cube check](Engine.md#rays-with-repeated-cache-eviction) includes file reads and cache misses for both layouts.
 
 ## Wavefront import
 

@@ -4,12 +4,15 @@
 #include <iostream>
 #include <iterator>
 #include <random>
+#include <string_view>
 
 // paged <v1.svo> [<stream.svo>]
 //   Seeded lookups and rays agree between the in-memory tree, disk_tree and
 //   paged_tree, and, for a version 2 stream of the same scene, paged_tree on
 //   the stream. Rays agree with and without empty-space skipping. Every cell is
 //   checked as well up to 256 cells per axis.
+// paged --miss-rays <v1.svo> <stream.svo>
+//   Check both readers with repeated eviction on the carved cube.
 // paged --bench <v1.svo> [<stream.svo>]
 //   Time disk_tree against paged_tree budgets on coherent and random paths.
 namespace {
@@ -86,6 +89,7 @@ std::vector<svo::coord> uniform(int side, std::size_t count, std::uint32_t seed)
 }
 // A random walk of unit steps that restarts at a surface cell after leaving the grid.
 std::vector<svo::coord> walk(int side, const std::vector<svo::coord>& starts, std::size_t count, std::uint32_t seed) {
+    if (starts.empty()) return {};
     std::mt19937 random(seed);
     std::uniform_int_distribution<int> axis(0,2), sign(0,1);
     std::uniform_int_distribution<std::size_t> pick(0,starts.size()-1);
@@ -110,20 +114,77 @@ std::vector<svo::coord> slabs(int side, int count, std::uint32_t seed) {
     return cells;
 }
 
-int check(int argc, char** argv) {
-    const auto data = load(argv[1]);
-    const svo::tree full(data);
-    const int side = full.side();
-    svo::disk_tree disk(argv[1]);
-    // Room for the two largest subtrees forces evictions on most scenes.
+// Allow twice the largest payload in addition to each reader's resident data.
+std::size_t subtree_budget(const std::vector<std::uint8_t>& data) {
     std::uint64_t largest = 0;
     const auto word = [&](std::size_t i) { return svo::detail::le32(data,i); };
     for (std::uint64_t r = 1; r < word(24); ++r) {
         const auto at = word(52) + 24*r;
         largest = std::max<std::uint64_t>(largest,8ull*(std::uint64_t(word(at+12))+word(at+20)));
     }
+    return 2*largest;
+}
+
+// Time opening the reader and tracing rays entering at random faces. Check
+// distances and attributes afterwards, including cells behind the first hit.
+int miss_rays(const char* snapshot, const char* stream) {
+    const auto data = load(snapshot);
+    const svo::tree full(data);
+    const auto capacity = subtree_budget(data);
+    if (!capacity) return 2;
+    const auto side = unsigned(full.side());
+    std::mt19937 random(21);
+    std::vector<ray> rays(20000);
+    for (auto& r:rays) {
+        const auto axis = random()%3;
+        const bool positive = (random()&1) != 0;
+        r.origin[axis] = positive ? -1.f : float(side+1);
+        r.direction[axis] = positive ? 1.f : -1.f;
+        for (unsigned k=1;k<=2;++k) r.origin[(axis+k)%3] = float(random()%side)+0.5f;
+    }
+    const auto interior = uniform(full.side(),4096,29);
+    for (unsigned version:{1u,2u}) {
+        const auto path = version == 1 ? snapshot : stream;
+        const auto limit = svo::paged_tree(path).base_bytes() + capacity;
+        std::vector<std::optional<svo::sample_hit>> results;
+        results.reserve(rays.size());
+        const auto start = std::chrono::steady_clock::now();
+        svo::paged_tree reader(path,limit);
+        for (const auto& r:rays) results.push_back(reader.cast(r.origin,r.direction));
+        const std::chrono::duration<double,std::milli> ms = std::chrono::steady_clock::now()-start;
+        const auto stats = reader.stats();
+        if (reader.version()!=version || reader.side()!=full.side() ||
+            reader.cell()!=full.cell() || reader.origin()!=full.origin()) return 2;
+        std::size_t hits = 0;
+        for (std::size_t i=0;i<rays.size();++i) {
+            const auto expected = full.cast(rays[i].origin,rays[i].direction);
+            const auto& result = results[i];
+            if (result.has_value() != expected.has_value()) return 1;
+            if (!expected) continue;
+            ++hits;
+            if (!same(result->distance,expected->distance) || result->attribute!=copy(full,expected->attribute)) return 1;
+        }
+        for (const auto& cell:interior) {
+            const auto expected = full.lookup(cell);
+            const auto actual = reader.sample(cell);
+            if (expected.has_value()!=actual.has_value() || (expected && *actual!=copy(full,*expected))) return 1;
+        }
+        if (reader.peak_bytes()>limit || !stats.evictions || !stats.hits || !stats.misses) return 1;
+        std::cout << "Random face rays v" << version << ": " << rays.size() << " rays, " << hits
+                  << " hits, " << stats.misses << " subtree misses, " << stats.hits << " subtree hits, "
+                  << stats.evictions << " evictions, " << limit << " budget bytes, "
+                  << stats.bytes_read << " read bytes, " << ms.count() << " ms\n";
+    }
+    return 0;
+}
+
+int check(int argc, char** argv) {
+    const auto data = load(argv[1]);
+    const svo::tree full(data);
+    const int side = full.side();
+    svo::disk_tree disk(argv[1]);
     svo::paged_tree probe(argv[1]);
-    svo::paged_tree paged(argv[1],probe.base_bytes() + 2*largest);
+    svo::paged_tree paged(argv[1],probe.base_bytes() + subtree_budget(data));
     std::optional<svo::paged_tree> stream;
     if (argc == 3) {
         stream.emplace(argv[2]);
@@ -214,6 +275,10 @@ int bench(int argc, char** argv) {
     const auto rays = scattered(side,20000,21);
     const auto view = camera(side,256);
     auto hits = surface(full,rays);
+    if (hits.empty()) {
+        std::cerr << "No occupied surface found for the seeded walk. Choose a denser fixture.\n";
+        return 2;
+    }
     auto shuffled = hits;
     std::shuffle(shuffled.begin(),shuffled.end(),std::mt19937(5));
     const auto steps = walk(side,hits,2000000,23), scan = slabs(side,4,29), random = uniform(side,2000000,31);
@@ -224,15 +289,17 @@ int bench(int argc, char** argv) {
         {"shuffled surface",&shuffled,nullptr}, {"uniform cells",&random,nullptr}};
     std::cout << "file " << data.size() << " bytes, side " << side << ", " << full.count() << " leaves\n";
     std::cout << "pattern\tqueries\treader\tbudget MiB\tms\tsubtree reads\thit rate\tMB read\tpeak MB\n";
+    std::array<std::size_t,std::size(patterns)> reference{};
     for (int f = 2; f < argc; ++f) {
-        for (const auto& p:patterns) {
+        for (std::size_t i=0;i<std::size(patterns);++i) {
+            const auto& p = patterns[i];
             const auto queries = p.cells ? p.cells->size() : p.rays->size();
             auto report = [&](const char* name, double budget, double ms, std::uint64_t reads, double rate,
                               std::uint64_t read, std::size_t peak) {
                 std::cout << p.name << '\t' << queries << '\t' << name << '\t' << budget << '\t' << ms << '\t'
                           << reads << '\t' << rate << '\t' << read/1e6 << '\t' << peak/1e6 << '\n';
             };
-            std::size_t expected = 0;
+            auto& expected = reference[i];
             if (f == 2) {
                 svo::disk_tree disk(argv[f]);
                 const auto start = std::chrono::steady_clock::now();
@@ -248,7 +315,11 @@ int bench(int argc, char** argv) {
                 const auto start = std::chrono::steady_clock::now();
                 if (p.cells) lookups(paged,*p.cells,found); else casts(paged,*p.rays,found);
                 const std::chrono::duration<double,std::milli> ms = std::chrono::steady_clock::now()-start;
-                if (f == 2 && found != expected) return 1;
+                if (found != expected) {
+                    std::cerr << p.name << " returned " << found << " hits for " << argv[f]
+                              << ", expected " << expected << " from the v1 snapshot.\n";
+                    return 1;
+                }
                 const auto& s = paged.stats();
                 const double rate = s.hits + s.misses ? double(s.hits)/double(s.hits+s.misses) : 1;
                 report(paged.version() == 2 ? "paged v2" : "paged v1",double(mib),ms.count(),s.misses,rate,
@@ -273,6 +344,7 @@ int bench(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
+    if (argc >= 2 && std::string_view(argv[1]) == "--miss-rays") return argc == 4 ? miss_rays(argv[2],argv[3]) : 2;
     if (argc >= 3 && std::string_view(argv[1]) == "--bench") return bench(argc,argv);
     if (argc != 2 && argc != 3) return 2;
     return check(argc,argv);

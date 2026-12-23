@@ -42,6 +42,15 @@ xcrun clang++ -std=c++23 -Wall -Wextra -Werror -O2 Tests/Runtime/paged.cpp -o "$
 "$out/paged" "$out/demo.svo" "$out/demo-stream.svo"
 # The rename above left the second generation at live.svo.
 "$out/paged" "$out/cut.svo" "$out/live.svo"
+"$out/paged" --miss-rays "$out/cut.svo" "$out/live.svo"
+# The outer surface hides the cut. Interior samples must distinguish these files.
+if "$out/paged" --miss-rays "$out/base.svo" "$out/live.svo" > /dev/null; then
+    echo "Accepted mismatched v1 and v2 interiors." >&2
+    exit 1
+else
+    status=$?
+    [[ "$status" == 1 ]] || exit "$status"
+fi
 "$out/paged" "$out/base.svo"
 # The iPhone bridge includes the same reader under C++20. Check the older
 # dialect too, including CRCs on live chunks and byte-for-byte leaf decoding.
