@@ -483,7 +483,7 @@ enum PartitionedBake {
                             faces: RefinedScene.Builder? = nil, metal: MetalVoxelizer.Library? = nil,
                             collecting: RemovalCollector? = nil, emit: (Data) throws -> Void) throws -> PartitionedReport {
         if faces != nil {
-            guard !solid, metal == nil, source.count <= RefinedScene.Builder.triangleLimit else {
+            guard !solid, edits.isEmpty, metal == nil, source.count <= RefinedScene.Builder.triangleLimit else {
                 throw StudioError("Triangle refinement requires a CPU surface bake with at most one million triangles.")
             }
         }

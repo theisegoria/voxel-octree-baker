@@ -101,6 +101,18 @@ private func scratch() throws -> URL {
     }
 }
 
+@Test func refinementRejectsEditMarginsBeforeStagingFaces() throws {
+    let triangle = Triangle(.zero,V3(1,0,0),V3(0,1,0),V3(repeating:1))
+    let edits = [try VolumeEdit.parse("cut,0.5,0.5,0,0.1")]
+    for size: Float in [0.1,0.01] {
+        let faces = RefinedScene.Builder()
+        #expect(throws:StudioError.self) {
+            try PartitionedBake.data([triangle],size:size,edits:edits,faces:faces)
+        }
+        #expect(faces.leaves == 0 && faces.remainingReferences == RefinedScene.Builder.referenceLimit)
+    }
+}
+
 @Test func blockMarginsAffectNormalsButNeverOwnCells() throws {
     var soup = Soup(seed:89)
     for depth in 7...10 {
