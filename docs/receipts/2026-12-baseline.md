@@ -1,5 +1,11 @@
 # December baseline
 
+## Follow-up on the starting source
+
+The later reconstruction compared all 328 files with a231e20. The Release CLI built from that source and the seven portable checks for world queries, streams, terrain, history, Studio Link, solids and edit timings all exited successfully. The last two used temporary copies of the scripts with the free-space threshold approved for that earlier run. The tracked scripts still require 40 GiB. Local records are in `build/finish/reconstruct.log`, `build/finish/original.tsv` and `build/finish/original-cleanup.log`. The full native Mac checks on the starting source remain incomplete. See the [December verification](2026-12-final.md) for later revisions.
+
+## Original preflight and filtered checks
+
 Source a231e206cb519f1e7a25ef0a6b5b03fe7da5bb80 on main. Mac17,2, Apple M5, 24 GiB, macOS 27.3 (26C62). The working tree was clean with one worktree, no stash, all seven expected commits after 0b4dc1b, no other baker build or test and no local AGENTS.md. All named products, files, scripts, commands and schemes were found. The companion schemes are VoxelScan and VoxelView. The three Mac schemes match the brief. All four shared manifests verified.
 
 Free space was 20,040,000 KiB at preflight, below the 41,943,040 KiB floor for large jobs. Existing validation evidence used 207,264 KiB. The solids and timing scripts each reserve up to 512 MiB and enforce that floor. The shared GPU directory lock was occupied. There was a graphical login. No other process or previous evidence was removed. No full build was started. These are small checks using the existing Release binaries, whose exact build revisions are unverified. Script counts refer to exit status, one check each. The times below are elapsed seconds. Blank counts indicate no run.

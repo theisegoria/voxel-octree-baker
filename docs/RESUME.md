@@ -1,4 +1,10 @@
-# Voxel project status · 15 December 2026
+# Voxel project status · 23 December 2026
+
+The latest [verification record](receipts/2026-12-final.md) separates the 23 December CPU changes from the 20 December Release and Simulator runs. The baker now preserves metadata-only stream edits, reuses solid scans across sibling blocks and previews engine export sizes. The C++ checks can detect mismatched interiors behind the same surface. Shared Studio Link supports both voxel versions.
+
+All 26 selected Swift tests, app type-checking, the targeted reader comparisons and isolated staging passed. Full validation at this source revision remains open. Before a large run, confirm at least 40 GiB free, check the validation budget and coordinate exclusive GPU access. The December disk exception has expired. Keep the interrupted native check and the graphical smoke test separate. The commands are `./script/verify_xcode.sh` and `./script/test.sh`. The sheet still needs visual and Japanese review.
+
+## Historical notes from 15 December 2026
 
 ## What landed on main on 14 December
 
@@ -50,7 +56,7 @@ projected depth error was 1.20e-7 or less, and the synthetic wall hid exactly ha
 shader checks passed. Runtime timings, a fresh app link and simulator UI checks remain open.
 No device checks were performed.
 
-## Next, in order
+## Priorities recorded on 15 December
 
 1. Run the offscreen GPU parity test and the Voxel View and Voxel Scan simulator schemes.
 2. Record matched replay timings and inspect the aqueduct and both cube generations at the same render size.
