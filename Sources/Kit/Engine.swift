@@ -174,12 +174,16 @@ public enum Engine {
                 let materials = try Solid.interiorMaterials(Triangle.scene(project))
                 if materials.count <= StreamedOctree.materialLimit {
                     let data = try StreamedOctree.encode(tree,solid:true,materials:materials)
-                    publication = SolidPublication(state:state,stream:try StreamedOctree(data:data))
+                    let stream = try StreamedOctree(data:data)
+                    let shared = SolidPaint(recipe:state.recipe,tree:stream.tree,stats:state.stats,work:state.work)
+                    publication = SolidPublication(state:shared,stream:stream)
+                    view.solidPaint = shared
                 }
             }
             view.publication = publication
-            view.engineSnapshot = EngineExportSnapshot(project:project,tree:tree)
-            view.octree = tree.bytes
+            let snapshot = publication?.stream.tree ?? tree
+            view.engineSnapshot = EngineExportSnapshot(project:project,tree:snapshot)
+            view.octree = snapshot.bytes
             return view
         }
         let scene = try grid(project, preview: true)
@@ -277,7 +281,11 @@ public enum Engine {
     /// SVOB version 2 bytes for `project`. Pass the previous stream of the same
     /// grid to keep the versions of unchanged chunks.
     static func streamed(_ project: Project, previous: Data? = nil, restartOnNewGrid: Bool = false) throws -> StreamedOctree {
-        var before = try previous.map { try StreamedOctree(data:$0) }
+        try streamed(project,over:previous.map { try StreamedOctree(data:$0) },restartOnNewGrid:restartOnNewGrid)
+    }
+
+    private static func streamed(_ project: Project, over previous: StreamedOctree?, restartOnNewGrid: Bool) throws -> StreamedOctree {
+        var before = previous
         let tree = try baked(project)
         // Version 2 streams are still encoded in memory.
         guard project.partitioned != true || tree.leaves <= PartitionedBake.residentLeafLimit else {
@@ -305,7 +313,7 @@ public enum Engine {
             let compatible = previous?.sharesGrid(with:publication.state.tree) == true
             next = try publication.stream.republished(over:compatible ? previous : nil)
         } else {
-            next = try streamed(project,previous:previous?.bytes,restartOnNewGrid:true)
+            next = try streamed(project,over:previous,restartOnNewGrid:true)
         }
         try Task.checkCancellation()
         try next.bytes.write(to:url,options:.atomic)

@@ -19,8 +19,9 @@ struct StreamedOctree: Sendable {
     let materials: [[UInt8]]
     let entries: [Entry]
     let bytes: Data
-    /// Canonical version 1 bytes of the same tree.
-    let flattened: Data
+    /// The one validated canonical tree, shared with the preview and exports.
+    let tree: Octree
+    var flattened: Data { tree.bytes }
 
     static func isStreamed(_ data: Data) -> Bool {
         data.count >= 8 && data.starts(with: "SVOB".utf8) && Array(data.prefix(8).suffix(4)) == [2,0,0,0]
@@ -54,14 +55,16 @@ struct StreamedOctree: Sendable {
     }
 
     /// Chunk payloads of a validated version 1 tree, keyed by prefix. The resident chunk uses -1.
-    private static func payloads(_ tree: Octree) throws -> [(prefix: Int, nodes: Int, leaves: Int, bytes: [UInt8])] {
-        let v1 = [UInt8](tree.bytes)
+    private static func payloads(_ tree: Octree) throws -> [Int:Chunk] {
+        let v1 = tree.bytes
         let directory = 128 + (tree.nodes + tree.leaves) * 8, attributes = 128 + tree.nodes * 8
-        var result = [(prefix: Int, nodes: Int, leaves: Int, bytes: [UInt8])]()
+        var result = [Int:Chunk]()
+        result.reserveCapacity(tree.chunks)
         for index in 0..<tree.chunks {
+            if index & 255 == 0 { try Task.checkCancellation() }
             let at = directory + index * 24
-            let firstNode = word(v1, at + 8), nodes = word(v1, at + 12)
-            let firstLeaf = word(v1, at + 16), leaves = word(v1, at + 20)
+            let firstNode = v1.svobWord(at + 8), nodes = v1.svobWord(at + 12)
+            let firstLeaf = v1.svobWord(at + 16), leaves = v1.svobWord(at + 20)
             var chunk = Array(v1[(128 + firstNode * 8)..<(128 + (firstNode + nodes) * 8)])
             if index == 0 {
                 if tree.depth > 6 { try links(chunk, nodes: nodes) { at, _ in put(&chunk, at + 4, 0) } }
@@ -71,7 +74,7 @@ struct StreamedOctree: Sendable {
                 }
             }
             chunk += v1[(attributes + firstLeaf * 8)..<(attributes + (firstLeaf + leaves) * 8)]
-            result.append((index == 0 ? -1 : word(v1, at), nodes, leaves, chunk))
+            result[index == 0 ? -1 : v1.svobWord(at)] = Chunk(nodes:nodes,leaves:leaves,bytes:Data(chunk))
         }
         return result
     }
@@ -86,11 +89,7 @@ struct StreamedOctree: Sendable {
         if let previous, !previous.sharesGrid(with: tree) {
             throw StudioError("The grid changed since the previous stream. Start a new stream without --previous.")
         }
-        var fresh = [Int:Chunk]()
-        for item in try payloads(tree) {
-            fresh[item.prefix] = Chunk(nodes:item.nodes, leaves:item.leaves, bytes:Data(item.bytes))
-        }
-        return try pack(header:v1, solid:solid, materials:materials, previous:previous, live:fresh)
+        return try pack(header:v1, solid:solid, materials:materials, previous:previous, live:payloads(tree))
     }
 
     struct Chunk {
@@ -106,13 +105,17 @@ struct StreamedOctree: Sendable {
         if let previous {
             for e in previous.entries { old[e.level == 0 ? -1 : e.prefix] = e }
         }
-        var changed = previous.map { $0.solid != solid || $0.materials != materials } ?? true
+        // Mesh face counts and terrain provenance can change without altering
+        // a payload. Publish a new header and keep the existing chunk versions.
+        var changed = previous.map {
+            $0.solid != solid || $0.materials != materials || !$0.bytes[56..<128].elementsEqual(v1[56..<128])
+        } ?? true
         let generation = (previous?.generation ?? 0) + 1
         let keys = Set(live.keys).union(old.keys).sorted()
         let table = headerLength + keys.count * entryLength
         var offset = table + materials.count * 8
-        var directory = [UInt8](), nodes = 0, leaves = 0
-        directory.reserveCapacity(keys.count * entryLength)
+        var directory = [UInt32](), nodes = 0, leaves = 0
+        directory.reserveCapacity(keys.count * entryLength / 4)
         for prefix in keys {
             let chunk = live[prefix], prior = old[prefix]
             let kept: Bool
@@ -121,9 +124,18 @@ struct StreamedOctree: Sendable {
                     previous.bytes[prior.offset..<(prior.offset + prior.byteCount)] == chunk.bytes
             } else { kept = chunk == nil && prior?.isEmpty == true }
             if !kept { changed = true }
-            let checksum = kept ? Int(prior!.crc) : chunk.map { Int(EditLog.checksum($0.bytes)) } ?? 0
-            directory += words([max(0,prefix), prefix < 0 ? 0 : 5, kept ? prior!.version : generation,
-                                chunk == nil ? 0 : offset, chunk?.nodes ?? 0, chunk?.leaves ?? 0, checksum, 0])
+            let checksum = kept ? prior!.crc : chunk.map { EditLog.checksum($0.bytes) } ?? 0
+            guard offset <= Int(UInt32.max), kept || generation <= Int(UInt32.max) else {
+                throw StudioError("The SVOB version 2 size or generation limit was reached. Start a smaller, new stream.")
+            }
+            directory.append(UInt32(max(0,prefix)).littleEndian)
+            directory.append(UInt32(prefix < 0 ? 0 : 5).littleEndian)
+            directory.append(UInt32(kept ? prior!.version : generation).littleEndian)
+            directory.append(UInt32(chunk == nil ? 0 : offset).littleEndian)
+            directory.append(UInt32(chunk?.nodes ?? 0).littleEndian)
+            directory.append(UInt32(chunk?.leaves ?? 0).littleEndian)
+            directory.append(checksum.littleEndian)
+            directory.append(0)
             nodes += chunk?.nodes ?? 0
             leaves += chunk?.leaves ?? 0
             offset += chunk?.bytes.count ?? 0
@@ -132,16 +144,17 @@ struct StreamedOctree: Sendable {
         guard generation <= Int(UInt32.max), offset <= Int(UInt32.max) else {
             throw StudioError("The SVOB version 2 size or generation limit was reached. Start a smaller, new stream.")
         }
-        let middle = directory + materials.flatMap { $0 }
+        var middle = directory.withUnsafeBytes { Data($0) }
+        for material in materials { middle.append(contentsOf:material) }
         var header = Array("SVOB".utf8) + words([2,headerLength,word(v1,12),nodes,leaves,keys.count])
         header += v1[28..<44]
         header += words([headerLength,table,table + materials.count * 8])
         header += v1[56..<128]
-        header += words([solid ? 1 : 0,generation,materials.count,live.count,offset,Int(crc(middle)),0])
+        header += words([solid ? 1 : 0,generation,materials.count,live.count,offset,Int(EditLog.checksum(middle)),0])
         header += words([Int(crc(header))])
         var file = Data(capacity:offset)
         file.append(contentsOf:header)
-        file.append(contentsOf:middle)
+        file.append(middle)
         for key in keys { if let chunk = live[key] { file.append(chunk.bytes) } }
         return file
     }
@@ -201,8 +214,8 @@ struct StreamedOctree: Sendable {
             [$0.red, $0.green, $0.blue, $0.roughness, $0.normalX, $0.normalY, $0.metalness, $0.emission]
         }
         entries = info.directory
-        bytes = data
-        flattened = file.canonicalData
+        bytes = data.startIndex == 0 ? data : Data(data)
+        tree = Octree(validated:file)
     }
 }
 
@@ -224,7 +237,6 @@ public struct SolidPublication: Sendable {
         guard let stats, tree.leaves <= PartitionedBake.residentLeafLimit else {
             throw StudioError("Use a smaller solid mesh or export a partitioned snapshot.")
         }
-        let binding = SolidPaint(recipe:project,tree:tree,stats:stats)
         let materials = try Solid.interiorMaterials(Triangle.scene(project))
         let base: StreamedOctree
         if let previous {
@@ -235,7 +247,7 @@ public struct SolidPublication: Sendable {
         } else {
             base = try StreamedOctree(data:StreamedOctree.encode(tree,solid:true,materials:materials))
         }
-        self.init(state:binding,stream:base)
+        self.init(state:SolidPaint(recipe:project,tree:base.tree,stats:stats),stream:base)
     }
 
     init(state: SolidPaint, stream: StreamedOctree, rebuilt: Set<Int> = []) {
@@ -257,7 +269,7 @@ public struct SolidPublication: Sendable {
             }
             let data = try StreamedOctree.encode(baked,solid:true,materials:stream.materials,previous:stream)
             let result = try StreamedOctree(data:data)
-            return Self(state:SolidPaint(recipe:next,tree:baked,stats:stats),stream:result,
+            return Self(state:SolidPaint(recipe:next,tree:result.tree,stats:stats),stream:result,
                         rebuilt:Set(result.entries.dropFirst().map(\.prefix)))
         }
         guard !fullRebuild, levels > 1 else { return try rebuild() }
@@ -339,7 +351,7 @@ public struct SolidPublication: Sendable {
         let updated = try stream.replacing(blocks.filter { dirty.contains($0.key) })
         work.prefixes = dirty
         let painted = edits.allSatisfy { $0.operation.isPaint }
-        let cached = SolidPaint(recipe:next,tree:try Octree(data:updated.flattened),stats:stats,work:painted ? work : nil)
+        let cached = SolidPaint(recipe:next,tree:updated.tree,stats:stats,work:painted ? work : nil)
         return Self(state:cached,stream:updated,rebuilt:dirty)
     }
 }

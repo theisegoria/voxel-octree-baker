@@ -2,12 +2,12 @@ import Foundation
 import SVOReader
 import simd
 
-private extension Data {
-    mutating func u32(_ n: Int) {
+extension Data {
+    fileprivate mutating func u32(_ n: Int) {
         var word = UInt32(n).littleEndian
         Swift.withUnsafeBytes(of: &word) { append(contentsOf: $0) }
     }
-    func word(_ offset: Int) -> Int {
+    func svobWord(_ offset: Int) -> Int {
         withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self))) }
     }
 }
@@ -101,12 +101,21 @@ struct Octree: Sendable {
 
     private init(reading data: Data) throws {
         guard let file = try? OctreeFile(data: data) else { throw StudioError("Invalid or unsupported SVOB file.") }
+        self.init(file,bytes:file.version == 1 && data.startIndex == 0 ? data : file.canonicalData)
+    }
+
+    /// A stream reader has already validated the canonical tree and its layout.
+    init(validated file: OctreeFile) {
+        self.init(file,bytes:file.canonicalData)
+    }
+
+    private init(_ file: OctreeFile, bytes: Data) {
         levelCounts = file.levelCounts
         depth = file.depth
         nodes = file.nodeCount
         leaves = file.leafCount
         chunks = file.chunkCount
-        bytes = file.version == 1 && data.startIndex == 0 ? data : file.canonicalData
+        self.bytes = bytes
         origin = file.origin
         cell = file.cellSize
     }
@@ -148,7 +157,7 @@ struct Octree: Sendable {
             let at = 128 + 8 * index
             let mask = bytes[at]
             if mask & bit == 0 { return nil }
-            index = bytes.word(at + 4) + (mask & (bit - 1)).nonzeroBitCount
+            index = bytes.svobWord(at + 4) + (mask & (bit - 1)).nonzeroBitCount
         }
         return attributeStart + index * 8
     }

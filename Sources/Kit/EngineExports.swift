@@ -32,7 +32,7 @@ enum EngineExports {
                 guard stream.solid else {
                     throw StudioError("A surface has no solid interior. Close the mesh and bake with stream --solid.")
                 }
-                tree = try Octree(data:stream.flattened)
+                tree = stream.tree
             } else { tree = try Octree.reading(bytes) }
             var verified: Project?
             if var recipe = reference {

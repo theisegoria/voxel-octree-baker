@@ -4,7 +4,7 @@ The first solid authoring preview keeps [SVOB version 1](Engine.md) as a read-on
 
 An editable `.svoproject` stores an optional Boolean `solid` and up to 128 ordered `edits`. Each edit stores `operation`, `center` (three numbers in scaled world metres) and `radius` in metres (half-extent for boxes). A capsule uses `center` and `end` for the centres of its two caps. For additions and colour paint, an optional `material` selects amber, slate or chalk. Absent material keeps the original amber default. Leaving `solid` and `edits` out reproduces the original project bytes. Disabled solid mode retains edits but does not apply them. Keep the source project for later edits. Older tools ignore these optional fields and would re-export a shell.
 
-Optional [SVOE logs](#binary-edit-logs) carry ordered operations separately from the recipe. They are version 1 unless they hold a [brick brush](#distance-brick-brushes). The optional [SVOB version 2 stream](#svob-version-2-streaming-layout) adds a solid flag, an interior material table and per-chunk versions for hosts that update chunks. It is never written by default. The editor can reuse the current ray preview for appended attribute strokes. Export rebuilds the full tree from the source and ordered operations before writing the completed snapshot atomically.
+Optional [SVOE logs](#binary-edit-logs) carry ordered operations separately from the recipe. They are version 1 unless they hold a [brick brush](#distance-brick-brushes). The optional [SVOB version 2 stream](#svob-version-2-streaming-layout) adds a solid flag, an interior material table and per-chunk versions for hosts that update chunks. Ordinary export rebuilds a source recipe and writes the snapshot atomically. Streaming export can reuse the matching deep solid preview. The preview, edit state and engine export sheet share the stream reader's validated canonical tree.
 
 ## Review solid edits
 
@@ -143,7 +143,7 @@ work=$(mktemp -d "$PWD/build/stroke.XXXXXXXX")
 
 Use `recipe` with the same edits and a fresh `.svoproject` path to keep editing. `repaint` accepts only colour and roughness edits on a solid `.svoproject` or `.svobake`. It refuses baked input and existing destinations. The CLI first builds the source once. The local phase tests only the brush bounds, resolves occupied Morton keys through the existing nodes and writes only the requested attribute bytes in a detached copy of the contiguous snapshot. An empty brush has no effect. Nodes, occupancy, unrelated attributes and the chunk directory remain byte-identical. The previous snapshot stays valid.
 
-The app uses this path when edits extend the same ray-view recipe with paint alone. Undo, a changed mesh, modified grid controls, cuts and additions still rebuild from the source. The mesh preview uses a coarser grid. For both paths the capsule test minimises segment-to-cell-box squared distance on the intervals between the six box planes. This covers oblique crossings and tangencies. Exposed cut faces point toward the nearest point on the segment.
+The app uses this path for appended paint on a solid ray preview without a chunk cache. On deeper cached trees, cuts, additions and paint can all update individual subtrees. Undo, a changed mesh or modified grid controls rebuild from the source. The mesh preview uses a coarser grid. For both paths the capsule test minimises segment-to-cell-box squared distance on the intervals between the six box planes. This covers oblique crossings and tangencies. Exposed cut faces point toward the nearest point on the segment.
 
 `written_chunks` counts distinct leaf chunks receiving changes. `leaf_writes` counts changed leaves per stroke, so two channels on the same leaf may count twice. The directory has one root chunk for trees up to depth six. Deeper trees group leaves under depth-five prefixes. The patch path still copies the whole byte buffer and the viewer uploads a whole buffer. It provides no mutable file. Publish chunk versions with the separate [version 2 stream](#svob-version-2-streaming-layout).
 
@@ -389,7 +389,7 @@ Each appended shape selects depth-five Morton ranges from its clipped bounds plu
 - A new stream has generation 1 and every entry has version 1.
 - With a previous stream, a chunk whose bytes are unchanged keeps its version and its bytes. A changed or new chunk takes the new generation as its version.
 - A depth-five block that lost all its cells keeps a directory entry with no payload. This explicitly empty entry takes the generation in which the block was emptied and stays until the block is occupied again.
-- The generation advances by one when any chunk, the solid flag or the material table changed. Republishing an unchanged scene returns the previous bytes.
+- The generation advances by one when a chunk, the solid flag, the material table or source metadata changes. For example, a terrain cut that touches only air updates the cut count without changing any chunk version. Republishing an unchanged scene returns the previous bytes.
 - The grid must match the previous stream in depth, cell size and origin, bit for bit. Otherwise start a new stream.
 
 ### Header

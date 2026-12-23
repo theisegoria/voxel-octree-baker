@@ -42,6 +42,58 @@ private func payload(_ stream: StreamedOctree, _ entry: StreamedOctree.Entry) ->
     }
 }
 
+@Test func streamPublishesTerrainMetadataEvenWhenTheCutOnlyTouchesAir() throws {
+    let fixture = URL(fileURLWithPath:#filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../Examples/Hollow.terrain")
+    var terrain = try Engine.importing(fixture,into:Project(),distanceBricks:true)
+    terrain["cell"] = 100
+    let base = try Engine.streamed(terrain)
+    terrain.edits = [VolumeEdit(operation:.cut,center:SIMD3(10,80,10),radius:1)]
+    let direct = try Engine.baked(terrain)
+    #expect(direct.terrainMetadata["cut_count"] as? Int == 1)
+    #expect(direct.terrainMetadata["removed_cells"] as? Int == 0)
+    // File offsets are relative to the stream even when the caller supplies a slice.
+    let wrapped = Data([0,1,2]) + base.bytes
+    let updated = try Engine.streamed(terrain,previous:wrapped.dropFirst(3))
+    #expect(updated.generation == base.generation+1)
+    #expect(updated.entries == base.entries)
+    #expect(updated.bytes.dropFirst(160) == base.bytes.dropFirst(160))
+    #expect(updated.flattened == direct.bytes)
+    #expect(try Engine.streamed(terrain,previous:updated.bytes).bytes == updated.bytes)
+}
+
+@Test func thinBeamPreviewKeepsTheCanonicalTreeThroughCutUndoAndRepaint() throws {
+    var project = try cube()
+    // A thin one-metre beam reaches depth seven with only a few thousand cells.
+    let obj = String(decoding:try #require(project.input),as:UTF8.self)
+    let lines = obj.split(separator:"\n").map { line -> String in
+        guard line.hasPrefix("v ") else { return String(line) }
+        let fields = line.split(separator:" ")
+        return "v \(fields[1]) \(fields[2] == "1" ? "0.04" : "0") \(fields[3] == "1" ? "0.04" : "0")"
+    }
+    project.input = Data(lines.joined(separator:"\n").utf8)
+    let base = try Engine.preview(project,mode:4,time:0)
+    let stream = try #require(base.publication?.stream)
+    #expect(stream.depth == 7)
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
+    defer { try? FileManager.default.removeItem(at:folder) }
+    let url = folder.appendingPathComponent("beam.svo")
+    try stream.bytes.write(to:url)
+    var preview = base, previous = stream
+    for stroke in ["cut-box,0.48,0.02,0.02,0.07", "", "paint,0.48,0.02,0.02,0.03,chalk"] {
+        project.edits = stroke.isEmpty ? [] : [try VolumeEdit.parse(stroke)]
+        preview = try Engine.preview(project,mode:4,time:0,previous:preview)
+        let expected = try Engine.streamed(project,previous:previous.bytes)
+        let publication = try #require(preview.publication)
+        #expect(preview.octree == expected.flattened)
+        #expect(publication.state.tree.bytes == expected.flattened)
+        #expect(try Engine.exportStream(project,to:url,publication:publication) == expected.generation)
+        #expect(try Data(contentsOf:url) == expected.bytes)
+        previous = expected
+    }
+}
+
 @Test func streamKeepsUntouchedChunksAndMarksEmptiedOnes() throws {
     let base = try Engine.streamed(cube())
     // Paint near one corner, then a cut that removes whole blocks, then an addition that restores them.
