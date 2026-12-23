@@ -1,5 +1,6 @@
 voxel-octree-baker $Format:%H$
 README.md VoxelOctreeBaker.xcodeproj
+README.md docs/proposals/studiolink-svo-v2.md
 THIRD_PARTY_NOTICES.md Resources/IconArtwork/README.md
 docs/Benchmarks.md Sources/Kit/BenchMeasurements.swift
 docs/Benchmarks.md Sources/Kit/StudioBench.swift

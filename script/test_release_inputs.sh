@@ -13,6 +13,11 @@ trap cleanup EXIT
 read_release_files
 # Keep the byte-for-byte copy tests below independent of the final link pass.
 stage_release_files "$work/links"
+for guide in DENSITY FARFIELD OCCLUDERS; do
+    cmp "$root/docs/$guide.md" "$work/links/docs/$guide.md"
+    grep -Fq "](docs/$guide.md)" "$work/links/README.md"
+done
+cmp "$root/Tests/Runtime/brick.cpp" "$work/links/Tests/Runtime/brick.cpp"
 revision="$(release_revision)"
 if [[ -z "$revision" ]]; then
     pin_release_links "$work/links" ""
@@ -28,6 +33,7 @@ else
     pin_release_links "$work/links" "$revision"
     grep -Fqx "[source]($base/blob/$revision/script/release-files.txt#L1) [local](Benchmarks.md) [other](../script/release.sh)" "$guide"
     grep -Fq "]($base/tree/$revision/" "$work/links/README.md"
+    grep -Fq "]($base/blob/$revision/docs/proposals/studiolink-svo-v2.md)" "$work/links/README.md"
     cmp "$root/$sample" "$work/links/$sample"
 fi
 stage_release_files "$work/checkout"

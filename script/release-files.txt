@@ -51,6 +51,7 @@ Runtime/svo_stream.hpp
 Runtime/svo_world.hpp
 Sources/CNeuralLight/nlight_decoder.h
 THIRD_PARTY_NOTICES.md
+Tests/Runtime/brick.cpp
 Tests/Runtime/check.cpp
 Tests/Runtime/check_removed.sh
 Tests/Runtime/check_world.sh
@@ -65,8 +66,11 @@ Tests/Runtime/solid.cpp
 Tests/Runtime/stream.cpp
 Tests/Runtime/world.cpp
 docs/Benchmarks.md
+docs/DENSITY.md
 docs/Engine.md
+docs/FARFIELD.md
 docs/Irradiance.md
+docs/OCCLUDERS.md
 docs/Release.md
 docs/Roadmap.md
 docs/STUDIOLINK.md
