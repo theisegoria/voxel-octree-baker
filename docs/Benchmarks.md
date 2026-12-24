@@ -102,6 +102,25 @@ Wet.terrain --cell-cm 50
 
 The writer builds a compact tree of child masks for each block, reserves siblings together and emits eight-byte words. It fills whole blocks below the lowest surviving rock surface in one pass. Partial blocks and blocks with a deep cut retain per-cell material checks. The final file is verified directly on a read-only mapping before the destination changes. These figures describe v1 file exports. Interactive previews, comparison and v2 conversion have separate memory costs.
 
+## Large partitioned Metal bakes
+
+On 24 December 2026 an Apple M5 with 24 GiB, macOS 27.3 and Swift 6.4.4 ran the previous and updated SwiftPM Release commands four times per backend. The earlier executable came from `bf16642`. The intervening `4b8a0e0` changed only the iPhone project. Each round reversed both build and backend order. The input was 30 nested cube shells at 1 cm. Wall time includes the process launch, bake, validation and file publication. The subsequent checksum and cleanup are outside the timer.
+
+| Build | CPU median | Metal median | CPU median peak | Metal median peak |
+| --- | ---: | ---: | ---: | ---: |
+| Previous | 5.220 s | 6.120 s | 36.0 MiB | 121.5 MiB |
+| Updated | 4.425 s | 2.895 s | 32.5 MiB | 76.5 MiB |
+
+All 16 files matched at 96,132,060 cells, 1,024,304,864 bytes and SHA-256 `bbdb9f0969a6772e1e5986db9c3b48624770be8bac6331fcf1e2b986b4f7d171`. The updated Metal command took 53% less time than the earlier Metal command and 35% less than the updated CPU command. Peak figures are process memory footprints from `/usr/bin/time -l`. Results depend on scene coverage and machine load.
+
+A separate instrumented run of the previous code measured 192,775,560 candidate tests in 185 batches. The GPU command timestamps totalled 118 ms. The host waited 218 ms for completion, including GPU execution, then spent 2,109 ms gathering results into arrays before applying them to blocks. The new writer reads the completed buffer by triangle segment and uses local Morton bits directly where there is no cut margin. Both backends now pack surface attributes once per clipped face. The 19,068-block stress case fell from 360 to 248 submissions with the same 3,537 CPU boundary checks.
+
+To repeat, supply two independently built Release tools. Omit `--baseline` for a comparison across backends only. The default is one pair. The script keeps `timings.tsv`, the timing logs, checksums and input mesh. It verifies and removes each generated file before the next command.
+
+```sh
+./script/measure_partitioned.sh .build/release/svo-bake --pairs 4 --baseline /path/to/previous/svo-bake
+```
+
 ## Engine export CPU comparison
 
 On 23 December 2026 the input was the one-metre solid cube from `StudioBench.editCube()` at 5 cm, with 9,261 occupied cells in a 32³ grid. Each timed call opens the same in-memory SVOB 2 bytes, validates them and builds and checks the entire sidecar. The timer excludes the source bake, filesystem and result comparison. Both versions of the export code used `swiftc -O`, the same unoptimised StudioKit dependencies and the same process on an Apple M5 with 24 GiB, macOS 27.3 and Swift 6.4.4.

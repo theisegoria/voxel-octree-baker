@@ -43,8 +43,6 @@ enum PartitionedBake {
     static let crossingLimit = 256_000_000
     /// Crossings sorted together. A window of columns holding more is split.
     static let crossingBatch = 2_000_000
-    /// Metal surface path: candidates queued from consecutive blocks before one GPU batch.
-    static let groupCandidates = 1 << 20
 
     private static func check(_ project: Project) throws {
         guard !project.isOctree else {
@@ -520,7 +518,7 @@ enum PartitionedBake {
         let shapes = edits.map { EditShape($0, origin: frame.base, cell: frame.cell, side: last + 1) }
         // A cut turns the normals of the cells beside it, so each block is baked
         // with a one-cell margin of its neighbours whenever the log holds a cut.
-        let pad = edits.contains(where: { $0.operation.isCut }) ? 1 : 0
+        let pad = solid && edits.contains(where: { $0.operation.isCut }) ? 1 : 0
         func blocks(_ range: ClosedRange<Int>) -> ClosedRange<Int> {
             (max(0, range.lowerBound - pad) >> levels)...(min(last, range.upperBound + pad) >> levels)
         }
@@ -674,7 +672,10 @@ enum PartitionedBake {
         let voxelizer = try metal.map { try MetalVoxelizer($0) }
         let width = side + 2 * pad, volume = width * width * width
         var occupied = BlockOccupancy(volume:volume,owned:local+1)
-        var samples = [Surface](repeating: Surface(color: .zero, normal: .zero), count: volume)
+        // Only solid edits change attributes after coverage. For surface
+        // bakes, pack each triangle once and keep one word per block slot.
+        var samples = [Surface](repeating: Surface(color: .zero, normal: .zero), count: solid ? volume : 0)
+        var packed = [UInt64](repeating: 0, count: solid ? 0 : local + 1)
         // Convert row-major coordinates to Morton slots once per bake. Even
         // the largest padded block has only 34³ slots, which fit in UInt16.
         var slots = [UInt16](repeating:.max,count:volume)
@@ -693,26 +694,34 @@ enum PartitionedBake {
         // Refinement only: each accepted test as a cell slot and a triangle, in test order.
         var hitSlots = [Int32](), hitFaces = [UInt32](), ordered = [UInt32]()
         var firsts = [Int](repeating:0,count:faces == nil ? 0 : volume)
-        // Metal only: the covered cells of a group of blocks, in queue order, tagged
-        // with the block's place in the group. Each cell is tested as the CPU tests it.
-        var groupTags = [Int32](), groupKeys = [Int32](), groupSamples = [Surface]()
-        var groupEnd = 0, groupCursor = 0, groupSerial = 0
         // The four XY pairs of a Morton sibling group differ only in Z.
         // Retain complete lists only. A large list is recomputed as usual.
         typealias Span = (x:Int, y:Int, zs:ClosedRange<Int>, face:Int)
         var siblings = [(block:Int, spans:[Span])](repeating:(-1,[]),count:4)
         let spanLimit = min(batch,2048)
-        /// Candidate ranges of a block's triangles inside its padded window, in source order.
-        func coverage(_ block: Int) -> [(xs: ClosedRange<Int>, ys: ClosedRange<Int>, zs: ClosedRange<Int>,
-                                         test: BoxTest, sample: Surface)] {
-            let corner = Grid.position(block) &* side, low = corner &- SIMD3(repeating: pad)
-            let wx = max(0, low.x)...min(last, corner.x + side - 1 + pad)
-            let wy = max(0, low.y)...min(last, corner.y + side - 1 + pad)
-            let wz = max(0, low.z)...min(last, corner.z + side - 1 + pad)
-            return (starts[block]..<starts[block + 1]).compactMap { entry in
-                guard let item = frame.candidate(source[Int(bins[entry])]),
-                      let xs = clamp(item.xs, wx), let ys = clamp(item.ys, wy), let zs = clamp(item.zs, wz) else { return nil }
-                return (xs, ys, zs, item.test, item.sample)
+        // Producer cursor over the same source-ordered bins as the CPU path.
+        // Leave the first reference that did not fit for the following batch.
+        var nextBlock = 0, nextEntry = 0
+        func fillBatch(_ gpu: MetalVoxelizer) throws {
+            while nextBlock < 32768 {
+                let end = starts[nextBlock + 1]
+                if nextEntry < end {
+                    let corner = Grid.position(nextBlock) &* side
+                    func window(_ k: Int) -> ClosedRange<Int> {
+                        max(0, corner[k] - pad)...min(last, corner[k] + side - 1 + pad)
+                    }
+                    let wx = window(0), wy = window(1), wz = window(2)
+                    while nextEntry < end {
+                        if nextEntry & 255 == 0 { try Task.checkCancellation() }
+                        if let item = frame.candidate(source[Int(bins[nextEntry])]),
+                           let xs = clamp(item.xs, wx), let ys = clamp(item.ys, wy), let zs = clamp(item.zs, wz),
+                           !gpu.queue(xs, ys, zs, test: item.test, sample: item.sample, block: nextBlock) {
+                            return
+                        }
+                        nextEntry += 1
+                    }
+                }
+                nextBlock += 1
             }
         }
         for block in 0..<32768 where wanted[block] {
@@ -726,55 +735,30 @@ enum PartitionedBake {
                 Int(slots[x - low.x + width * (y - low.y + width * (z - low.z))])
             }
             occupied.reset()
-            func mark(_ x: Int, _ y: Int, _ z: Int, _ sample: Surface) {
-                let at = slot(x, y, z)
-                if solid && at <= local && !occupied[at] { stats.shell += 1 }
+            func markSolid(_ at: Int, _ sample: Surface) {
+                if at <= local && !occupied[at] { stats.shell += 1 }
                 occupied[at] = true
                 samples[at] = sample
             }
             if let voxelizer {
-                if block >= groupEnd {
-                    // Queue whole blocks, from this one on, until a GPU batch is full.
-                    // A block that fills a batch alone is applied as its cells arrive.
-                    groupTags.removeAll(keepingCapacity: true)
-                    groupKeys.removeAll(keepingCapacity: true)
-                    groupSamples.removeAll(keepingCapacity: true)
-                    groupCursor = 0
-                    groupSerial = 0
-                    var next = block, queued = 0, tag = 0, alone = false
-                    func store(_ tag: Int, _ key: Int, _ sample: Surface) {
-                        if alone {
+                try voxelizer.cover(block, fill: { try fillBatch(voxelizer) }) { sample, hits in
+                    // An unpadded block is a Morton prefix. Its low bits
+                    // already index the exact slot that the CPU path uses.
+                    if !solid {
+                        let word = sample.packed
+                        hits.forEach { key in
+                            let at = key & local
+                            occupied[at] = true
+                            packed[at] = word
+                        }
+                    } else if pad == 0 {
+                        hits.forEach { markSolid($0 & local, sample) }
+                    } else {
+                        hits.forEach { key in
                             let p = Grid.position(key)
-                            mark(p.x, p.y, p.z, sample)
-                        } else {
-                            groupTags.append(Int32(tag))
-                            groupKeys.append(Int32(key))
-                            groupSamples.append(sample)
+                            markSolid(slot(p.x, p.y, p.z), sample)
                         }
                     }
-                    while next < 32768 && queued < groupCandidates {
-                        guard wanted[next] else { next += 1; continue }
-                        let jobs = coverage(next)
-                        let count = jobs.reduce(0) { $0 + $1.xs.count * $1.ys.count * $1.zs.count }
-                        if tag > 0 && queued + count > groupCandidates { break }
-                        alone = tag == 0 && count >= groupCandidates
-                        for job in jobs {
-                            try voxelizer.append(job.xs, job.ys, job.zs, test: job.test, sample: job.sample,
-                                                 tag: tag, accept: store)
-                        }
-                        queued += count
-                        tag += 1
-                        next += 1
-                    }
-                    try voxelizer.flush(store)
-                    groupEnd = next
-                }
-                let tag = Int32(groupSerial)
-                groupSerial += 1
-                while groupCursor < groupTags.count && groupTags[groupCursor] == tag {
-                    let p = Grid.position(Int(groupKeys[groupCursor]))
-                    mark(p.x, p.y, p.z, groupSamples[groupCursor])
-                    groupCursor += 1
                 }
             } else {
                 let available = faces?.remainingReferences ?? 0
@@ -782,14 +766,20 @@ enum PartitionedBake {
                     if entry & 255 == 0 { try Task.checkCancellation() }
                     guard let item = frame.candidate(source[Int(bins[entry])]),
                           let xs = clamp(item.xs, wx), let ys = clamp(item.ys, wy), let zs = clamp(item.zs, wz) else { continue }
+                    let word = solid ? 0 : item.sample.packed
                     for z in zs { for y in ys { for x in xs
                         where item.test.intersects(V3(Float(x) + 0.5, Float(y) + 0.5, Float(z) + 0.5)) {
-                        mark(x, y, z, item.sample)
+                        let at = slot(x, y, z)
+                        if solid { markSolid(at, item.sample) }
+                        else {
+                            occupied[at] = true
+                            packed[at] = word
+                        }
                         if faces != nil {
                             guard hitFaces.count < available else {
                                 throw StudioError("Over eight million triangle references. Split the mesh or increase cell size.")
                             }
-                            hitSlots.append(Int32(slot(x, y, z)))
+                            hitSlots.append(Int32(at))
                             hitFaces.append(bins[entry])
                         }
                     } } }
@@ -897,7 +887,7 @@ enum PartitionedBake {
                 hitFaces.removeAll(keepingCapacity: true)
             }
             try assembler.add(block, keys) { key in
-                samples[key].packed
+                solid ? samples[key].packed : packed[key]
             }
         }
         guard assembler.leaves > 0 else {

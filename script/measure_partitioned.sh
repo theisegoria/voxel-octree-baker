@@ -5,7 +5,24 @@ set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 cli="${1:?Supply the path to a Release svo-bake executable}"
-[[ -x "$cli" && ! -L build && ! -L build/validation ]] || exit 1
+shift
+pairs=1
+baseline=
+usage() {
+    echo "Usage: $0 <release-cli> [--pairs 1..9] [--baseline <earlier-cli>]" >&2
+    exit 2
+}
+while (( $# )); do
+    (( $# >= 2 )) || usage
+    case "$1" in
+        --pairs) [[ "$2" =~ ^[1-9]$ ]] || usage; pairs="$2" ;;
+        --baseline) [[ -f "$2" && -x "$2" && ! "$2" -ef "$cli" ]] || usage; baseline="$2" ;;
+        *) usage ;;
+    esac
+    shift 2
+done
+[[ -f "$cli" && -x "$cli" && ! -L build && ! -L build/validation ]] || usage
+export LC_ALL=C
 mkdir -p build/validation
 budget() {
     df -Pk .
@@ -54,18 +71,59 @@ LC_ALL=C awk '
         }
     }
 ' Examples/Cube.obj >"$run/shells.obj"
-for path in cpu gpu; do
+printf 'pair\tbuild\tbackend\tseconds\tpeak_bytes\n' >"$run/timings.tsv"
+measure() {
+    local round="$1" build="$2" backend="$3" executable="$cli" name="$3"
+    local leaves bytes digest seconds peak
+    if [[ "$build" == baseline ]]; then
+        executable="$baseline"
+        name="baseline-$name"
+    fi
+    if (( round > 1 )); then name="$name-$round"; fi
     budget >>"$run/storage.log"
-    /usr/bin/time -l "$cli" bake "$run/shells.obj" --partitioned "--$path" --cell-cm 1 --out "$file" \
-        >"$run/$path.log" 2>"$run/$path.time"
+    /usr/bin/time -l "$executable" bake "$run/shells.obj" --partitioned "--$backend" --cell-cm 1 --out "$file" \
+        >"$run/$name.log" 2>"$run/$name.time"
     leaves="$(od -An -tu4 -j20 -N4 "$file" | tr -d ' ')"
     bytes="$(stat -f %z "$file")"
     digest="$(shasum -a 256 "$file" | cut -d' ' -f1)"
-    printf '%s\t%s\t%s\n' "$leaves" "$bytes" "$digest" >"$run/$path.tsv"
-    echo "$path $(cat "$run/$path.tsv")"
-    grep -E 'real|peak memory footprint' "$run/$path.time"
+    printf '%s\t%s\t%s\n' "$leaves" "$bytes" "$digest" >"$run/$name.tsv"
+    echo "$name $(cat "$run/$name.tsv")"
     [[ "$leaves" == 96132060 && "$bytes" == 1024304864 ]]
+    if [[ ! -e "$run/reference.tsv" ]]; then cp "$run/$name.tsv" "$run/reference.tsv"; fi
+    cmp "$run/reference.tsv" "$run/$name.tsv"
+    seconds="$(awk '$2=="real" {print $1}' "$run/$name.time")"
+    peak="$(awk '/peak memory footprint/ {print $1}' "$run/$name.time")"
+    [[ -n "$seconds" && -n "$peak" ]]
+    printf '%s\t%s\t%s\t%s\t%s\n' "$round" "$build" "$backend" "$seconds" "$peak" | tee -a "$run/timings.tsv"
     cleanup
+}
+# Alternate both backend and build order. The digest and cleanup are outside
+# the timed command, and only one output exists at a time.
+for ((round=1; round<=pairs; round++)); do
+    if (( round % 2 )); then
+        backends=(cpu gpu)
+        builds=(baseline current)
+    else
+        backends=(gpu cpu)
+        builds=(current baseline)
+    fi
+    for build in "${builds[@]}"; do
+        if [[ "$build" == baseline && -z "$baseline" ]]; then continue; fi
+        for backend in "${backends[@]}"; do
+            measure "$round" "$build" "$backend"
+        done
+    done
 done
-cmp "$run/cpu.tsv" "$run/gpu.tsv"
 echo "CPU and Metal have identical cell counts, sizes and SHA-256 digests."
+if (( pairs > 1 )); then
+    python3 -B - "$run/timings.tsv" <<'PYTHON'
+import csv, statistics, sys
+with open(sys.argv[1]) as stream:
+    rows = list(csv.DictReader(stream, delimiter='\t'))
+for build, backend in sorted({(row["build"], row["backend"]) for row in rows}):
+    group = [row for row in rows if (row["build"], row["backend"]) == (build, backend)]
+    seconds = statistics.median(float(row["seconds"]) for row in group)
+    peak = statistics.median(int(row["peak_bytes"]) for row in group)
+    print(f"{build} {backend}, {len(group)} runs, median {seconds:.3f} s, median peak {peak / 2**20:.1f} MiB")
+PYTHON
+fi

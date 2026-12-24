@@ -294,6 +294,10 @@ The file format is unchanged and has no partition marker. A reader cannot tell w
 
 Enable **Partitioned bake** and **Metal surface bake** together, or pass `--partitioned --gpu` for mesh coverage. Metal batches candidates across neighbouring blocks in Morton order. The CPU resolves boundary cases, assigns materials and fills solids. Terrain columns and distance bricks still use the CPU. A baked input has no source triangles. The grid limit remains 1,024 cells per axis.
 
+Each partitioned batch holds complete triangle references clipped to their blocks. The next batch can continue in the middle of a block. The writer reads each result directly from a shared Metal buffer and retains the triangle's material once per segment. For unpadded blocks, the low bits of a global Morton key already give the local cell slot. Cut operations still decode coordinates to address the one-cell margin. Ambiguous projections still use the original double-precision test. Buffers are private to a bake and reused only after the command finishes and every segment has been read.
+
+On a surface bake, CPU and Metal paths both pack the material and normal once per clipped triangle. A later hit replaces the entire word, preserving source order. Solid bakes keep editable attributes until the last brush has run. The [large-bake measurements](Benchmarks.md#large-partitioned-metal-bakes) separate coverage, assembly and end-to-end file costs.
+
 For a precise ray pair choose CPU coverage and a surface shell. Both `refine --partitioned` and `compare --partitioned --refine` support meshes that exceed the single-pass candidate limit. The triangle index still holds up to one million triangles, two million leaves and eight million references. Try `compare Examples/Grazing.obj --cell-cm 25 --partitioned --refine --view axes --json` to check every axis.
 
 The partitioned ray preview, comparison and edit-log checksums read a memory-mapped file. Allow temporary disk space for the snapshot and spools. Streaming version 2 still assembles a tree in memory with a 24-million-leaf limit. Opening a finished file in the viewer keeps that file resident.
@@ -386,7 +390,7 @@ The partitioned Metal comparison repeats the nested-cube scene with the Release 
 | Initial partitioned implementation | 17.63 s | 147 MB | 18.97 s | 992 MB |
 | Drain completed Metal resources after each batch | 16.02 s | 151 MB | 17.15 s | 221 MB |
 
-All four outputs had 96,132,060 cells, 1,024,304,864 bytes and SHA-256 `bbdb9f0969a6772e1e5986db9c3b48624770be8bac6331fcf1e2b986b4f7d171`. Draining each batch reduced the measured Metal peak by 78%. These are single runs under varying system load. CPU finished sooner on this fixture and remains the default.
+All four outputs had 96,132,060 cells, 1,024,304,864 bytes and SHA-256 `bbdb9f0969a6772e1e5986db9c3b48624770be8bac6331fcf1e2b986b4f7d171`. Draining each batch reduced the measured Metal peak by 78%. CPU finished sooner on these historical single runs. For the current implementation see the [repeated comparison](Benchmarks.md#large-partitioned-metal-bakes). CPU remains the default.
 
 The extended Release tests also compared partitioned CPU and Metal output bytes on 48 seeded mesh scenes through depth ten. All 48 matched single-pass Metal as well. The tests covered 16 edited or solid scenes, a boundary case with 19,068 blocks and 360 batches, and CLI exports above the two-million-cell limit. Across 36 CPU refinement scenes, 2,031,348 references matched the single-pass index. A separate 80,362,791-candidate scene exceeded the single-pass limit and built 204,637 indexed leaves.
 

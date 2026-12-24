@@ -60,11 +60,11 @@ final class MetalVoxelizer {
     private static let shared = Result { try Resources(.automatic) }
     private static let source = Result { try Resources(.source) }
     private let resources: Resources
-    private struct Segment {
+    fileprivate struct Segment {
         let range: Range<Int>
         let sample: Surface
         let test: BoxTest
-        let tag: Int
+        let block: Int
     }
     private var segments = [Segment]()
     private var descriptors = [SIMD4<UInt32>]()
@@ -73,7 +73,12 @@ final class MetalVoxelizer {
     private(set) var candidates = 0
     private(set) var rechecks = 0
     private(set) var batches = 0
-    private static let batchSize = 1 << 20
+    static let batchSize = 1 << 20
+    private static let segmentLimit = 8192
+    private var tileBuffer: (any MTLBuffer)?
+    private var planeBuffer: (any MTLBuffer)?
+    private var keyBuffer: (any MTLBuffer)?
+    private var cursor = 0
     private static let tileSize = 256
 
     init(_ policy: Library = .automatic) throws {
@@ -114,73 +119,149 @@ final class MetalVoxelizer {
                 "bytes":canonical.count, "sha256":SHA256.hash(data:canonical).map { String(format:"%02x",$0) }.joined()]
     }
 
-    func append(_ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, _ zs: ClosedRange<Int>,
-                test: BoxTest, sample: Surface, cells: inout [Int: Surface]) throws {
-        try append(xs, ys, zs, test: test, sample: sample, tag: 0) { _, key, sample in
-            try Self.store(key, sample, &cells)
+    /// One source triangle's result range. Visit it before continuing to the
+    /// next segment. Only ambiguous projections need a full coordinate decode.
+    struct Hits: ~Copyable {
+        fileprivate let segment: Segment
+        fileprivate let buffer: any MTLBuffer
+        fileprivate var rechecks = 0
+
+        @inline(__always)
+        mutating func forEach(_ visit: (Int) throws -> Void) rethrows {
+            let output = buffer.contents().assumingMemoryBound(to: UInt32.self)
+            for i in segment.range {
+                let record = output[i]
+                if record == .max { continue }
+                let key = Int(record & 0x3fff_ffff)
+                if record & 0x8000_0000 != 0 {
+                    rechecks += 1
+                    let center = V3(Grid.position(key)) + V3(repeating: 0.5)
+                    if !segment.test.intersects(center) { continue }
+                }
+                try visit(key)
+            }
         }
     }
 
-    func flush(into cells: inout [Int: Surface]) throws {
-        try flush { _, key, sample in try Self.store(key, sample, &cells) }
-    }
-
-    private static func store(_ key: Int, _ sample: Surface, _ cells: inout [Int: Surface]) throws {
-        cells[key] = sample
-        guard cells.count <= 2_000_000 else { throw StudioError("Bake exceeds two million cells. Increase cell size.") }
-    }
-
-    /// Queue the candidates of one triangle. A full batch is flushed to `accept`
-    /// first. `tag` is returned with every covered cell of this triangle.
+    /// Single-pass meshes can span a whole batch in one triangle.
     func append(_ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, _ zs: ClosedRange<Int>,
-                test: BoxTest, sample: Surface, tag: Int, accept: (Int, Int, Surface) throws -> Void) throws {
+                test: BoxTest, sample: Surface, cells: inout [Int: Surface]) throws {
         let total = xs.count * ys.count * zs.count
         var start = 0
-        candidates += total
         while start < total {
-            if count == Self.batchSize || segments.count == 8192 {
-                try flush(accept)
+            if count == Self.batchSize || segments.count == Self.segmentLimit {
+                try flush(into: &cells)
             }
             let n = min(Self.batchSize - count, total - start)
-            let offset = UInt32(planes.count)
-            for p in test.intervals {
-                planes.append(SIMD4(V3(p.axis),Float(p.low)))
-                planes.append(SIMD4(Float(p.high),0,0,0))
-            }
-            segments.append(Segment(range: count..<(count+n), sample: sample, test: test, tag: tag))
-            for i in stride(from: 0, to: n, by: Self.tileSize) {
-                descriptors.append(SIMD4(UInt32(xs.lowerBound), UInt32(ys.lowerBound), UInt32(zs.lowerBound), UInt32(start+i)))
-                descriptors.append(SIMD4(UInt32(xs.count), UInt32(ys.count), UInt32(min(Self.tileSize, n-i)), UInt32(count+i)))
-                descriptors.append(SIMD4(offset, UInt32(test.intervals.count), 0, 0))
-            }
-            count += n
+            enqueue(xs, ys, zs, test: test, sample: sample, block: 0, start: start, length: n)
             start += n
         }
     }
 
-    /// Run the queued candidates. `accept` receives the tag, Morton key and
-    /// sample of every covered cell in queue order, so the last face wins.
-    func flush(_ accept: (Int, Int, Surface) throws -> Void) throws {
+    func flush(into cells: inout [Int: Surface]) throws {
         guard count > 0 else { return }
-        try Task.checkCancellation()
-        // A partitioned bake can submit hundreds of batches before the caller
-        // returns to a run loop. Drain completed command buffers and their
-        // retained resources here, including on cancellation or failed output.
-        try autoreleasepool { try submitBatch(accept) }
-    }
-
-    private func submitBatch(_ accept: (Int, Int, Surface) throws -> Void) throws {
-        func upload<T>(_ input: [T]) throws -> any MTLBuffer {
-            try input.withUnsafeBytes { raw in
-                guard let ptr = raw.baseAddress,
-                      let buffer = resources.device.makeBuffer(bytes: ptr, length: raw.count, options: .storageModeShared)
-                else { throw StudioError("Unable to allocate Metal triangle data.") }
-                return buffer
+        try submit()
+        try consume(0) { sample, hits in
+            try hits.forEach { key in
+                cells[key] = sample
+                guard cells.count <= 2_000_000 else { throw StudioError("Bake exceeds two million cells. Increase cell size.") }
             }
         }
-        let tiles = try upload(descriptors), axes = try upload(planes)
-        guard let keys = resources.device.makeBuffer(length: count*4, options: .storageModeShared),
-              let command = resources.queue.makeCommandBuffer(), let encoder = command.makeComputeCommandEncoder()
+    }
+
+    /// A clipped partition reference fits in 34³ cells including the cut
+    /// margin. Keep the complete reference together, even at a batch boundary.
+    func queue(_ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, _ zs: ClosedRange<Int>,
+               test: BoxTest, sample: Surface, block: Int) -> Bool {
+        let n = xs.count * ys.count * zs.count
+        precondition(n <= Self.batchSize)
+        guard count + n <= Self.batchSize, segments.count < Self.segmentLimit else { return false }
+        enqueue(xs, ys, zs, test: test, sample: sample, block: block, start: 0, length: n)
+        return true
+    }
+
+    /// Pull ordered segments directly from shared memory. A block can span
+    /// batches. A batch can span blocks, including gaps with only solid fill.
+    func cover(_ block: Int, fill: () throws -> Void,
+               accept: (Surface, inout Hits) throws -> Void) throws {
+        while true {
+            if count == 0 {
+                try fill()
+                guard count > 0 else { return }
+                try submit()
+            }
+            try consume(block, accept)
+            // The next reference belongs to a later block.
+            if count != 0 { return }
+        }
+    }
+
+    private func enqueue(_ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, _ zs: ClosedRange<Int>,
+                         test: BoxTest, sample: Surface, block: Int, start: Int, length n: Int) {
+        let offset = UInt32(planes.count)
+        for p in test.intervals {
+            planes.append(SIMD4(V3(p.axis),Float(p.low)))
+            planes.append(SIMD4(Float(p.high),0,0,0))
+        }
+        segments.append(Segment(range: count..<(count+n), sample: sample, test: test, block: block))
+        for i in stride(from: 0, to: n, by: Self.tileSize) {
+            descriptors.append(SIMD4(UInt32(xs.lowerBound), UInt32(ys.lowerBound), UInt32(zs.lowerBound), UInt32(start+i)))
+            descriptors.append(SIMD4(UInt32(xs.count), UInt32(ys.count), UInt32(min(Self.tileSize, n-i)), UInt32(count+i)))
+            descriptors.append(SIMD4(offset, UInt32(test.intervals.count), 0, 0))
+        }
+        count += n
+        candidates += n
+    }
+
+    private func consume(_ block: Int, _ accept: (Surface, inout Hits) throws -> Void) throws {
+        guard let keyBuffer else { throw StudioError("Missing Metal coverage results.") }
+        assert(segments[cursor].block >= block)
+        while cursor < segments.count, segments[cursor].block == block {
+            try Task.checkCancellation()
+            let segment = segments[cursor]
+            var hits = Hits(segment: segment, buffer: keyBuffer)
+            try accept(segment.sample, &hits)
+            rechecks += hits.rechecks
+            cursor += 1
+        }
+        if cursor == segments.count {
+            segments.removeAll(keepingCapacity: true)
+            cursor = 0
+            count = 0
+        }
+    }
+
+    private func submit() throws {
+        try Task.checkCancellation()
+        // Release the completed command before the next batch. The three
+        // shared buffers belong to this bake and are reused only after consume.
+        try autoreleasepool { try submitBatch() }
+        batches += 1
+        descriptors.removeAll(keepingCapacity: true)
+        planes.removeAll(keepingCapacity: true)
+    }
+
+    private func submitBatch() throws {
+        let device = resources.device
+        func storage(_ buffer: inout (any MTLBuffer)?, _ length: Int) throws -> any MTLBuffer {
+            if let buffer, buffer.length >= length { return buffer }
+            guard let next = device.makeBuffer(length: length, options: .storageModeShared) else {
+                throw StudioError("Unable to allocate Metal triangle data.")
+            }
+            buffer = next
+            return next
+        }
+        func upload<T>(_ input: [T], _ buffer: inout (any MTLBuffer)?) throws -> any MTLBuffer {
+            try input.withUnsafeBytes { raw in
+                let dest = try storage(&buffer, raw.count)
+                dest.contents().copyMemory(from: raw.baseAddress!, byteCount: raw.count)
+                return dest
+            }
+        }
+        let tiles = try upload(descriptors, &tileBuffer)
+        let axes = try upload(planes, &planeBuffer)
+        let keys = try storage(&keyBuffer, count*4)
+        guard let command = resources.queue.makeCommandBuffer(), let encoder = command.makeComputeCommandEncoder()
         else { throw StudioError("Unable to submit Metal voxelisation.") }
         encoder.setComputePipelineState(resources.pipeline)
         encoder.setBuffer(tiles, offset: 0, index: 0)
@@ -193,26 +274,6 @@ final class MetalVoxelizer {
         command.waitUntilCompleted()
         if let error = command.error { throw error }
         guard command.status == .completed else { throw StudioError("Metal did not complete the voxel batch.") }
-        let output = keys.contents().assumingMemoryBound(to: UInt32.self)
-        for segment in segments {
-            try Task.checkCancellation()
-            for i in segment.range {
-                let record = output[i]
-                if record == .max { continue }
-                let key = Int(record & 0x3fff_ffff)
-                if record & 0x8000_0000 != 0 {
-                    rechecks += 1
-                    let center = V3(Grid.position(key)) + V3(repeating: 0.5)
-                    if !segment.test.intersects(center) { continue }
-                }
-                try accept(segment.tag, key, segment.sample)
-            }
-        }
-        batches += 1
-        segments.removeAll(keepingCapacity: true)
-        descriptors.removeAll(keepingCapacity: true)
-        planes.removeAll(keepingCapacity: true)
-        count = 0
     }
 
     private static let kernel = """

@@ -111,6 +111,28 @@ struct PartitionedMetalTests {
         #expect(checked == 16)
     }
 
+    /// Fill each queue limit exactly inside block zero. The winning face is
+    /// the first job in the next batch, followed by a distant Morton prefix.
+    @Test func coincidentWinnerSurvivesBothBatchLimitsAndEmptyPrefixes() throws {
+        let a = V3.zero, far = V3(repeating: 800)
+        let marker = Triangle(far, far + V3(0.25,0,0), far + V3(0,0.25,0), V3(0,1,0))
+        for (span, copies) in [(Float(0.25), 8192), (Float(31), 32)] {
+            let b = V3(span,0,span), c = V3(0,span,span)
+            let first = Triangle(a,b,c,V3(1,0,0))
+            let winner = Triangle(a,c,b,V3(0,0,1))
+            let triangles = Array(repeating: first, count: copies) + [winner,marker]
+            let reference = try Grid(triangles,size:1,limit:1024)
+            #expect(reference.cells[0]?.color == winner.color)
+            let (cpu,report) = try PartitionedBake.data(triangles,size:1)
+            let (gpu,metal) = try PartitionedBake.data(triangles,size:1,metal:.automatic)
+            #expect(cpu == gpu)
+            #expect(gpu == Octree.encode(reference))
+            #expect(metal.partitions == 2 && metal.gpuBatches == 2)
+            #expect(metal.candidates == report.candidates)
+            #expect(metal.references == copies + 2)
+        }
+    }
+
     /// One block that fills a GPU batch alone, groups of many blocks, and more
     /// than 8,192 queued faces in one group.
     @Test func partitionedMetalGroupBoundaries() throws {
@@ -132,7 +154,7 @@ struct PartitionedMetalTests {
         let (cpu,report) = try PartitionedBake.data(triangles,size:size)
         let (gpu,gpuReport) = try PartitionedBake.data(triangles,size:size,metal:.automatic)
         #expect(gpu == cpu)
-        #expect(report.depth == 10 && report.candidates > PartitionedBake.groupCandidates * 3)
+        #expect(report.depth == 10 && report.candidates > MetalVoxelizer.batchSize * 3)
         #expect(gpuReport.gpuBatches > 3)
         print("Partitioned Metal groups: \(report.partitions) blocks, \(gpuReport.gpuBatches) batches, \(gpuReport.gpuRechecks ?? 0) rechecks")
     }
