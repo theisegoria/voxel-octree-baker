@@ -1,8 +1,10 @@
-# Voxel project status · 23 December 2026
+# Voxel project status · 24 December 2026
 
-The latest [verification record](receipts/2026-12-final.md) separates the 23 December CPU changes from the 20 December Release and Simulator runs. The baker now preserves metadata-only stream edits, reuses solid scans across sibling blocks and previews engine export sizes. The C++ checks can detect mismatched interiors behind the same surface. Shared Studio Link supports both voxel versions.
+The baker now validates chunk ownership, shares validated octrees across the viewer and exporter, and preserves imported stream bytes during snapshot saves. A window can cancel, resume or retry a preview. The app waits for the latest recipe before enabling measurements and exports. The [benchmarks](Benchmarks.md#opening-saved-octrees-on-24-december-2026) cover both supported versions and the cost of saving an existing ray preview.
 
-All 26 selected Swift tests, app type-checking, the targeted reader comparisons and isolated staging passed. Full validation at this source revision remains open. Before a large run, confirm at least 40 GiB free, check the validation budget and coordinate exclusive GPU access. The December disk exception has expired. Keep the interrupted native check and the graphical smoke test separate. The commands are `./script/verify_xcode.sh` and `./script/test.sh`. The sheet still needs visual and Japanese review.
+The [verification record](receipts/2026-12-final.md) covers 306 SwiftPM tests, 236 overlapping native Xcode tests and the Mac sample launch. Both previously interrupted or deferred Mac checks passed. The extended edit, geometry, stream, terrain, solid, history, Studio Link and cross-tool checks passed. CPU and Metal produced the same 96,132,060-cell file. Keep large runs serial, check the validation budget and use the shared machine queue. The December disk exception has expired.
+
+All 19 iOS Simulator tests passed using the updated shared code and the companion sources from `67c8c3e`. The separate iPhone feature work is outside this result. The English export sheet was reviewed offscreen in both appearances. Interactive polish and Japanese copy remain open. No physical capture or distribution checks are included here.
 
 ## Historical notes from 15 December 2026
 
