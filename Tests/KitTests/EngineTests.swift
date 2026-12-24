@@ -178,3 +178,43 @@ private func mirroredGLTF(indexType: Int?, lastIndex: UInt32 = 0) throws -> Data
     #expect(throws:StudioError.self) { try Engine.run(["render",svo.path,"--out",svo.path]) }
     #expect(throws:StudioError.self) { try Engine.run(["compare","--cell","10"]) }
 }
+
+@Test func demoRequiresNewFilesAndExportPreservesProjectAliases() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: root) }
+    let project = root.appendingPathComponent("Sample.svoproject")
+    let baked = root.appendingPathComponent("Sample.svo")
+    let hard = root.appendingPathComponent("Hard.svo")
+    let symbolic = root.appendingPathComponent("Symbolic.svo")
+    let missing = root.appendingPathComponent("Missing.svoproject")
+
+    _ = try Engine.run(["demo", "--out", project.path])
+    #expect(try Data(contentsOf: project) == Project().encoded())
+    var edited = Project()
+    edited["cell"] = 10
+    let source = try edited.encoded()
+    try source.write(to: project)
+    try files.linkItem(at: project, to: hard)
+    try files.createSymbolicLink(at: symbolic, withDestinationURL: project)
+    for alias in [project, hard, symbolic] {
+        #expect(throws: StudioError.self) { try Engine.run(["demo", "--out", alias.path]) }
+        #expect(throws: StudioError.self) { try Engine.run(["export", project.path, "--out", alias.path]) }
+        #expect(try Data(contentsOf: alias) == source)
+    }
+    #expect(try files.destinationOfSymbolicLink(atPath: symbolic.path) == project.path)
+    try files.createSymbolicLink(at: missing, withDestinationURL: baked)
+    #expect(throws: StudioError.self) { try Engine.run(["demo", "--out", missing.path]) }
+    #expect(!files.fileExists(atPath: baked.path))
+    #expect(try files.destinationOfSymbolicLink(atPath: missing.path) == baked.path)
+
+    _ = try Engine.run(["demo", "--out", baked.path])
+    let original = try Data(contentsOf: baked)
+    #expect(throws: StudioError.self) { try Engine.run(["demo", "--partitioned", "--out", baked.path]) }
+    #expect(try Data(contentsOf: baked) == original)
+    _ = try Engine.run(["export", project.path, "--out", baked.path])
+    #expect(try Data(contentsOf: baked) == Engine.baked(edited).bytes)
+    #expect(try Data(contentsOf: project) == source)
+    #expect(try files.contentsOfDirectory(atPath: root.path).count == 5)
+}

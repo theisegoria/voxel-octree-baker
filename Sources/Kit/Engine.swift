@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SVOReader
 import simd
@@ -14,7 +15,8 @@ public enum Engine {
     public static let inputExtensions = ["obj", "gltf", "svo", "terrain"]
     public static let outputExtension = "svo"
     public static let help = """
-      svo-bake demo [--solid] --out demo.svo
+      svo-bake demo [--solid] --out new.svo
+      Demo outputs require a new path. Export can replace a separate baked file.
       svo-bake import-scan <room.voxelscan> [--cell-cm N] [--partitioned] [--solid] --out <new.svoproject>
       Keep the capture inside the project folder. Only closed scans can request solid fill.
       svo-bake bake <folder.terrain> [--cell-cm 100] [--dig x,z,cm] --out ground.svo
@@ -465,13 +467,21 @@ public enum Engine {
         }
         func destination() throws -> String {
             let out = try value("--out")
-            if command == "bake" || command == "recipe" || command == "render" || command == "refine" || command == "route" {
+            if command == "export" || command == "bake" || command == "recipe" || command == "render" || command == "refine" || command == "route" {
                 let input = URL(fileURLWithPath:arguments[1]).standardizedFileURL.resolvingSymlinksInPath()
                 let output = URL(fileURLWithPath:out).standardizedFileURL.resolvingSymlinksInPath()
                 if input.pathExtension.lowercased() == "terrain", output.path.hasPrefix(input.path + "/") {
                     throw StudioError("Choose an output outside the source terrain bundle.")
                 }
-                guard input != output else { throw StudioError("Choose a separate output path to preserve the source file.") }
+                // URL spellings can differ on case-insensitive volumes or through
+                // a hard link. Follow links to compare the existing files as well.
+                var source = stat(), target = stat()
+                let sameFile = fstatat(AT_FDCWD, arguments[1], &source, 0) == 0 &&
+                    fstatat(AT_FDCWD, out, &target, 0) == 0 &&
+                    source.st_dev == target.st_dev && source.st_ino == target.st_ino
+                guard input != output, !sameFile else {
+                    throw StudioError("Choose a separate output path to preserve the source file.")
+                }
             }
             return out
         }
@@ -542,6 +552,11 @@ public enum Engine {
             return out
         }
         switch command {
+        case "export" where arguments.count == 4 && arguments[2] == "--out":
+            let out = try destination()
+            let data = try Data(contentsOf: URL(fileURLWithPath: arguments[1]))
+            try export(Project.read(data), to: URL(fileURLWithPath: out))
+            return out
         case "removed-cells":
             try validateFlags(after:2,values:["--cell-cm","--scale","--edit","--brick","--step","--out"],
                               switches:["--solid","--shell-parity","--shell-union","--fit","--gpu","--cpu","--partitioned","--json"])
@@ -769,14 +784,22 @@ public enum Engine {
             try applyGridOptions(&project)
             let out = try destination()
             let url = URL(fileURLWithPath: out)
-            if belowZero {
+            if command == "demo" {
+                if arguments.count == 3 && !out.lowercased().hasSuffix(".svo") {
+                    try EditLog.publish(project.encoded(), to: url)
+                } else if project.partitioned == true {
+                    try PartitionedBake.write(project, to: url, exclusive: true)
+                } else {
+                    try EditLog.publish(baked(project).bytes, to: url)
+                }
+            } else if belowZero {
                 if project.partitioned == true {
                     try PartitionedBake.write(project,to:url,belowZero:true)
                 } else {
                     let tree = try Octree(data:VolumeField(project,belowZero:true).encode())
                     try tree.bytes.write(to:url,options:.atomic)
                 }
-            } else if command != "demo" && arguments[1].lowercased().hasSuffix(".svobake") {
+            } else if arguments[1].lowercased().hasSuffix(".svobake") {
                 let expected = command == "recipe" ? Studio.projectExtension : "svo"
                 guard url.pathExtension.lowercased() == expected else {
                     throw StudioError("Use a new .\(expected) destination.")
