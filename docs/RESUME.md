@@ -1,5 +1,15 @@
 # Voxel project status · 24 December 2026
 
+## Paused after the Metal optimisation
+
+The implementation checkpoint is `1bd0c77` on `main`, based on `4b8a0e0`. No baker job or queue request is pending. Resume only on the owner's direction.
+
+- The 14 focused tests and all 307 extended Release package tests passed. The Mac launch check verified CLI parity, mesh rendering, 16,628 changed ray pixels after orbit and a clean exit.
+- All 16 [large bakes](Benchmarks.md#large-partitioned-metal-bakes) matched. Metal went from 6.120 to 2.895 seconds by median. Updated CPU took 4.425 seconds. The local logs are in `build/validation/metal.PUQqSOmS/` and `build/validation/partitioned.H6jcIsxw/`. The large octrees were removed. The timing table, reference digest, inputs and cleanup records remain.
+- Native Xcode verification never started on this revision. On resume check disk, memory and the shared queue, then run `SVO_CONFIGURATION=Release TEST_RUNNER_SVO_REFINED_LONG=1 SVO_REFINED_LONG=1 ./script/verify_xcode.sh` first. Follow with the portable and cross-tool checks, large geometry, edit and startup measurements, benchmark repeat, staging, shared checksums and the two companion Simulator schemes. Use the previous [verification record](receipts/2026-12-final.md) for coverage and commands. Keep jobs serial.
+
+## Earlier checks before the Metal optimisation
+
 The baker now validates chunk ownership, shares validated octrees across the viewer and exporter, and preserves imported stream bytes during snapshot saves. A window can cancel, resume or retry a preview. The app waits for the latest recipe before enabling measurements and exports. The [benchmarks](Benchmarks.md#opening-saved-octrees-on-24-december-2026) cover both supported versions and the cost of saving an existing ray preview.
 
 The [verification record](receipts/2026-12-final.md) covers 306 SwiftPM tests, 236 overlapping native Xcode tests and the Mac sample launch. Both previously interrupted or deferred Mac checks passed. The extended edit, geometry, stream, terrain, solid, history, Studio Link and cross-tool checks passed. CPU and Metal produced the same 96,132,060-cell file. Keep large runs serial, check the validation budget and use the shared machine queue. The December disk exception has expired.
