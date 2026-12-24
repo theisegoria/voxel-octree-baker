@@ -434,7 +434,9 @@ Live chunks follow in directory order with no gaps. A chunk is its 8-byte nodes 
 - In a subtree chunk, the children of the level-five node start at node 0. Inner nodes index nodes of the chunk. Nodes at the last level index attributes of the chunk.
 - With depth six or less, the last-level nodes of the resident chunk index its own attributes.
 
-The Swift reader checks both header checksums, every chunk checksum, the packing, the ordering, that every index stays inside its chunk and that every level-five node has a live subtree. It then rebuilds the version 1 layout and runs the full version 1 validation.
+The Swift reader uses the portable reader's CRC-32 routine for both header checksums and every chunk. It checks the packing, ordering, local indices and live links before rebuilding the version 1 layout.
+
+The same traversal checks both reconstructed trees and standalone version 1 files. For depths above six, each level-five node must point to the first node of the chunk with its Morton prefix. Every descendant and attribute must stay in that chunk. A shifted boundary is invalid even when all counts add up and every attribute is reachable. The validator records one bit per node and cell, and derives the occupied bounds of each leaf group from its eight-bit mask. The file layouts are unchanged.
 
 ### Portable reader
 

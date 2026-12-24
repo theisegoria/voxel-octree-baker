@@ -171,7 +171,7 @@ public final class OctreeFile: @unchecked Sendable {
     /// Size of the canonical version 1 bytes.
     public var byteCount: Int { storage.count }
 
-    /// Maps a file read-only and validates it.
+    /// Opens the file read-only and validates a private mapping.
     public convenience init(contentsOf url: URL) throws {
         try self.init(storage: OctreeStorage(mapping: url))
     }
@@ -180,6 +180,13 @@ public final class OctreeFile: @unchecked Sendable {
     public convenience init(data: Data) throws {
         guard data.count >= 128 else { throw OctreeError.tooSmall(bytes: data.count) }
         try self.init(storage: OctreeStorage(copying: data))
+    }
+
+    /// Validates a Swift value without an eager copy. Callers with externally mutable
+    /// storage must use init(data:) to take an independent snapshot instead.
+    public convenience init(sharing data: Data) throws {
+        guard data.count >= 128 else { throw OctreeError.tooSmall(bytes: data.count) }
+        try self.init(storage: OctreeStorage(sharing: data))
     }
 
     init(storage opened: OctreeStorage) throws {
@@ -302,6 +309,36 @@ extension OctreeFile {
         var maximum = SIMD3<Int32>(repeating: .min)
     }
 
+    /// Each child run covers at most eight consecutive indices, hence at most two words.
+    private struct Coverage {
+        private var words: [UInt64]
+
+        init(count: Int) { words = Array(repeating: 0, count: (count + 63) / 64) }
+
+        mutating func insert(_ first: Int, count: Int) -> Int? {
+            let word = first >> 6, shift = first & 63
+            let bits = (UInt64(1) << count) - 1
+            let low = bits << shift
+            let overlap = words[word] & low
+            if overlap != 0 { return word * 64 + overlap.trailingZeroBitCount }
+            words[word] |= low
+            if shift + count > 64 {
+                let high = bits >> (64 - shift)
+                let overlap = words[word + 1] & high
+                if overlap != 0 { return (word + 1) * 64 + overlap.trailingZeroBitCount }
+                words[word + 1] |= high
+            }
+            return nil
+        }
+    }
+
+    /// For each leaf mask, the first and last occupied half on each axis.
+    private static let leafBounds: [(minimum: SIMD3<Int32>, maximum: SIMD3<Int32>)] = (0..<256).map { mask in
+        let lo = SIMD3<Int32>(mask & 0x55 == 0 ? 1 : 0, mask & 0x33 == 0 ? 1 : 0, mask & 0x0f == 0 ? 1 : 0)
+        let hi = SIMD3<Int32>(mask & 0xaa == 0 ? 0 : 1, mask & 0xcc == 0 ? 0 : 1, mask & 0xf0 == 0 ? 0 : 1)
+        return (lo, hi)
+    }
+
     /// Checks every header field, directory entry and node of version 1 bytes.
     static func validate(_ data: OctreeStorage) throws -> Layout {
         let summary = try OctreeSummary(data)
@@ -335,19 +372,27 @@ extension OctreeFile {
         }
 
         var layout = Layout(depth: depth, nodes: nodes, leaves: leaves, chunks: chunks, levelCounts: [Int](repeating: 0, count: depth))
-        var seen = [Bool](repeating: false, count: nodes)
-        var used = [Bool](repeating: false, count: leaves)
+        let residentNodes = data.word(directory + 12)
+        guard residentNodes != 0, depth <= 6 || data.word(directory + 20) == 0 else {
+            throw OctreeError.directory("the resident chunk has invalid node or cell counts")
+        }
+        var seen = Coverage(count: nodes), used = Coverage(count: leaves)
         struct Visit {
             let node: Int
             let level: Int
+            let prefix: Int
             let corner: SIMD3<Int32>
         }
-        var pending = [Visit(node: 0, level: 0, corner: .zero)]
+        var pending = [Visit(node: 0, level: 0, prefix: 0, corner: .zero)]
+        pending.reserveCapacity(1 + 7 * (depth - 1))
+        // The stack visits whole subtrees in descending Morton order. A depth-five
+        // node selects the next record before any of its children can be visited.
+        var nextChunk = chunks - 1
+        var chunkNodes = 0..<residentNodes, chunkLeaves = 0..<leaves
         var visitedNodes = 0, visitedLeaves = 0
         while let visit = pending.popLast() {
             let node = visit.node
-            guard !seen[node] else { throw OctreeError.structure("node \(node) is referenced twice") }
-            seen[node] = true
+            guard seen.insert(node, count: 1) == nil else { throw OctreeError.structure("node \(node) is referenced twice") }
             visitedNodes += 1
             layout.levelCounts[visit.level] += 1
             let at = 128 + node * 8
@@ -356,22 +401,44 @@ extension OctreeFile {
             guard mask != 0 else { throw OctreeError.structure("node \(node) has no children") }
             guard data.byte(at + 1) == (last ? mask : 0) else { throw OctreeError.structure("node \(node) has the wrong leaf mask") }
             guard end <= (last ? leaves : nodes) else { throw OctreeError.structure("node \(node) points past the end of its section") }
+            if depth > 6 {
+                if visit.level == 5 {
+                    let record = directory + nextChunk * 24
+                    guard nextChunk > 0, data.word(record) == visit.prefix, data.word(record + 8) == first else {
+                        throw OctreeError.directory("node \(node) does not match its depth-five chunk")
+                    }
+                    let start = data.word(record + 16)
+                    chunkNodes = first..<(first + data.word(record + 12))
+                    chunkLeaves = start..<(start + data.word(record + 20))
+                    nextChunk -= 1
+                }
+                let bounds = visit.level < 5 ? 0..<residentNodes : (last ? chunkLeaves : chunkNodes)
+                guard first >= bounds.lowerBound, end <= bounds.upperBound else {
+                    throw OctreeError.directory("node \(node) points outside its chunk")
+                }
+            }
+            if last {
+                if let duplicate = used.insert(first, count: end - first) {
+                    throw OctreeError.structure("cell \(duplicate) is referenced twice")
+                }
+                visitedLeaves += end - first
+                let bounds = leafBounds[Int(mask)]
+                layout.minimum = simd_min(layout.minimum, visit.corner &+ bounds.minimum)
+                layout.maximum = simd_max(layout.maximum, visit.corner &+ bounds.maximum)
+                continue
+            }
             let half = Int32(1) << Int32(depth - 1 - visit.level)
             var child = first
-            for octant in 0..<8 where mask & (1 << octant) != 0 {
+            var remaining = mask
+            while remaining != 0 {
+                let octant = remaining.trailingZeroBitCount
+                remaining &= remaining - 1
                 let corner = visit.corner &+ SIMD3(Int32(octant & 1), Int32((octant >> 1) & 1), Int32((octant >> 2) & 1)) &* half
-                if last {
-                    guard !used[child] else { throw OctreeError.structure("cell \(child) is referenced twice") }
-                    used[child] = true
-                    visitedLeaves += 1
-                    layout.minimum = simd_min(layout.minimum, corner)
-                    layout.maximum = simd_max(layout.maximum, corner)
-                } else {
-                    pending.append(Visit(node: child, level: visit.level + 1, corner: corner))
-                }
+                pending.append(Visit(node: child, level: visit.level + 1, prefix: visit.prefix << 3 | octant, corner: corner))
                 child += 1
             }
         }
+        guard nextChunk == 0 else { throw OctreeError.directory("a chunk is not linked from the resident tree") }
         guard visitedNodes == nodes else { throw OctreeError.structure("\(nodes - visitedNodes) nodes are not reachable from the root") }
         guard visitedLeaves == leaves else { throw OctreeError.structure("\(leaves - visitedLeaves) cells are not reachable from the root") }
         return layout
@@ -383,7 +450,10 @@ extension OctreeFile {
         guard data.word(0) == 0x424f_5653 else { throw OctreeError.notAnOctree }
         guard data.word(4) == 2 else { throw OctreeError.unsupportedVersion(data.word(4)) }
         guard data.word(8) == 160 else { throw OctreeError.header("unexpected header length \(data.word(8))") }
-        func crc(_ range: Range<Int>) -> Int { Int(OctreeChecksum.crc32(UnsafeRawBufferPointer(rebasing: data.buffer[range]))) }
+        func crc(_ range: Range<Int>) -> Int {
+            let bytes = UnsafeRawBufferPointer(rebasing: data.buffer[range]).bindMemory(to: UInt8.self)
+            return Int(svo_bridge_crc32(bytes.baseAddress, bytes.count))
+        }
         guard crc(0..<156) == data.word(156) else { throw OctreeError.checksum("the stream header") }
         let depth = data.word(12), count = data.word(24), flags = data.word(128), generation = data.word(132), shells = data.word(136)
         guard (1...10).contains(depth) else { throw OctreeError.header("tree depth \(depth) is outside 1 to 10") }
@@ -443,7 +513,8 @@ extension OctreeFile {
         }
         let total = 128 + (nodes + leaves) * 8 + live * 24
         let out = UnsafeMutableRawBufferPointer.allocate(byteCount: total, alignment: 16)
-        let flat = OctreeStorage(adopting: out, count: total)
+        var adopted = false
+        defer { if !adopted { out.deallocate() } }
         func put(_ at: Int, _ value: Int) { out.storeBytes(of: UInt32(value).littleEndian, toByteOffset: at, as: UInt32.self) }
         func word(_ at: Int) -> Int { Int(UInt32(littleEndian: out.loadUnaligned(fromByteOffset: at, as: UInt32.self))) }
         func copy(_ range: Range<Int>, to at: Int) {
@@ -502,9 +573,14 @@ extension OctreeFile {
         let materials = (0..<shells).map { OctreeAttribute(data.buffer, at: table + $0 * 8) }
         let info = OctreeStreamInfo(generation: generation, directory: entries, liveChunks: live, emptyEntries: count - live,
                                     solid: flags == 1, interiorMaterials: materials)
+        let flat = OctreeStorage(adopting: out)
+        adopted = true
         return (flat, info)
     }
 
     /// The canonical version 1 bytes as `Data`. This copies.
     public var canonicalData: Data { Data(storage.buffer) }
+
+    /// Retains the validated storage. Mutating the result leaves the reader unchanged.
+    public var sharedCanonicalData: Data { storage.sharedData }
 }

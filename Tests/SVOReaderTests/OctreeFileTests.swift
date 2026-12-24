@@ -22,6 +22,33 @@ import Testing
         #expect(file.byteCount == 18_240)
     }
 
+    @Test func sharedBytesRetainTheirOwnerAndDetachOnMutation() throws {
+        for url in [Fixture.aqueduct, Fixture.shell] {
+            let expected = try OctreeFile(contentsOf: url).canonicalData
+            var bytes = try autoreleasepool {
+                let file = try OctreeFile(contentsOf: url)
+                var writable = file.sharedCanonicalData
+                let shares = file.withBytes { storage in
+                    writable.withUnsafeBytes { $0.baseAddress == storage.baseAddress }
+                }
+                #expect(shares)
+                writable[0] = 0
+                #expect(file.canonicalData == expected)
+                return file.sharedCanonicalData
+            }
+            #expect(bytes == expected)
+            bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in buffer[0] = 1 }
+            #expect(bytes[0] == 1)
+            #expect(try OctreeFile(contentsOf: url).canonicalData == expected)
+        }
+        let original = try Fixture.data(Fixture.aqueduct)
+        var slice = (Data([1, 2, 3]) + original).dropFirst(3)
+        let reader = try OctreeFile(sharing: slice)
+        slice[slice.startIndex] = 0
+        #expect(reader.sharedCanonicalData.startIndex == 0)
+        #expect(reader.canonicalData == original)
+    }
+
     @Test func summaryReadsOnlyTheHeader() throws {
         let aqueduct = try OctreeSummary.read(from: Fixture.aqueduct)
         #expect(aqueduct.version == 1 && aqueduct.depth == 5 && aqueduct.leafCount == 1_799 && aqueduct.nodeCount == 462)
@@ -115,7 +142,7 @@ import Testing
     }
 
     @Test func syntheticTreesOfEveryDepthRoundTrip() throws {
-        for depth in 1...8 {
+        for depth in 1...10 {
             let cells = Synthetic.cloud(depth: depth, count: depth == 1 ? 4 : (depth > 6 ? 600 : 60), seed: UInt64(depth))
             let data = Synthetic.encode(cells, depth: depth)
             let file = try OctreeFile(data: data)
@@ -129,6 +156,19 @@ import Testing
                 let a = try #require(file.attribute(at: index))
                 #expect([a.red, a.green, a.blue, a.roughness, a.normalX, a.normalY, a.metalness, a.emission] == bytes)
             }
+        }
+    }
+
+    @Test func boundsMatchEveryNonemptyLeafMask() throws {
+        for mask in 1...255 {
+            var cells: [SIMD3<Int32>: [UInt8]] = [:]
+            for i in 0..<8 where mask & (1 << i) != 0 {
+                let p = SIMD3(Int32(i & 1), Int32((i >> 1) & 1), Int32(i >> 2))
+                cells[p] = [UInt8](repeating: 0, count: 8)
+            }
+            let file = try OctreeFile(data: Synthetic.encode(cells, depth: 1))
+            #expect(file.occupiedMinimum == cells.keys.reduce(SIMD3<Int32>(repeating: 1)) { simd_min($0, $1) })
+            #expect(file.occupiedMaximum == cells.keys.reduce(.zero) { simd_max($0, $1) })
         }
     }
 }
@@ -209,6 +249,51 @@ import Testing
         guard case .structure = refusal(edited(128 + 2 * 8 + 4, good.word(128 + 8 + 4))) else { Issue.record("shared children were accepted"); return }
         let other = try #require(leafNodes.first)
         guard case .structure = refusal(edited(leafAt + 4, good.word(128 + other * 8 + 4))) else { Issue.record("shared cells were accepted"); return }
+    }
+
+    @Test func rejectsWrongChunkOwnershipEvenWhenTotalsMatch() throws {
+        let colour = [UInt8](repeating: 17, count: 8)
+        let cells: [SIMD3<Int32>: [UInt8]] = [
+            .zero: colour, SIMD3(2, 0, 0): colour, SIMD3(8, 0, 0): colour, SIMD3(10, 0, 0): colour
+        ]
+        let good = Synthetic.encode(cells, depth: 7)
+        let file = try OctreeFile(data: good)
+        #expect(file.chunkCount == 3)
+        let a = good.word(52) + 24, b = a + 24
+        func reject(_ data: Data) {
+            guard case .directory = refusal(data) else { Issue.record("Accepted a misplaced chunk"); return }
+        }
+        var prefix = good
+        prefix.setWord(b, good.word(b) + 1)
+        reject(prefix)
+        for offset in [8, 16] {
+            var shifted = good
+            shifted.setWord(a + offset + 4, 1)
+            shifted.setWord(b + offset, good.word(b + offset) - 1)
+            shifted.setWord(b + offset + 4, 3)
+            reject(shifted)
+        }
+        // Swap the first attribute references, keeping every cell reachable exactly once.
+        var swapped = good
+        let x = 128 + good.word(a + 8) * 8 + 4, y = 128 + good.word(b + 8) * 8 + 4
+        swapped.setWord(x, good.word(y))
+        swapped.setWord(y, good.word(x))
+        reject(swapped)
+    }
+
+    @Test func detectsAnOverlapInTheSecondCoverageWord() throws {
+        let colour = [UInt8](repeating: 1, count: 8)
+        var cells: [SIMD3<Int32>: [UInt8]] = [:]
+        for x in Int32(0)..<8 { for y in Int32(0)..<8 { for z in Int32(0)..<8 {
+            let p = SIMD3(x, y, z), key = Synthetic.key(p, depth: 3)
+            if key < 80 && key != 0 { cells[p] = colour }
+        } } }
+        var data = Synthetic.encode(cells, depth: 3)
+        _ = try OctreeFile(data: data)
+        // The run 63...70 overlaps the later run only at 70.
+        let at = try #require((0..<data.word(16)).map { 128 + $0 * 8 }.first { data[$0+1] != 0 && data.word($0+4) == 71 })
+        data.setWord(at + 4, 70)
+        #expect(refusal(data) == .structure("cell 70 is referenced twice"))
     }
 
     @Test func refusesDamagedVersionTwoStreams() throws {
