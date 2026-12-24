@@ -11,6 +11,19 @@ and the macOS tests read it from the checkout. Every file is under 2 MiB.
 | `CubeShell.svo` | 486,616 | `844baa707fd2546e50eea654c8e73514710782d68975ef174ddae80f6fa44b54` | The cube's surface at 1.25 cm as a version 2 stream: depth 7, 2,403 chunks, 38,402 cells. It gives the reader many chunks to check. |
 | `Room.scanrec` | 1,327,984 | `6d3b32db1df50d17860209bbf8afd841c8a92ef3b1f1866f0345234a5fe74119` | The synthetic room recording that Voxel Scan replays. |
 
+## Photo reconstruction output
+
+The Voxel Scan unit test bundle also contains `Tests/VoxelScanTests/PhotoSurface.usdz` (1,794 bytes).
+Its two triangles make a unit square. A parent transform doubles its width. The embedded 2 × 2 texture
+is red and green across the top, blue and yellow across the bottom. The test imports this model at
+20 cm, then checks the dimensions and the red and yellow cells after baking. The archive contains
+readable USDA and the four test pixels. To rebuild it, extract them and run
+
+    usdzip PhotoSurface.usdz PhotoSurface.usda colours.png
+    usdchecker PhotoSurface.usdz
+
+This checks the Model I/O path on the simulator. Matching real photos still needs an iPhone.
+
 ## The octrees
 
 `iOS/script/make-fixtures.sh` makes the four `.svo` files with the repository's own `svo-bake`:

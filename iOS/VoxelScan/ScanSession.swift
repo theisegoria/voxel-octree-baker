@@ -164,7 +164,12 @@ final class ScanSession {
     @discardableResult
     func export(to store: CaptureStore) async -> URL? {
         guard let scan = prepared else { return nil }
-        let folder = store.folder, capabilities = capability.names, system = UIDevice.current.systemVersion
+        exported = await Self.export(scan, capabilities: capability.names, to: store)
+        return exported
+    }
+
+    static func export(_ scan: VoxelScan.Prepared, capabilities: [String], to store: CaptureStore) async -> URL? {
+        let folder = store.folder, system = UIDevice.current.systemVersion
         let result = await Task.detached(priority: .userInitiated) {
             Result {
                 let size = 512
@@ -174,7 +179,6 @@ final class ScanSession {
         }.value
         switch result {
         case .success(let url):
-            exported = url
             store.refresh()
             return url
         case .failure(let error):

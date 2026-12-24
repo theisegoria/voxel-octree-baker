@@ -102,6 +102,8 @@ targets:
         product: CompanionFormat
       - package: VoxelOctreeBaker
         product: ScanCore
+      - package: VoxelOctreeBaker
+        product: SVOReader
     info:
       path: VoxelScan/Info.plist
       properties:
@@ -118,6 +120,12 @@ targets:
         NSCameraUsageDescription: Voxel Scan uses the camera and the LiDAR scanner to measure the shape and colour of a room. Nothing is sent anywhere unless you share a scan.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: io.github.theisegoria.voxeloctreebaker.svo
+            UTTypeDescription: Sparse voxel octree
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [svo]
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: io.github.theisegoria.voxelscan
             UTTypeDescription: Voxel Scan

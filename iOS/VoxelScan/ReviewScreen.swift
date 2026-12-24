@@ -3,29 +3,48 @@ import SwiftUI
 
 /// Screen 4: the coloured mesh on a turntable, its palette and figures, the class filter, and Export.
 struct ReviewScreen: View {
-    let session: ScanSession
+    private let session: ScanSession?
+    private let object: VoxelScan.Prepared?
     @Environment(CaptureStore.self) private var store
     @State private var yaw = 0.6
     @State private var exporting = false
+    @State private var savedObject: URL?
+
+    init(session: ScanSession) {
+        self.session = session
+        object = nil
+    }
+
+    init(object: VoxelScan.Prepared) {
+        session = nil
+        self.object = object
+    }
 
     var body: some View {
         @Bindable var store = store
         List {
-            if let scan = session.prepared {
+            if let scan = session?.prepared ?? object {
                 Section {
                     Turntable(scan: scan, yaw: yaw)
+                        .id(scan.studio.droppedClasses)
                         .frame(maxWidth: .infinity)
                         .aspectRatio(1, contentMode: .fit)
                         .listRowInsets(EdgeInsets())
                     Slider(value: $yaw, in: 0...(2 * .pi)) { Text("Turn") }
                         .accessibilityIdentifier("review.turn")
+                    NavigationLink {
+                        PhoneBakeScreen(scan: scan)
+                    } label: {
+                        Label("Voxelise on iPhone", systemImage: "cube.fill")
+                    }
+                    .accessibilityIdentifier("review.voxelise")
                 }
                 Section("Scan") {
                     row("Triangles", scan.studio.triangleCount.formatted(), id: "review.triangles")
                     if let before = scan.studio.decimatedFrom {
                         LabeledContent("Before thinning", value: before.formatted())
                     }
-                    LabeledContent("Size", value: Self.size(scan.studio.boundsM))
+                    LabeledContent(scan.studio.mode == .object ? "Estimated size" : "Size", value: Self.size(scan.studio.boundsM))
                     row("Suggested cell", "\(scan.studio.suggestedCellCm) cm", id: "review.cell")
                     LabeledContent("Closed surface", value: scan.studio.closed ? "Yes" : "No")
                     if scan.unseen > 0 {
@@ -37,7 +56,7 @@ struct ReviewScreen: View {
                     LabeledContent("Colour error", value: "mean \(Self.error(scan.studio.colorErrorMean)), 95% \(Self.error(scan.studio.colorError95))")
                     Swatches(palette: scan.palette)
                 }
-                if !session.classCounts.isEmpty {
+                if let session, !session.classCounts.isEmpty {
                     Section {
                         ForEach(session.classCounts.keys.sorted(), id: \.self) { value in
                             Toggle(isOn: Binding(get: { !session.droppedClasses.contains(value) }, set: { keep in
@@ -55,7 +74,7 @@ struct ReviewScreen: View {
                     }
                 }
                 Section {
-                    if let url = session.exported {
+                    if let url = session?.exported ?? savedObject {
                         Label("Saved as \(url.deletingPathExtension().lastPathComponent)", systemImage: "checkmark.circle")
                             .accessibilityIdentifier("review.saved")
                         ShareLink("Send", item: url).accessibilityIdentifier("review.send")
@@ -63,7 +82,11 @@ struct ReviewScreen: View {
                         Button {
                             exporting = true
                             Task {
-                                await session.export(to: store)
+                                if let session {
+                                    await session.export(to: store)
+                                } else {
+                                    savedObject = await ScanSession.export(scan, capabilities: ["photogrammetry"], to: store)
+                                }
                                 exporting = false
                             }
                         } label: {
@@ -103,14 +126,29 @@ struct ReviewScreen: View {
 private struct Turntable: View {
     let scan: VoxelScan.Prepared
     let yaw: Double
+    @State private var image: CGImage?
 
     var body: some View {
-        let size = 320
-        let pixels = MeshPreview.render(scan.mesh, palette: scan.palette, assignment: scan.assignment, yaw: Float(yaw), width: size, height: size)
-        if let image = PixelImage.opaque(rgba: pixels, width: size, height: size) {
-            Image(decorative: image, scale: 1).resizable().interpolation(.medium)
-                .accessibilityLabel("The scanned mesh in its colours").accessibilityIdentifier("review.mesh")
+        Group {
+            if let image {
+                Image(image, scale: 1, label: Text("The scanned mesh in its colours"))
+                    .resizable().interpolation(.medium).accessibilityIdentifier("review.mesh")
+            } else {
+                ProgressView()
+            }
         }
+        .task(id: yaw) {
+            try? await Task.sleep(for: .milliseconds(45))
+            guard !Task.isCancelled else { return }
+            let frame = await Self.render(scan, yaw: Float(yaw))
+            if !Task.isCancelled { image = frame }
+        }
+    }
+
+    @concurrent private static func render(_ scan: VoxelScan.Prepared, yaw: Float) async -> CGImage? {
+        let size = 320
+        let pixels = MeshPreview.render(scan.mesh, palette: scan.palette, assignment: scan.assignment, yaw: yaw, width: size, height: size)
+        return PixelImage.opaque(rgba: pixels, width: size, height: size)
     }
 }
 

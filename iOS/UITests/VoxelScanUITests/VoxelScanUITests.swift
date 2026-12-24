@@ -9,8 +9,31 @@ final class VoxelScanUITests: XCTestCase {
     private func value(of identifier: String, in app: XCUIApplication) -> String {
         // The review is a lazy list: a row exists only once it has been scrolled into view.
         let element = app.descendants(matching: .any)[identifier].firstMatch
-        for _ in 0..<8 where !element.waitForExistence(timeout: 2) { app.swipeUp(velocity: .slow) }
+        scrollTo(element, in: app)
         return element.exists ? element.value as? String ?? "" : "missing"
+    }
+
+    @MainActor
+    private func scrollTo(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<8 {
+            if element.waitForExistence(timeout: 2) { return }
+            app.swipeUp(velocity: .slow)
+        }
+    }
+
+    @MainActor
+    func testPhotosExplainHardwareRequirementsOnSimulator() throws {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launch()
+        let firstRun = app.buttons["first-run.continue"]
+        if firstRun.waitForExistence(timeout: 5) { firstRun.tap() }
+        let object = app.descendants(matching: .any)["mode.object"].firstMatch
+        XCTAssertTrue(object.waitForExistence(timeout: 15))
+        object.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["object.unsupported"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["object.build"].exists)
+        #endif
     }
 
     @MainActor
@@ -52,18 +75,46 @@ final class VoxelScanUITests: XCTestCase {
         review.name = "Review"
         review.lifetime = .keepAlways
         add(review)
+
+        let voxelise = app.descendants(matching: .any)["review.voxelise"].firstMatch
+        XCTAssertTrue(voxelise.waitForExistence(timeout: 10))
+        voxelise.tap()
+        let preview = app.images["bake.preview"]
+        XCTAssertTrue(preview.waitForExistence(timeout: 60))
+        let first = value(of: "bake.count", in: app)
+        XCTAssertFalse(first.isEmpty || first == "missing")
+        let size = app.segmentedControls["bake.size"]
+        size.buttons["50"].tap()
+        let count = app.descendants(matching: .any)["bake.count"].firstMatch
+        let changed = expectation(for: NSPredicate(format: "exists == true AND value != %@", first), evaluatedWith: count)
+        wait(for: [changed], timeout: 60)
+        XCTAssertTrue(preview.waitForExistence(timeout: 60))
+        let viewpoint = app.segmentedControls["bake.viewpoint"]
+        XCTAssertTrue(viewpoint.buttons["Inside"].isSelected)
+        let baked = XCTAttachment(screenshot: app.screenshot())
+        baked.name = "Inside the octree at 50 mm"
+        baked.lifetime = .keepAlways
+        add(baked)
+        let current = count.value as? String
+        viewpoint.buttons["Outside"].tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 60))
+        XCTAssertEqual(count.value as? String, current)
+        scrollTo(app.buttons["bake.save"], in: app)
+        XCTAssertTrue(app.buttons["bake.save"].exists)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.images["review.mesh"].waitForExistence(timeout: 20))
         XCTAssertEqual(value(of: "review.triangles", in: app), "2,456")
         XCTAssertEqual(value(of: "review.cell", in: app), "2 cm")
         XCTAssertEqual(value(of: "review.palette", in: app), "7 colours")
 
         let export = app.buttons["review.export"]
-        for _ in 0..<8 where !export.waitForExistence(timeout: 2) { app.swipeUp(velocity: .slow) }
+        scrollTo(export, in: app)
         XCTAssertTrue(export.exists)
         export.tap()
         XCTAssertTrue(app.descendants(matching: .any)["review.saved"].firstMatch.waitForExistence(timeout: 30))
         // Send replaces Export once the bundle is saved. A share link reports its title, and not always its identifier.
         let send = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "review.send", "Send")).firstMatch
-        for _ in 0..<4 where !send.waitForExistence(timeout: 2) { app.swipeUp(velocity: .slow) }
+        scrollTo(send, in: app)
         XCTAssertTrue(send.exists)
 
         // The scan is in the library.

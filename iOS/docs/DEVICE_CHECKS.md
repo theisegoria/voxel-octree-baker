@@ -58,10 +58,24 @@ end.
 | 27 | Add a file that is not an octree renamed to `.svo` | A message says why it was not added; nothing is added | Unverified |
 | 28 | Render scale menu | The picture gets sharper or coarser and the Size figure changes | Unverified |
 
+## Voxel Scan photo reconstruction and on-device baking
+
+| # | Check | Expected | Result |
+| --- | --- | --- | --- |
+| 29 | Open Object from photos on an unsupported phone | The app explains the limitation and points to the sample room | Unverified |
+| 30 | Select one photo, then 20–60 overlapping HEIC or JPEG views of a textured object from two heights | A single view leaves Build disabled. A supported iPhone can reconstruct the set and review the coloured mesh | Unverified |
+| 31 | Enter a measured longest side of 30 cm and compare the review dimensions and colours with the object | The longest extent is 0.30 m. Check the diffuse texture on top and bottom, its alignment and the colour of each face | Unverified |
+| 32 | Cancel during photo import and during reconstruction. Retry with a different object | No old model appears. Check the app container for leftover temporary photos and USDZ files after the job stops | Unverified |
+| 33 | Export a photo object, then inspect the saved scan | Library shows an Object bundle with a palette glTF. No source images or photo metadata are included | Unverified |
+| 34 | On a LiDAR phone, scan a room and choose Voxelise on iPhone. Switch between Inside and Outside, then try omitting the ceiling in Review | Only filtering changes cell counts. Record bake time, peak memory and thermal state | Unverified |
+| 35 | Voxelise a photo object at 10 mm then 5 mm. Change size rapidly and leave mid-bake | The latest selection wins. Going back stops work. Oversized bakes offer a coarser size | Unverified |
+| 36 | Save to Files, cancel once, then save and share an octree from each source | Both .svo files open in Voxel View with matching cell counts, scale and colours. Check the Mac reader too | Unverified |
+| 37 | Repeat with local originals in Airplane Mode | Photo reconstruction, LiDAR review, voxelisation and local save work without a Mac or network | Unverified |
+
 ## Not built yet
 
-Live AR placement, camera compositing, real-world and people occlusion, live generations over the link and object
-and area capture remain open. Synthetic placement and occlusion do not establish any of these results.
+Live AR placement, camera compositing, real-world and people occlusion, live generations over the link and area
+capture remain open. Synthetic placement and occlusion do not establish any of these results.
 
 ## Session records
 

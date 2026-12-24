@@ -24,8 +24,13 @@ struct ModeScreen: View {
                                     : "This iPhone cannot scan a room: it needs a LiDAR scanner. Room plays the recorded sample room instead.")
                     }
                     .accessibilityIdentifier("mode.room")
-                    ModeRow(symbol: "cube", title: "Object", detail: "Not in this version. A matte object on a clear floor, a full circle at two heights.")
-                        .foregroundStyle(.secondary)
+                    NavigationLink {
+                        PhotoObjectScreen()
+                    } label: {
+                        ModeRow(symbol: "photo.on.rectangle.angled", title: "Object from photos",
+                                detail: "Choose overlapping photos of one object to build a 3D model and voxelise it on this iPhone.")
+                    }
+                    .accessibilityIdentifier("mode.object")
                     ModeRow(symbol: "mountain.2", title: "Area", detail: "Not in this version. A corner of a garden or a rock outcrop.")
                         .foregroundStyle(.secondary)
                 } footer: {

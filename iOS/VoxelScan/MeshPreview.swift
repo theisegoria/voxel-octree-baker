@@ -30,6 +30,7 @@ enum MeshPreview {
             return SIMD3(Float(width) / 2 + simd_dot(local, right) * scale, Float(height) / 2 - simd_dot(local, up) * scale, simd_dot(local, towards))
         }
         for triangle in 0..<mesh.triangleCount {
+            if triangle.isMultiple(of: 1024) && Task.isCancelled { return [] }
             let normal = mesh.normal(triangle)
             guard simd_dot(normal, towards) > 0.02, palette.indices.contains(assignment[triangle]) else { continue }
             let corners = mesh.corners(triangle)

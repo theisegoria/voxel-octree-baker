@@ -1,0 +1,178 @@
+import CompanionFormat
+import Foundation
+import ImageIO
+import PhotosUI
+import SVOReader
+import SwiftUI
+import Testing
+import UniformTypeIdentifiers
+import simd
+@testable import VoxelScan
+
+@Suite struct PhoneBakeTests {
+    private final class FixtureBundle {}
+
+    private func triangle(side: Float) throws -> VoxelScan.Prepared {
+        let mesh = ScanMesh(positions: [.zero, SIMD3(side, 0, 0), SIMD3(0, side, 0)], indices: [0, 1, 2])
+        return try VoxelScan.prepare(mesh, colours: [SIMD3(220, 70, 25)], options: .init(mode: .object))
+    }
+
+    @Test func smallTriangleCoversOnlyItsSurface() async throws {
+        let file = try await PhoneBake.make(triangle(side: 0.04), millimetres: 10)
+        #expect(file.version == 1 && file.depth == 3 && file.chunkCount == 1)
+        #expect(file.leafIndex(x: 4, y: 4, z: 0) == nil)
+        #expect(file.leafIndex(x: 0, y: 0, z: 1) == nil)
+        let leaf = try #require(file.leafIndex(x: 1, y: 1, z: 0))
+        let sample = try #require(file.attribute(at: leaf))
+        #expect(sample.red == 220 && sample.green == 70 && sample.blue == 25)
+        #expect(sample.normal.z > 0.99)
+    }
+
+    @Test func longSlopingTriangleRoundTripsAcrossChunks() async throws {
+        let mesh = ScanMesh(positions: [.zero, SIMD3(1.5, 1.5, 1.5), SIMD3(0, 0.4, 0)], indices: [0, 1, 2])
+        let scan = try VoxelScan.prepare(mesh, colours: [SIMD3(60, 90, 200)])
+        let first = try await PhoneBake.make(scan, millimetres: 10)
+        let second = try await PhoneBake.make(scan, millimetres: 10)
+        let document = BakedScan(file: first, name: "Object")
+        #expect(document.data == BakedScan(file: second, name: "Second").data)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "\(UUID())", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = try await document.export(to: folder, contentType: BakedScan.type)
+        #expect(url.lastPathComponent == "Object.svo")
+        #expect(try Data(contentsOf: url) == document.data)
+        let file = try OctreeFile(contentsOf: url)
+        #expect(file.depth == 8 && file.chunkCount > 1 && file.leafCount == first.leafCount)
+        #expect(file.occupiedMinimum == .zero && file.occupiedMaximum == SIMD3(repeating: 150))
+        #expect(file.leafIndex(x: 75, y: 85, z: 75) != nil)
+        #expect(file.leafIndex(x: 75, y: 85, z: 78) == nil)
+        #expect(file.leafIndex(x: 75, y: 120, z: 75) == nil)
+    }
+
+    /// Independent reference: clip the actual triangle polygon against the
+    /// six faces of each box, without Morton coding or separating-axis spans.
+    @Test func rowsMatchPolygonClippingForEverySweepAxis() async throws {
+        typealias Point = SIMD3<Double>
+        func intersects(_ vertices: [Point], _ cell: Point) -> Bool {
+            var polygon = vertices
+            for axis in 0..<3 {
+                for sign in [-1.0, 1.0] {
+                    func offset(_ p: Point) -> Double { (p[axis] - cell[axis] - 0.5) * sign - 0.50005 }
+                    guard var previous = polygon.last else { return false }
+                    var kept = [Point]()
+                    for p in polygon {
+                        let a = offset(previous), b = offset(p)
+                        if (a < 0) != (b < 0) { kept.append(previous + (p - previous) * (a / (a - b))) }
+                        if b <= 0 { kept.append(p) }
+                        previous = p
+                    }
+                    polygon = kept
+                }
+            }
+            return !polygon.isEmpty
+        }
+        var points: [SIMD3<Float>] = [.zero, SIMD3(0.061, 0.042, 0.013), SIMD3(0.025, 0.016, 0.038)]
+        for _ in 0..<3 {
+            let scan = try VoxelScan.prepare(ScanMesh(positions: points, indices: [0, 2, 1]), colours: [SIMD3(100, 50, 20)])
+            let file = try await PhoneBake.make(scan, millimetres: 10)
+            let triangle = scan.mesh.positions.map { (Point($0) - Point(file.origin)) / Double(file.cellSize) }
+            for z in 0..<file.side {
+                for y in 0..<file.side {
+                    for x in 0..<file.side {
+                        let position = Point(Double(x), Double(y), Double(z))
+                        let hit = file.leafIndex(x: x, y: y, z: z) != nil
+                        #expect(hit == intersects(triangle, position), "cell \(position)")
+                    }
+                }
+            }
+            points = points.map { SIMD3($0.z, $0.x, $0.y) }
+        }
+    }
+
+    @Test func rejectingBadInputsAndCancellation() async throws {
+        let scan = try triangle(side: 12)
+        await #expect(throws: PhoneBake.Failure.tooLarge) { try await PhoneBake.make(scan, millimetres: 10) }
+        await #expect(throws: PhoneBake.Failure.invalidMesh) { try await PhoneBake.make(scan, millimetres: 0) }
+        var broken = scan
+        broken.assignment = [4]
+        await #expect(throws: PhoneBake.Failure.invalidMesh) { try await PhoneBake.make(broken, millimetres: 20) }
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await PhoneBake.make(scan, millimetres: 100)
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+
+    @MainActor @Test func roomReplayAndClassFilterReachTheBaker() async throws {
+        let session = try await RoomReplayTests.replayed()
+        await session.finish()
+        let room = try #require(session.prepared)
+        let full = try await PhoneBake.make(room, millimetres: 50)
+        #expect(full.leafCount > 1000)
+        #expect(full.colours().count == 7)
+        session.droppedClasses = [3]
+        await session.prepare()
+        let filtered = try #require(session.prepared)
+        let open = try await PhoneBake.make(filtered, millimetres: 50)
+        #expect(open.leafCount < full.leafCount)
+        let coarse = try await PhoneBake.make(filtered, millimetres: 100)
+        #expect(coarse.leafCount < open.leafCount)
+    }
+
+    @Test func modelIOToObjectToOctree() async throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).obj")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n".write(to: url, atomically: true, encoding: .utf8)
+        let object = try PhotoModel.read(url, longestSideCM: 20)
+        #expect(object.studio.mode == .object && object.mesh.triangleCount == 1)
+        let bounds = try #require(object.mesh.bounds)
+        #expect(abs(bounds.maximum.x - bounds.minimum.x - 0.2) < 0.0001)
+        let file = try await PhoneBake.make(object, millimetres: 5)
+        #expect(file.leafCount > 500 && file.depth == 6)
+        #expect(throws: CaptureError.self) { try PhotoModel.read(url, longestSideCM: 0) }
+    }
+
+    @Test func texturedUSDZPreservesTransformsAndUVs() async throws {
+        let bundle = Bundle(for: FixtureBundle.self)
+        let url = try #require(bundle.url(forResource: "PhotoSurface", withExtension: "usdz"))
+        let object = try PhotoModel.read(url, longestSideCM: 20)
+        let bounds = try #require(object.mesh.bounds)
+        let size = bounds.maximum - bounds.minimum
+        #expect(abs(size.x - 0.2) < 0.0001 && abs(size.y - 0.1) < 0.0001)
+        let file = try await PhoneBake.make(object, millimetres: 5)
+        let top = try #require(file.leafIndex(x: 5, y: 15, z: 0))
+        let bottom = try #require(file.leafIndex(x: 35, y: 5, z: 0))
+        let red = try #require(file.attribute(at: top))
+        let yellow = try #require(file.attribute(at: bottom))
+        #expect(red.red == 255 && red.green == 0 && red.blue == 0)
+        #expect(yellow.red == 255 && yellow.green == 255 && yellow.blue == 0)
+    }
+
+    @Test func stagingChecksImageBytesAndRejectsSingleView() async throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).jpg")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("not a photo".utf8).write(to: url)
+        #expect(throws: CaptureError.self) { try ObjectPhoto(url: url) }
+        let single = PhotosPickerItem(itemIdentifier: "test-photo")
+        await #expect(throws: CaptureError.self) {
+            try await PhotoReconstruction().build([single], longestSideCM: nil) { _ in }
+        }
+    }
+
+    @Test(arguments: [UTType.png, UTType.jpeg, UTType.heic])
+    func photoTransferKeepsOriginalBytes(_ type: UTType) async throws {
+        let formats = CGImageDestinationCopyTypeIdentifiers() as? [String] ?? []
+        guard type != .heic || formats.contains(type.identifier) else { return }
+        let suffix = try #require(type.preferredFilenameExtension)
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).\(suffix)")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let image = try #require(PixelImage.opaque(rgb: [UInt8](repeating: 123, count: 64 * 64 * 3), width: 64, height: 64))
+        let writer = try #require(CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(writer, image, nil)
+        #expect(CGImageDestinationFinalize(writer))
+        let original = try ObjectPhoto(url: url)
+        #expect(UTType(filenameExtension: original.suffix) == type)
+        let photo = try await ObjectPhoto(importing: url, contentType: type)
+        #expect(photo.bytes == original.bytes)
+    }
+}
