@@ -4,7 +4,8 @@
 
 The [mirrored-instance corrections](receipts/2026-12-final.md#mirrored-gltf-on-25-december) in `650065c` and
 `46a6a74` passed focused host checks for both CPU bakers. The [embedded glTF timing](Benchmarks.md#embedded-gltf-import) covers
-decoding and instantiation only. Rerun the full package and native Xcode suites on the updated reader before release.
+decoding and instantiation only. The [native Xcode rerun](receipts/2026-12-final.md#native-release-after-the-gltf-changes)
+passed all 240 tests, app resource and signature checks and command parity on `1090df4`. The full SwiftPM rerun remains open.
 
 ## Partitioned Metal and Voxel Scan
 
