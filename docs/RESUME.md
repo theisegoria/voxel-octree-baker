@@ -1,5 +1,11 @@
 # Voxel project status · 25 December 2026
 
+## glTF import
+
+The [mirrored-instance corrections](receipts/2026-12-final.md#mirrored-gltf-on-25-december) in `650065c` and
+`46a6a74` passed focused host checks for both CPU bakers. The [embedded glTF timing](Benchmarks.md#embedded-gltf-import) covers
+decoding and instantiation only. Rerun the full package and native Xcode suites on the updated reader before release.
+
 ## Partitioned Metal and Voxel Scan
 
 The Metal optimisation is `1bd0c77` on `main`, based on `4b8a0e0`. The [native Release check](receipts/2026-12-final.md#native-release-and-scan-review-on-25-december)

@@ -159,6 +159,20 @@ Keep raw attributes. Both experiments fell back to raw for all 8,750 chunks, giv
 
 The version 2 reader now computes the same CRC-32 eight bytes at a time. The C++20 check compared 32,812 slices at all eight alignments with a bitwise implementation, then checked three files and loaded 11,624 live subtrees. On a single 4 MiB buffer the table measured 2.14 GB/s and the bitwise loop 0.154 GB/s. That difference measures checksum computation alone. The [carved cube check](Engine.md#rays-with-repeated-cache-eviction) includes file reads and cache misses for both layouts.
 
+## Embedded glTF import
+
+On 25 December, six pairs of decodes compared `ffa7d20` with `650065c` in one optimised Swift host process
+on Apple silicon. The first reader alternated on each pair. The embedded scene was 3,178,399 bytes with two
+instances of a 256 × 256 quad grid, totalling 262,144 triangles. Each grid used 66,049 positions and 32-bit indices.
+Every transformed vertex, triangle order and colour matched on this unreflected scene.
+
+| Operation | Previous median | New median |
+|---|---:|---:|
+| Decode the in-memory glTF and instantiate triangles | 17.387 ms | 5.986 ms |
+
+The measurement excludes file I/O, voxelisation, rendering and verification. The
+[reflection tests](receipts/2026-12-final.md#mirrored-gltf-on-25-december) check the separate correction to winding.
+
 ## Wavefront import
 
 One Apple silicon Mac ran three pairs of Release CLI processes per mesh, alternating which reader ran first. Each process performed a complete partitioned CPU bake to a fresh file. These medians include parsing, voxelisation, validation and writing. The writer and intersection tests were held fixed for this comparison. All 18 output pairs had identical SHA-256 digests.
