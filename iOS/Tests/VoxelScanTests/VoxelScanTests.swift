@@ -10,14 +10,52 @@ import simd
     static let roomColours: Set<SIMD3<UInt8>> = [SIMD3(150, 120, 90), SIMD3(235, 235, 228), SIMD3(200, 60, 50), SIMD3(60, 160, 80),
                                                  SIMD3(60, 90, 200), SIMD3(220, 190, 60), SIMD3(110, 70, 45)]
 
-    static func replayed() async throws -> ScanSession {
+    static func replayed(_ edit: (inout ScanRecording) -> Void = { _ in }) async throws -> ScanSession {
         let url = try #require(AppLaunch.fixture("Room.scanrec"))
-        let session = ScanSession(source: try ReplayFrameSource(contentsOf: url, speed: 0))
+        var recording = try ScanRecording(Data(contentsOf: url, options: .mappedIfSafe))
+        edit(&recording)
+        let session = ScanSession(source: ReplayFrameSource(recording: recording, speed: 0))
         #expect(session.isReplay && session.phase == .ready && !session.canFinish)
         session.start()
         for _ in 0..<400 where session.phase != .ended { try await Task.sleep(nanoseconds: 25_000_000) }
         #expect(session.phase == .ended)
         return session
+    }
+
+    @MainActor private final class SourceProbe: FrameSource {
+        let events: AsyncStream<ScanEvent>
+        let output: AsyncStream<ScanEvent>.Continuation
+        let isReplay = false
+        let capability = ScanCapability.none
+        private(set) var stopCount = 0
+
+        init() { (events, output) = AsyncStream.makeStream(of: ScanEvent.self) }
+        func start() {}
+        func pause() {}
+        func resume() {}
+        func stop() { stopCount += 1; output.finish() }
+    }
+
+    @Test func leavingAPausedRoomStopsItsSource() async throws {
+        let source = SourceProbe()
+        var session: ScanSession? = ScanSession(source: source)
+        session?.start()
+        session?.pause()
+        await Task.yield()
+        session = nil
+        for _ in 0..<100 where source.stopCount == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(source.stopCount == 1)
+    }
+
+    @Test func aCameraFailureEndsCaptureAndDiscardsQueuedEvents() async throws {
+        let source = SourceProbe()
+        let session = ScanSession(source: source)
+        session.start()
+        source.output.yield(.failed("Camera unavailable"))
+        source.output.yield(.camera(matrix_identity_float4x4))
+        for _ in 0..<100 where session.phase == .scanning { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(session.phase == .failed("Camera unavailable"))
+        #expect(source.stopCount == 1 && session.cameraTrail.isEmpty)
     }
 
     @Test func theReplayFillsTheScanScreen() async throws {
@@ -81,12 +119,56 @@ import simd
         #expect(store.scans.isEmpty)
     }
 
+    @Test func lastSurfaceStaysAvailableForExportAndCanBeReplaced() async throws {
+        let session = try await Self.replayed()
+        await session.finish()
+        for value: UInt8 in [1, 2, 3] { await session.setClass(value, kept: false) }
+        let table = try #require(session.prepared)
+        #expect(table.studio.triangleCount == session.classCounts[4])
+        #expect(!session.canToggleClass(4) && session.canToggleClass(3))
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = CaptureStore(folder: folder)
+        let saved = try #require(await session.export(to: store))
+        await session.setClass(4, kept: false)
+        #expect(session.phase == .review && session.prepared == table)
+        #expect(session.droppedClasses == [1, 2, 3] && session.exported == saved)
+
+        await session.setClass(3, kept: true)
+        #expect(session.canToggleClass(4) && session.exported == nil)
+        await session.setClass(4, kept: false)
+        let ceiling = try #require(session.prepared)
+        #expect(ceiling.studio.triangleCount == session.classCounts[3])
+        #expect(ceiling.studio.droppedClasses == [1, 2, 4])
+        #expect(try VoxelScan.read(saved).manifest.studio == table.studio)
+    }
+
+    @Test func filteringDownToDegenerateFacesKeepsTheLastUsableMesh() async throws {
+        let session = try await Self.replayed { recording in
+            // One valid face and one repeated corner. Both classes have a positive raw count.
+            let anchor = MeshAnchorSnapshot(id: UUID(), transform: matrix_identity_float4x4,
+                                            vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+                                            faces: [0, 1, 2, 0, 0, 1], classifications: [1, 2])
+            recording.anchors = [.init(timestamp: 0, snapshot: anchor)]
+        }
+        await session.finish()
+        let valid = try #require(session.prepared)
+        #expect(valid.studio.triangleCount == 1 && session.canToggleClass(1))
+        await session.setClass(1, kept: false)
+        #expect(session.phase == .review && session.prepared == valid)
+        #expect(session.filterError != nil && session.droppedClasses.isEmpty && !session.filtering)
+
+        await session.setClass(2, kept: false)
+        #expect(session.filterError == nil && session.droppedClasses == [2])
+        #expect(session.prepared?.studio.triangleCount == 1)
+    }
+
     @Test func droppingTheCeilingMakesTheScanAgainWithoutIt() async throws {
         let session = try await Self.replayed()
         await session.finish()
         let whole = try #require(session.prepared)
-        session.droppedClasses = [3]
-        await session.prepare()
+        await session.setClass(3, kept: false)
         let open = try #require(session.prepared)
         #expect(open.studio.triangleCount == whole.studio.triangleCount - (session.classCounts[3] ?? 0))
         #expect(open.studio.droppedClasses == [3] && open.studio.paletteSize == 6)

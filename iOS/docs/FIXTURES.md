@@ -115,3 +115,14 @@ What it holds:
 
 `Room.scanrec` is a `ScanRecording` (`Sources/ScanCore/ScanRecording.swift`): little-endian, the bytes `SCNR`, version 1,
 the anchor versions and the keyframes, each with its time. It contains no real camera picture and no real place.
+
+### Checking surface filters in Review
+
+The four final anchors contain 2,456 triangles including the overlapping seams. Turn off Walls, Floor and Ceiling
+in that order. The count should fall to 1,176, 732 and then 228. Tables is now the only visible type and its switch
+stays on. Export this view, turn Ceiling back on, then turn Tables off. The new view should contain 504 triangles.
+The saved table should still open with 228. Restoring all four types should restore the full room.
+
+`RoomReplayTests` also replaces the anchors in memory with one valid triangle and one with a repeated corner.
+Hiding the valid surface must keep the previous mesh available and allow a different choice. The recording on disk
+is unchanged.

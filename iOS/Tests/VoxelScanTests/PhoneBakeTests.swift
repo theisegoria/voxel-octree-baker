@@ -110,8 +110,7 @@ import simd
         let full = try await PhoneBake.make(room, millimetres: 50)
         #expect(full.leafCount > 1000)
         #expect(full.colours().count == 7)
-        session.droppedClasses = [3]
-        await session.prepare()
+        await session.setClass(3, kept: false)
         let filtered = try #require(session.prepared)
         let open = try await PhoneBake.make(filtered, millimetres: 50)
         #expect(open.leafCount < full.leafCount)

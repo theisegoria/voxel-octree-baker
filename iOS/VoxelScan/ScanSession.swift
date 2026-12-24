@@ -43,7 +43,10 @@ final class ScanSession {
     private(set) var prepared: VoxelScan.Prepared?
     /// Classes the scan holds, with how many triangles each has.
     private(set) var classCounts: [UInt8: Int] = [:]
-    var droppedClasses: Set<UInt8> = []
+    private(set) var droppedClasses: Set<UInt8> = []
+    private(set) var filtering = false
+    private(set) var filterError: String?
+    private var exporting = false
     private(set) var exported: URL?
 
     let isReplay: Bool
@@ -65,6 +68,16 @@ final class ScanSession {
         capability = source.capability
     }
 
+    // Back can dismiss a live or paused room without the user choosing Finish.
+    isolated deinit { stopCapture() }
+
+    private func stopCapture() {
+        guard let listener else { return }
+        self.listener = nil
+        listener.cancel()
+        source.stop()
+    }
+
     var overBudget: Bool { triangleCount > Self.triangleBudget }
     var canFinish: Bool { (phase == .scanning || phase == .paused || phase == .ended) && triangleCount > 0 && keyframeCount > 0 }
 
@@ -74,7 +87,7 @@ final class ScanSession {
         listener = Task { [weak self] in
             guard let events = self?.source.events else { return }
             for await event in events {
-                guard let self else { return }
+                guard !Task.isCancelled, let self else { return }
                 self.handle(event)
             }
         }
@@ -121,6 +134,7 @@ final class ScanSession {
             refreshCoverage()
             if phase == .scanning || phase == .paused { phase = .ended }
         case .failed(let message):
+            stopCapture()
             phase = .failed(message)
         }
     }
@@ -133,37 +147,62 @@ final class ScanSession {
     /// Ends the session and turns what it gathered into a coloured, baker-ready scan.
     func finish() async {
         guard canFinish else { return }
-        source.stop()
-        listener?.cancel()
+        stopCapture()
         refreshCoverage()
         let mesh = anchors.worldMesh()
         world = ScanMesh(positions: mesh.positions, indices: mesh.indices, classes: mesh.classes)
         views = keyframes.keyframes.map(ScanView.init)
-        classCounts = Dictionary(world.classes.map { ($0, 1) }, uniquingKeysWith: +)
-        await prepare()
+        // Count directly so a large room does not allocate a tuple for every triangle.
+        classCounts = world.classes.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+        phase = .processing
+        await prepare(dropping: [])
     }
 
-    /// Makes the scan again from the same capture, for a changed class filter.
-    func prepare() async {
-        phase = .processing
-        let world = world, views = views, dropped = droppedClasses
+    /// Leave a way back into the scan even if only one class has triangles.
+    func canToggleClass(_ value: UInt8) -> Bool {
+        guard phase == .review, !filtering, !exporting, classCounts[value] != nil else { return false }
+        return droppedClasses.contains(value) || classCounts.keys.contains { $0 != value && !droppedClasses.contains($0) }
+    }
+
+    func setClass(_ value: UInt8, kept: Bool) async {
+        let isKept = !droppedClasses.contains(value)
+        guard kept != isKept, canToggleClass(value) else { return }
+        var proposed = droppedClasses
+        if kept { proposed.remove(value) } else { proposed.insert(value) }
+        filtering = true
+        defer { filtering = false }
+        await prepare(dropping: proposed)
+    }
+
+    /// Publish the new mesh, filter and export state together. Some classes
+    /// may contain only degenerate faces, even when their raw counts are positive.
+    private func prepare(dropping dropped: Set<UInt8>) async {
+        filterError = nil
+        let world = world, views = views
         let result = await Task.detached(priority: .userInitiated) {
             Result { try VoxelScan.prepare(world, views: views, options: .init(mode: .room, droppedClasses: dropped)) }
         }.value
         switch result {
         case .success(let scan):
             prepared = scan
+            droppedClasses = dropped
             exported = nil
             phase = .review
         case .failure(let error):
-            phase = .failed(error.localizedDescription)
+            if prepared == nil {
+                phase = .failed(error.localizedDescription)
+            } else {
+                filterError = "The previous surfaces were kept. \(error.localizedDescription)"
+            }
         }
     }
 
-    /// Writes the reviewed scan into the store's folder. Returns the bundle, or nil with the reason in `phase`.
+    /// Only a stable review can be saved. Write errors are reported through the store.
     @discardableResult
     func export(to store: CaptureStore) async -> URL? {
-        guard let scan = prepared else { return nil }
+        guard phase == .review, !filtering, !exporting, let scan = prepared else { return nil }
+        exporting = true
+        defer { exporting = false }
         exported = await Self.export(scan, capabilities: capability.names, to: store)
         return exported
     }

@@ -37,6 +37,7 @@ struct ReviewScreen: View {
                     } label: {
                         Label("Voxelise on iPhone", systemImage: "cube.fill")
                     }
+                    .disabled(session?.filtering == true)
                     .accessibilityIdentifier("review.voxelise")
                 }
                 Section("Scan") {
@@ -60,17 +61,23 @@ struct ReviewScreen: View {
                     Section {
                         ForEach(session.classCounts.keys.sorted(), id: \.self) { value in
                             Toggle(isOn: Binding(get: { !session.droppedClasses.contains(value) }, set: { keep in
-                                if keep { session.droppedClasses.remove(value) } else { session.droppedClasses.insert(value) }
-                                Task { await session.prepare() }
+                                Task { await session.setClass(value, kept: keep) }
                             })) {
                                 LabeledContent(MeshClassName.name(value), value: (session.classCounts[value] ?? 0).formatted())
                             }
+                            .disabled(exporting || !session.canToggleClass(value))
                             .accessibilityIdentifier("review.class.\(value)")
                         }
                     } header: {
                         Text("Keep")
                     } footer: {
-                        Text("Turn a kind of surface off to leave it out of the export. A room without its ceiling is easier to look into.")
+                        if session.filtering {
+                            ProgressView("Updating surfaces…")
+                        } else if let message = session.filterError {
+                            Text(message).foregroundStyle(.red)
+                        } else {
+                            Text("Keep at least one surface type. Turn off a type to leave it out of the export.")
+                        }
                     }
                 }
                 Section {
@@ -98,6 +105,7 @@ struct ReviewScreen: View {
                 } footer: {
                     Text("Export saves a .voxelscan bundle on this iPhone. Send shares it, for example by AirDrop to your Mac. No camera pictures are in the bundle.")
                 }
+                .disabled(session?.filtering == true)
             }
         }
         .alert("Could not save", isPresented: Binding(get: { store.message != nil }, set: { if !$0 { store.message = nil } })) {
