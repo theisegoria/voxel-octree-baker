@@ -59,6 +59,66 @@ import Testing
     #expect(throws: StudioError.self) { try GLTF.read(Data(malformed.utf8)) }
 }
 
+/// Two instances of one mesh. The parent's reflection affects the first child,
+/// while a second reflection on the other child restores the original winding.
+private func mirroredGLTF(indexType: Int?, lastIndex: UInt32 = 0) throws -> Data {
+    // A leading float in each interleaved record must not become a coordinate.
+    let positions: [Float] = indexType == nil
+        ? [9,0,0,0, 9,1,0,0, 9,0,1,0]
+        : [9,0,1,0, 9,0,0,0, 9,1,0,0]
+    var bytes = positions.withUnsafeBytes { Data($0) }
+    var views = [["buffer":0,"byteLength":48,"byteStride":16]]
+    var accessors: [[String:Any]] = [["bufferView":0,"byteOffset":4,"componentType":5126,"count":3,"type":"VEC3",
+                                     "min":[0,0,0],"max":[1,1,0]]]
+    var primitive: [String:Any] = ["attributes":["POSITION":0]]
+    if let indexType {
+        let width = indexType == 5121 ? 1 : (indexType == 5123 ? 2 : 4)
+        views.append(["buffer":0,"byteOffset":48,"byteLength":4*width])
+        accessors.append(["bufferView":1,"byteOffset":width,"componentType":indexType,"count":3,"type":"SCALAR"])
+        for value: UInt32 in [7,1,2,lastIndex] {
+            withUnsafeBytes(of:value.littleEndian) { bytes.append(contentsOf:$0.prefix(width)) }
+        }
+        primitive["indices"] = 1
+    }
+    let nodes: [[String:Any]] = [
+        ["matrix":[-1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1],"children":[1,2]],
+        ["mesh":0], ["mesh":0,"scale":[-1,1,1],"translation":[-1,0,0]]
+    ]
+    let file: [String:Any] = [
+        "asset":["version":"2.0"], "scenes":[["nodes":[0]]], "nodes":nodes,
+        "meshes":[["primitives":[primitive]]], "bufferViews":views, "accessors":accessors,
+        "buffers":[["byteLength":bytes.count,"uri":"data:application/octet-stream;base64," + bytes.base64EncodedString()]]
+    ]
+    return try JSONSerialization.data(withJSONObject:file)
+}
+
+@Test func mirroredGLTFInstancesKeepOutwardNormalsAcrossBakers() throws {
+    let color = V3(0.67,0.75,0.79)
+    let expected = [Triangle(.zero,V3(0,1,0),V3(-1,0,0),color),
+                    Triangle(V3(1,0,0),V3(2,0,0),V3(1,1,0),color)]
+    let reference = try Octree.encode(Grid(expected,size:0.05,limit:1024))
+    for type: Int? in [nil,5121,5123,5125] {
+        let triangles = try GLTF.read(mirroredGLTF(indexType:type))
+        let grid = try Grid(triangles,size:0.05,limit:1024)
+        #expect(triangles.count == 2 && grid.cells.values.allSatisfy { $0.normal.z > 0 })
+        #expect(Octree.encode(grid) == reference)
+        #expect(try PartitionedBake.data(triangles,size:0.05).0 == reference)
+        if let type {
+            let invalid = try mirroredGLTF(indexType:type,lastIndex:3)
+            #expect(throws:StudioError.self) { try GLTF.read(invalid) }
+        }
+    }
+}
+
+@Test func cancelledGLTFImportStopsBeforeExpandingInstances() async throws {
+    let scene = try mirroredGLTF(indexType:5125)
+    let task = Task.detached {
+        withUnsafeCurrentTask { $0?.cancel() }
+        return try GLTF.read(scene).count
+    }
+    await #expect(throws:CancellationError.self) { try await task.value }
+}
+
 @Test func fullResolutionRayPreviewReadsBakedFiles() throws {
     let original = try Engine.preview(Project(),mode:4,time:0)
     let bytes = try #require(original.octree)

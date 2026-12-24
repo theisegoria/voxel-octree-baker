@@ -55,7 +55,23 @@ struct GLTF: Decodable {
     let materials: [Material]?
     let extensionsRequired: [String]?
 
+    /// The complete range of every element is checked before borrowing its bytes.
+    private struct Elements {
+        let data: Data
+        let base, stride, count, size: Int
+
+        func index(_ i: Int, in bytes: UnsafeRawBufferPointer) -> Int {
+            let at = base + stride * i
+            switch size {
+            case 1: return Int(bytes[at])
+            case 2: return Int(UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: at, as: UInt16.self)))
+            default: return Int(UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: at, as: UInt32.self)))
+            }
+        }
+    }
+
     static func read(_ data: Data) throws -> [Triangle] {
+        try Task.checkCancellation()
         let gltf = try JSONDecoder().decode(Self.self, from: data)
         return try gltf.triangles()
     }
@@ -66,13 +82,14 @@ struct GLTF: Decodable {
             throw StudioError("Use static glTF 2.0 with a default scene and no required extensions.")
         }
         let bytes = try buffers.map { b -> Data in
+            try Task.checkCancellation()
             guard let comma = b.uri.firstIndex(of: ","), b.uri.hasPrefix("data:"),
                   b.uri[..<comma].hasSuffix(";base64"),
                   let raw = Data(base64Encoded: String(b.uri[b.uri.index(after: comma)...])),
                   raw.count == b.byteLength else { throw StudioError("Expected embedded base64 glTF buffers with valid lengths.") }
             return raw
         }
-        func array(_ index: Int, positions: Bool) throws -> (Data, Int, Int, Int, Int) {
+        func array(_ index: Int, positions: Bool) throws -> Elements {
             guard accessors.indices.contains(index) else { throw StudioError("Invalid glTF accessor.") }
             let a = accessors[index]
             guard bufferViews.indices.contains(a.bufferView), a.sparse == nil,
@@ -90,11 +107,12 @@ struct GLTF: Decodable {
                   (a.count - 1) * stride + elementSize <= v.byteLength - local else {
                 throw StudioError("glTF accessor exceeds its buffer.")
             }
-            return (bytes[v.buffer], start + local, stride, a.count, elementSize)
+            return Elements(data: bytes[v.buffer], base: start + local, stride: stride, count: a.count, size: elementSize)
         }
         var result = [Triangle]()
         var seen = Set<Int>()
         func visit(_ index: Int, parent: simd_float4x4, depth: Int) throws {
+            try Task.checkCancellation()
             guard nodes.indices.contains(index), depth < 128, seen.insert(index).inserted else {
                 throw StudioError("Invalid, cyclic or excessively deep glTF hierarchy.")
             }
@@ -104,42 +122,57 @@ struct GLTF: Decodable {
             for child in node.children ?? [] { try visit(child, parent: matrix, depth: depth + 1) }
             guard let m = node.mesh else { return }
             guard meshes.indices.contains(m) else { throw StudioError("Missing glTF mesh.") }
+            // glTF 2.0 §3.7.4 defines winding per instance, including all ancestors.
+            // Promote before multiplying so a small scene scale cannot erase the sign.
+            let columns = matrix.columns
+            let reflected = simd_double4x4(SIMD4(columns.0), SIMD4(columns.1),
+                                           SIMD4(columns.2), SIMD4(columns.3)).determinant < 0
             for part in meshes[m].primitives {
                 guard (part.mode ?? 4) == 4, let pos = part.attributes["POSITION"] else {
                     throw StudioError("Use glTF TRIANGLES primitives with POSITION attributes.")
                 }
-                let (data, base, stride, count, _) = try array(pos, positions: true)
+                let vertices = try array(pos, positions: true)
                 let ids = try part.indices.map { try array($0, positions: false) }
-                let length = ids?.3 ?? count
-                guard length % 3 == 0, result.count + length / 3 <= 1_000_000 else {
-                    throw StudioError("Expected complete triangles and at most one million primitives.")
-                }
                 var color = V3(0.67,0.75,0.79)
                 if let k = part.material, let materials, materials.indices.contains(k),
                    let f = materials[k].pbrMetallicRoughness?.baseColorFactor, f.count == 4 {
                     func channel(_ i: Int) -> Float { pow(min(1,max(0,f[i])),1 / 2.2) }
                     color = V3(channel(0),channel(1),channel(2))
                 }
-                func point(_ i: Int) throws -> V3 {
-                    var j = i
-                    if let (indices, offset, bytes, _, size) = ids {
-                        j = 0
-                        for b in 0..<size { j |= Int(indices[offset + bytes * i + b]) << (8 * b) }
-                    }
-                    guard j < count else { throw StudioError("glTF index exceeds the POSITION count.") }
-                    func value(_ k: Int) -> Float {
-                        let offset = base + j * stride + k * 4
-                        return data.withUnsafeBytes { Float(bitPattern: UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self))) }
-                    }
-                    let p = matrix * SIMD4<Float>(value(0), value(1), value(2), 1)
-                    return V3(p.x,p.y,p.z)
-                }
-                for k in Swift.stride(from: 0, to: length, by: 3) {
-                    result.append(try Triangle(point(k), point(k+1), point(k+2), color))
-                }
+                try Self.append(vertices:vertices, ids:ids, matrix:matrix, reflected:reflected, color:color, to:&result)
             }
         }
         for root in scenes[scene ?? 0].nodes { try visit(root, parent: matrix_identity_float4x4, depth: 0) }
         return result
+    }
+
+    private static func append(vertices: Elements, ids: Elements?, matrix: simd_float4x4, reflected: Bool,
+                               color: V3, to result: inout [Triangle]) throws {
+        let length = ids?.count ?? vertices.count
+        guard length % 3 == 0, result.count + length / 3 <= 1_000_000 else {
+            throw StudioError("Expected complete triangles and at most one million primitives.")
+        }
+        if result.isEmpty { result.reserveCapacity(length / 3) }
+        // Borrow once per primitive instead of opening Data for each coordinate.
+        try vertices.data.withUnsafeBytes { (points: UnsafeRawBufferPointer) in
+            try (ids?.data ?? Data()).withUnsafeBytes { (indices: UnsafeRawBufferPointer) in
+                func point(_ i: Int) throws -> V3 {
+                    let j = ids?.index(i, in: indices) ?? i
+                    guard j < vertices.count else { throw StudioError("glTF index exceeds the POSITION count.") }
+                    let start = vertices.base + j * vertices.stride
+                    func value(_ offset: Int) -> Float {
+                        let bits = points.loadUnaligned(fromByteOffset: start + offset, as: UInt32.self)
+                        return Float(bitPattern: UInt32(littleEndian: bits))
+                    }
+                    let p = matrix * SIMD4<Float>(value(0), value(4), value(8), 1)
+                    return V3(p.x,p.y,p.z)
+                }
+                for k in Swift.stride(from: 0, to: length, by: 3) {
+                    if k & 4095 == 0 { try Task.checkCancellation() }
+                    let a = try point(k), b = try point(k+1), c = try point(k+2)
+                    result.append(reflected ? Triangle(a,c,b,color) : Triangle(a,b,c,color))
+                }
+            }
+        }
     }
 }

@@ -18,6 +18,11 @@ Each window finishes or cancels the previous bake before starting another. While
 
 Use a self-contained glTF 2.0 file or a UTF-8 Wavefront OBJ. The glTF reader applies scene hierarchy transforms and reads indexed or unindexed triangle primitives, dense float positions and material base colors. Supply embedded base64 buffers. Skins, required extensions, textures, external resources and GLB containers are outside this importer.
 
+For mirrored glTF instances the baker uses the full node transform to determine winding, including any reflections
+in parent nodes. Two reflections cancel. This keeps the computed surface normals facing the intended side of a
+mirrored part. See [glTF 2.0 §3.7.4](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#instantiation).
+Rebake older scenes with mirrored parts to update their stored normals. Existing octree files keep their original data.
+
 OBJ faces may use absolute or relative position indices, with optional texture and normal indices. The baker uses positions, assigns a common material and computes surface normals. Strictly convex faces retain their original triangle fan order. For a simple concave outline, the reader projects onto the dominant face plane and clips triangles inside the boundary. Shared collinear vertices stay on the boundary so neighbouring solid faces can still meet edge to edge. Crossing, repeated or collapsed polygon edges produce a line-numbered diagnostic. Triangulate nonplanar faces and polygons with interior holes before import. The limit is one million triangles after triangulation.
 
 Coordinates are in metres with Y up. The **Shaded** view shows surface colors. **Level** shows discrete near-to-far distance bands calibrated to the tree depth. All leaves in this file version have the same depth. **Normal** decodes the octahedral surface normals. **Chunks** assigns colors to the depth-five Morton prefixes, with a single cyan color for a root-only file. **Roughness** displays the stored byte as greyscale. The GPU renderer keeps all chunks resident.
