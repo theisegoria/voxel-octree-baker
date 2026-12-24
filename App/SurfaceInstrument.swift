@@ -23,13 +23,13 @@ struct SurfacePick: Sendable {
 
     var ready: Bool { probe != nil && pending == nil }
 
-    func attach(_ mapping: Data?, revision: Int) async {
+    func attach(_ snapshot: EngineExportSnapshot?, revision: Int) async {
         clear()
         probe = nil
         self.revision = revision
-        guard let mapping, enabled else { return }
+        guard let snapshot, enabled else { return }
         do {
-            let reader = try await ViewerProbe.open(mapping)
+            let reader = try await ViewerProbe.open(snapshot)
             try Task.checkCancellation()
             if revision == self.revision, enabled { probe = reader }
         } catch {

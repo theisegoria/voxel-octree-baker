@@ -249,6 +249,51 @@ private func payload(_ stream: StreamedOctree, _ entry: StreamedOctree.Entry) ->
     #expect(try Data(contentsOf:url) == old)
 }
 
+@Test func previewSavesMatchFreshBakesAcrossPaintUndoAndImport() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
+    defer { try? FileManager.default.removeItem(at:folder) }
+    let url = folder.appendingPathComponent("scene.svo"), live = folder.appendingPathComponent("live.svo")
+    var base = try cube(cell: 5)
+    base.partitioned = true
+    let preview = try Engine.preview(base, mode: 4, time: 0)
+    let first = try #require(preview.engineSnapshot)
+    let original = try Engine.baked(base).bytes
+    #expect(first.snapshotByteCount == original.count)
+    #expect(first.viewportBytes == original.dropLast(first.chunkCount * 24))
+    #expect(first.tree.reader != nil)
+    try Engine.export(base, to: url, snapshot: first)
+    #expect(try Data(contentsOf: url) == original)
+    var paint = base
+    paint.edits = [try VolumeEdit.parse("paint,0.5,0.5,0.5,0.2,chalk")]
+    let next = try Engine.preview(paint, mode: 4, time: 0, previous: preview)
+    let second = try #require(next.engineSnapshot)
+    let painted = try Engine.baked(paint).bytes
+    #expect(painted != original && first.tree.bytes == original)
+    #expect(second.tree.reader == nil && second.tree.bytes == painted)
+    for (project, snapshot, expected) in [(paint, second, painted), (paint, first, painted), (base, second, original)] {
+        try Engine.export(project, to: url, snapshot: snapshot)
+        #expect(try Data(contentsOf: url) == expected)
+    }
+    #expect(try Engine.exportStream(base, to: live, snapshot: first) == 1)
+    #expect(try Engine.exportStream(paint, to: live, snapshot: first) == 2)
+    let stream = try Data(contentsOf: live)
+    let imported = try Engine.importing(stream, named: "live.svo", into: Project())
+    let captured = try #require(Engine.preview(imported, mode: 4, time: 0).engineSnapshot)
+    #expect(captured.snapshotByteCount == stream.count)
+    #expect(captured.viewportBytes == painted.dropLast(captured.chunkCount * 24))
+    try Engine.export(imported, to: url, snapshot: captured)
+    #expect(try Data(contentsOf: url) == stream)
+    #expect(try Engine.exportStream(imported, to: live, snapshot: captured) == 2)
+    #expect(try Data(contentsOf: live) == stream)
+    let task = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        try Engine.export(base, to: url, snapshot: first)
+    }
+    await #expect(throws: CancellationError.self) { try await task.value }
+    #expect(try Data(contentsOf: url) == stream)
+}
+
 @Test func previewStreamSaveTracksTheDestinationHistory() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)

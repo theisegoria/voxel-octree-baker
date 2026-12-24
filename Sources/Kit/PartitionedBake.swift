@@ -103,10 +103,16 @@ enum PartitionedBake {
     }
 
     /// Stream the snapshot to `url`. The finished file is validated through a
-    /// read-only mapping before it replaces the destination.
+    /// private mapping before it replaces the destination.
     @discardableResult
     static func write(_ project: Project, to url: URL, exclusive: Bool = false, belowZero: Bool = false,
                       faces: RefinedScene.Builder? = nil) throws -> PartitionedReport {
+        try writeValidated(project, to: url, exclusive: exclusive, belowZero: belowZero, faces: faces).report
+    }
+
+    /// Keep the exact mapping checked before publication for callers that also need a reader.
+    static func writeValidated(_ project: Project, to url: URL, exclusive: Bool = false, belowZero: Bool = false,
+                               faces: RefinedScene.Builder? = nil) throws -> (file: OctreeFile, report: PartitionedReport) {
         try check(project)
         let folder = url.deletingLastPathComponent()
         let stem = ".svob-" + UUID().uuidString
@@ -152,7 +158,7 @@ enum PartitionedBake {
                 throw StudioError("Cannot publish the new file. Choose a writable local folder.")
             }
         }
-        return report
+        return (tree, report)
     }
 
     /// Append-only byte store: in memory, in a hidden sibling of the output, or counted and dropped.

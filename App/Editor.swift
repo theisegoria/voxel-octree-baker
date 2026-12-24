@@ -3,10 +3,19 @@ import MetalKit
 import StudioKit
 import UniformTypeIdentifiers
 
-private struct Request: Equatable {
-    var project: Project
-    var mode: Int
-    var time: Double
+private struct Request: Equatable, Sendable {
+    let project: Project
+    let mode: Int
+    let attempt: Int
+}
+
+/// A retiring bake may still be releasing its spools or finishing a GPU batch.
+/// Serialise work for this window without blocking camera gestures on the main actor.
+private actor PreviewBaker {
+    func bake(_ request: Request, previous: StudioKit.Preview?) throws -> StudioKit.Preview {
+        try Task.checkCancellation()
+        return try Engine.preview(request.project, mode: request.mode, time: 0.25, previous: previous)
+    }
 }
 
 struct Editor: View {
@@ -21,8 +30,10 @@ struct Editor: View {
     private var meshMode: Bool { mesh && !document.project.isOctree && !document.project.isTerrain }
     @State private var preview: StudioKit.Preview?
     @State private var revision = 0
-    @State private var time = 0.25
-    @State private var playing = false
+    @State private var baker = PreviewBaker()
+    @State private var completed: Request?
+    @State private var cancelled = false
+    @State private var attempt = 0
     @State private var camera = Camera()
     @State private var dragStart: Camera?
     @State private var measure = SurfaceInstrument()
@@ -38,17 +49,20 @@ struct Editor: View {
     @State private var rendererFailure: String?
     @State private var output: URL?
     @State private var exporting = false
-    @State private var busy = false
     @AppStorage("metrics") private var showMetrics = true
     @AppStorage("hints") private var hints = true
 
-    private var request: Request { Request(project: document.project, mode: meshMode ? 0 : 4, time: time) }
+    private var request: Request { Request(project: document.project, mode: meshMode ? 0 : 4, attempt: attempt) }
+    private var busy: Bool { !cancelled && completed != request }
+    private var ready: Bool { !cancelled && !busy && failure == nil && preview != nil }
+    private var canExport: Bool { ready && !exporting }
     private var lens: ViewerLens {
         ViewerLens(yaw: camera.yaw, pitch: camera.pitch, zoom: camera.zoom, eye: flight ? eye : nil)
     }
-    private var measuredRevision: Int { measure.enabled && !meshMode && preview?.octree != nil ? revision : -1 }
+    private var measuredRevision: Int { measure.enabled && ready && !meshMode && preview?.engineSnapshot != nil ? revision : -1 }
 
     var body: some View {
+        let input = cancelled ? nil : request
         VStack(spacing: 0) {
             HStack(spacing:10) {
                 if !document.project.isOctree && !document.project.isTerrain {
@@ -71,7 +85,7 @@ struct Editor: View {
                         .toggleStyle(.button).labelStyle(.iconOnly)
                         .keyboardShortcut("m", modifiers: [.command, .shift])
                         .help("Measure two baked surfaces")
-                        .disabled(preview?.octree == nil || rendererFailure != nil)
+                        .disabled(!ready || preview?.engineSnapshot == nil || rendererFailure != nil)
                     Toggle("Fly",systemImage:"airplane",isOn:$flight)
                         .toggleStyle(.button).keyboardShortcut("f",modifiers:[.command,.option])
                 }
@@ -89,7 +103,7 @@ struct Editor: View {
                     if enabled { focused = true }
                 }
                 .task(id: measuredRevision) {
-                    await measure.attach(measuredRevision >= 0 ? preview?.octree : nil, revision: measuredRevision)
+                    await measure.attach(measuredRevision >= 0 ? preview?.engineSnapshot : nil, revision: measuredRevision)
                 }
             if measuredRevision >= 0 {
                 SurfaceRuler(instrument: measure) {
@@ -101,8 +115,8 @@ struct Editor: View {
             statusBar
         }
         .inspector(isPresented: $inspector) {
-            Controls(document:document,metrics:preview?.metrics ?? [],preview:preview,mesh:meshMode,compare:{ comparing = true },
-                     canExport:!busy && !exporting && failure == nil && preview != nil,exportPair:{ save(.pair) },
+            Controls(document:document,metrics:ready ? preview?.metrics ?? [] : [],preview:ready ? preview : nil,mesh:meshMode,compare:{ comparing = true },
+                     canExport:canExport,exportPair:{ save(.pair) },
                      exportStream:{ save(.stream) },exportRecipe:{ save(.recipe) },didExport:{ output = $0 })
                 .inspectorColumnWidth(min: 245, ideal: 285, max: 380)
         }
@@ -136,7 +150,7 @@ struct Editor: View {
                 .keyboardShortcut("0", modifiers: .command)
             Button("Export", systemImage: "square.and.arrow.up") { save() }
                 .primaryStudioAction().keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(busy || exporting || failure != nil || preview == nil)
+                .disabled(!canExport)
             Button("Inspector", systemImage: "sidebar.right") { inspector.toggle() }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: Engine.inputExtensions.map { $0 == "terrain" ? UTType.folder : UTType(filenameExtension:$0) ?? UTType.data }) { result in
@@ -154,7 +168,10 @@ struct Editor: View {
                 lowPower = active
             }
         }
-        .task(id: request) { await refresh(request) }
+        .onChange(of: request) { cancelled = false }
+        .task(id: input) {
+            if let input { await refresh(input) }
+        }
         .tint(Theme.accent)
     }
     private var displayPicker: some View {
@@ -206,17 +223,20 @@ struct Editor: View {
         return .handled
     }
     private var stage: some View {
-        ZStack {
+        let displayedRevision = revision
+        return ZStack {
             Theme.viewportBackground
             if let preview {
                 Group {
-                    if let tree = preview.octree {
+                    if let snapshot = preview.engineSnapshot {
                         GeometryReader { geometry in
                             let size = geometry.size
                             let texture = quality.textureSize(width: size.width, height: size.height,
                                                               displayScale: displayScale, lowPower: lowPower)
-                            RayViewport(tree: tree, publication: preview.publication, revision: revision, lens: lens, mode: mode,
-                                        texture: texture, pick: measure.pending, instrument: measure) { rendererFailure = $0 }
+                            RayViewport(tree: snapshot.viewportBytes, publication: preview.publication, revision: revision, lens: lens, mode: mode,
+                                        texture: texture, pick: ready ? measure.pending : nil, instrument: measure) {
+                                if displayedRevision == revision { rendererFailure = $0 }
+                            }
                                 .contentShape(Rectangle())
                                 .simultaneousGesture(SpatialTapGesture().onEnded { event in
                                     guard measure.enabled, !busy,
@@ -226,11 +246,13 @@ struct Editor: View {
                                     measure.pick(location, lens: lens, revision: revision)
                                 })
                                 .overlay {
-                                    if measure.enabled { SurfaceOverlay(lens: lens, ruler: measure.ruler, texture: texture) }
+                                    if measuredRevision >= 0 { SurfaceOverlay(lens: lens, ruler: measure.ruler, texture: texture) }
                                 }
                         }
                     } else {
-                        Viewport(mesh:preview.mesh, revision:revision, camera:camera) { rendererFailure = $0 }
+                        Viewport(mesh:preview.mesh, revision:revision, camera:camera) {
+                            if displayedRevision == revision { rendererFailure = $0 }
+                        }
                     }
                 }
                     .accessibilityLabel(document.project.name + ", " + NSLocalizedString(preview.octree == nil ? "Mesh" : displays[mode],comment:"Voxel display mode"))
@@ -243,31 +265,52 @@ struct Editor: View {
                     }.onEnded { _ in dragStart = nil })
                     .onTapGesture(count: 2) { if !measure.enabled { reset() } }
             }
-            if let issue = rendererFailure ?? failure {
-                ContentUnavailableView("Preview unavailable", systemImage: "exclamationmark.triangle", description: Text(LocalizedStringKey(issue)))
-                    .preferredColorScheme(.dark)
+            if cancelled {
+                ContentUnavailableView {
+                    Label("Preview cancelled", systemImage: "pause.circle")
+                } actions: {
+                    Button("Resume Preview") { cancelled = false }
+                }.preferredColorScheme(.dark)
+            } else if !busy, let issue = rendererFailure ?? failure {
+                ContentUnavailableView {
+                    Label("Preview unavailable", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(LocalizedStringKey(issue))
+                } actions: {
+                    Button("Retry Preview") {
+                        preview = nil
+                        attempt += 1
+                    }
+                }.preferredColorScheme(.dark)
             } else if preview == nil { ProgressView().controlSize(.large) }
         }
         .overlay(alignment:.topLeading) {
-            if showMetrics, preview != nil, failure == nil {
+            if showMetrics, ready, rendererFailure == nil {
                 StudioHUD(text:flight ? String(localized:"Fly camera") : String(localized:"Orbit camera")).padding(12).allowsHitTesting(false)
             }
         }
         .overlay(alignment:.topTrailing) {
-            if showMetrics, preview?.octree != nil {
-                Text("Root chunk resident").font(.caption.bold()).foregroundStyle(Theme.accentLight)
+            if showMetrics, ready, rendererFailure == nil, let snapshot = preview?.engineSnapshot {
+                HStack(spacing: 5) {
+                    Image(systemName: "cube.transparent")
+                    Text("Chunks")
+                    Text(snapshot.chunkCount, format: .number)
+                    Text("·")
+                    Text(Int64(snapshot.snapshotByteCount), format: .byteCount(style: .file))
+                }.font(.caption.bold()).monospacedDigit().foregroundStyle(Theme.accentLight)
+                    .accessibilityElement(children: .combine)
                     .padding(.horizontal,10).padding(.vertical,5).background(Theme.viewportPanel,in:Capsule()).padding(12)
                     .allowsHitTesting(false)
             }
         }
         .overlay(alignment:.bottomLeading) {
-            if hints, preview != nil, failure == nil, !measure.enabled {
+            if hints, ready, rendererFailure == nil, !measure.enabled {
                 StudioHUD(text:flight ? String(localized:"WASD · Q/E height · Arrow keys to turn") : String(localized:"Drag to orbit · Double-click to reset"))
                     .padding(12).allowsHitTesting(false)
             }
         }
         .overlay(alignment:.bottomTrailing) {
-            if mode == 1, !meshMode {
+            if mode == 1, !meshMode, ready {
                 HStack(spacing:6) {
                     Text("Near")
                     LinearGradient(colors:[.cyan,.purple,.orange],startPoint:.leading,endPoint:.trailing)
@@ -281,11 +324,19 @@ struct Editor: View {
 
     private var statusBar: some View {
         HStack(spacing: 12) {
-            if let preview, !busy, !exporting, !meshMode {
-                Text(String(format:NSLocalizedString("%@ cells",comment:"Voxel count"),preview.metrics.first?.1 ?? "")).monospacedDigit()
-                if preview.metrics.count > 2 { Text(String(format:NSLocalizedString("Depth %@",comment:"Tree depth"),preview.metrics[2].1)) }
+            if ready, !exporting, let snapshot = preview?.engineSnapshot {
+                Text(String(format:NSLocalizedString("%@ cells",comment:"Voxel count"),snapshot.occupiedCells.formatted())).monospacedDigit()
+                Text(String(format:NSLocalizedString("Depth %@",comment:"Tree depth"),snapshot.depth.formatted()))
             }
             if busy || exporting || readingTerrain { ProgressView().controlSize(.small) }
+            if busy {
+                Text("Updating preview…")
+                Button("Cancel", role: .cancel) {
+                    cancelled = true
+                    preview = nil
+                    completed = nil
+                }
+            }
             if readingTerrain { Text("Reading terrain…") }
             if exporting { Text("Exporting…") }
             else if let output {
@@ -299,26 +350,21 @@ struct Editor: View {
     }
 
     private func refresh(_ input: Request) async {
-        busy = true
+        guard !Task.isCancelled, !cancelled, input == request, input != completed else { return }
         do {
-            if !playing { try await Task.sleep(for: .milliseconds(65)) }
-            let prior = preview
-            let job = Task.detached(priority: .userInitiated) {
-                try Engine.preview(input.project,mode:input.mode,time:input.time,previous:prior)
-            }
-            let result = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
-            try Task.checkCancellation()
-            rendererFailure = nil
+            try await Task.sleep(for: .milliseconds(65))
+            let result = try await baker.bake(input, previous: preview)
+            guard !Task.isCancelled, !cancelled, input == request else { return }
+            failure = nil
             preview = result
             revision += 1
-            failure = nil
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !cancelled, input == request else { return }
             failure = error.localizedDescription
             preview = nil
-            playing = false
         }
-        busy = false
+        rendererFailure = nil
+        completed = input
     }
 
     private func load(_ url: URL) async {
@@ -364,8 +410,10 @@ struct Editor: View {
     private enum ExportKind: Sendable { case snapshot, pair, stream, recipe }
 
     private func save(_ kind:ExportKind = .snapshot) {
+        guard canExport else { return }
         let source = document.project
         let publication = preview?.publication
+        let snapshot = preview?.engineSnapshot
         let panel = NSSavePanel()
         let scene: URL?
         if kind == .recipe {
@@ -399,8 +447,8 @@ struct Editor: View {
                 try await Task.detached(priority: .userInitiated) {
                     switch kind {
                     case .pair: _ = try RefinedScene.export(source,to:url)
-                    case .stream: try Engine.exportStream(source,to:url,publication:publication)
-                    case .snapshot: try Engine.export(source,to:url)
+                    case .stream: try Engine.exportStream(source,to:url,publication:publication,snapshot:snapshot)
+                    case .snapshot: try Engine.export(source,to:url,snapshot:snapshot)
                     case .recipe:
                         guard let scene else { throw StudioError("Choose the original OBJ or glTF mesh for this project.") }
                         let scoped = scene.startAccessingSecurityScopedResource()
@@ -446,6 +494,7 @@ private struct RayViewport: NSViewRepresentable {
     func updateNSView(_ view: MTKView, context: Context) {
         let renderer = context.coordinator
         let size = CGSize(width: texture.x, height: texture.y)
+        let redraw = view.drawableSize != size || revision != renderer.revision || renderer.lens != lens || renderer.mode != mode
         if view.drawableSize != size { view.drawableSize = size }
         if revision != renderer.revision, let gpu = view.device {
             renderer.update(tree, publication:publication, device:gpu)
@@ -455,11 +504,11 @@ private struct RayViewport: NSViewRepresentable {
         renderer.lens = lens
         renderer.mode = mode
         if let pick, pick.revision == revision { renderer.sample(pick, in: view, instrument: instrument) }
-        view.needsDisplay = true
+        if redraw { view.needsDisplay = true }
     }
 }
 
-@MainActor private final class RayRenderer: NSObject, MTKViewDelegate {
+@MainActor final class RayRenderer: NSObject, MTKViewDelegate {
     var revision = -1
     var lens = ViewerLens(yaw: Studio.yaw, pitch: Studio.pitch, zoom: 1)
     var mode = 0
@@ -493,7 +542,6 @@ private struct RayViewport: NSViewRepresentable {
             throw StudioError("Metal ray casting is unavailable.")
         }
         pipeline = try gpu.makeComputePipelineState(function:shader)
-        sampler = SurfaceSampler(device: gpu)
         self.queue = queue
         view.device = gpu
         view.delegate = self
@@ -501,6 +549,7 @@ private struct RayViewport: NSViewRepresentable {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) { view.needsDisplay = true }
 
     func sample(_ pick: SurfacePick, in view: MTKView, instrument: SurfaceInstrument) {
+        if sampler == nil, let device = view.device { sampler = SurfaceSampler(device: device) }
         guard let mapping, let sampler, let queue else {
             Task { @MainActor in instrument.complete(pick.id, sample: nil, failed: true) }
             return
@@ -510,19 +559,59 @@ private struct RayViewport: NSViewRepresentable {
     }
 
     func draw(in view: MTKView) {
-        guard let mapping, let pipeline, let drawable = view.currentDrawable,
-              let command = queue?.makeCommandBuffer(), let encoder = command.makeComputeCommandEncoder() else { return }
+        guard let drawable = view.currentDrawable, let command = queue?.makeCommandBuffer(),
+              encode(drawable.texture, on: command) else { return }
+        command.present(drawable)
+        command.commit()
+    }
+
+    private func encode(_ texture: MTLTexture, on command: MTLCommandBuffer) -> Bool {
+        guard let mapping, let pipeline, let encoder = command.makeComputeCommandEncoder() else { return false }
         var uniforms = lens.uniforms(mode: mode)
         var position = lens.position
         encoder.setComputePipelineState(pipeline)
         encoder.setBuffer(mapping,offset:0,index:0)
         encoder.setBytes(&uniforms,length:16,index:1)
         encoder.setBytes(&position,length:16,index:2)
-        encoder.setTexture(drawable.texture,index:0)
-        let size = MTLSize(width:drawable.texture.width,height:drawable.texture.height,depth:1)
+        encoder.setTexture(texture,index:0)
+        let size = MTLSize(width:texture.width,height:texture.height,depth:1)
         encoder.dispatchThreads(size,threadsPerThreadgroup:MTLSize(width:8,height:8,depth:1))
         encoder.endEncoding()
-        command.present(drawable)
-        command.commit()
+        return true
+    }
+
+    /// Only the dedicated smoke process reads pixels back. A background window may
+    /// never acquire a drawable, so use the viewport's encoder on a shared target.
+    static func verifySample(_ project: Project) throws -> Int {
+        let preview = try Engine.preview(project, mode: 4, time: 0.25)
+        let renderer = RayRenderer(), view = MTKView()
+        view.isPaused = true
+        try renderer.prepare(view)
+        guard let device = view.device, let snapshot = preview.engineSnapshot else { throw StudioError("Metal ray casting is unavailable.") }
+        renderer.update(snapshot.viewportBytes, publication: preview.publication, device: device)
+        let size = 256
+        let spec = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: size, height: size, mipmapped: false)
+        spec.storageMode = .shared
+        spec.usage = .shaderWrite
+        guard let texture = device.makeTexture(descriptor: spec) else { throw StudioError("Could not allocate the Metal test target.") }
+        func pixels() throws -> [UInt32] {
+            guard let command = renderer.queue?.makeCommandBuffer(), renderer.encode(texture, on: command) else {
+                throw StudioError("Could not encode the Metal test frame.")
+            }
+            command.commit()
+            command.waitUntilCompleted()
+            guard command.status == .completed else { throw StudioError("GPU completion failed.") }
+            var result = [UInt32](repeating: 0, count: size * size)
+            result.withUnsafeMutableBytes { bytes in
+                texture.getBytes(bytes.baseAddress!, bytesPerRow: size * 4, from: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0)
+            }
+            return result
+        }
+        let first = try pixels()
+        renderer.lens = ViewerLens(yaw: Studio.yaw + 0.35, pitch: Studio.pitch, zoom: 1)
+        let second = try pixels()
+        let changed = first.indices.count { first[$0] != second[$0] }
+        guard changed > 500, changed < first.count else { throw StudioError("The scene did not cover enough pixels.") }
+        return changed
     }
 }

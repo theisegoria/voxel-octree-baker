@@ -183,6 +183,31 @@ These local measurements cover 17,693,550 reference cells. No updated cell was o
 
 The two S-11 checks used the same local geometry as the import measurements and are separate from the eight generated scenes. The small [editor sample](../Examples/Weave.gltf) has 18,432 triangles and three embedded materials. A 2 cm bake covered 634,904 reference cells and added 76 boundary cells.
 
+## Opening saved octrees on 24 December 2026
+
+On an Apple M5 with 24 GiB, macOS 27.3 and Swift 6.4.4, two optimised command-line readers opened the same five files in the same order. The baseline used `67c8c3e`. The second reader checked chunk ownership, used bitsets for coverage and called the existing portable CRC-32 routine. Each pair alternated which process ran first. After one discarded pair, the medians below cover eleven opens per reader. Timing starts immediately before `OctreeFile(contentsOf:)` and ends on return. It includes mapping, validation and any flattening. The file cache was warm.
+
+| Fixture | Cells | Version | Earlier ms | Updated ms |
+| --- | ---: | ---: | ---: | ---: |
+| Cube with box cut | 495,504 | 1 | 1.661 | 1.722 |
+| Cube with box cut | 495,504 | 2 | 19.387 | 8.382 |
+| Crater | 184,000 | 1 | 0.453 | 0.485 |
+| Crater | 184,000 | 2 | 6.570 | 2.190 |
+| CubeShell | 38,402 | 2 | 2.153 | 0.901 |
+
+Every open agreed on version, node and cell counts and occupied bounds. The two version 1 medians increased by 0.061 and 0.032 ms with the extra checks. The three version 2 opens were 2.31 to 3.00 times faster by median. These costs exclude GPU upload and drawing. Shifting the boundary between two chunks by one cell in the version 1 cube preserved the totals. The baseline accepted the file and the updated reader refused it.
+
+## Saving the current ray preview
+
+On the same Mac, the Release library baked a solid [cube](../Examples/Cube.obj) at 2.5 cm. Each of the two modes produced 68,921 cells and a 638,272-byte snapshot. Each round timed a fresh export, a save reusing the matching preview and two ways to open a measurement probe. The order reversed each round. After one warm-up, nine rounds contributed to each median. The comparison read each saved file back outside the timer. All 40 exports, including warm-ups, matched their preview byte for byte.
+
+| Mode | Fresh export ms | Save preview ms | Probe from bytes ms | Probe from preview ms |
+| --- | ---: | ---: | ---: | ---: |
+| Single pass | 27.584 | 0.585 | 1.348 | 0.541 |
+| Partitioned | 32.013 | 0.513 | 1.280 | 0.069 |
+
+The first bake is still required. Preview reuse applies only when the document matches the validated snapshot. Writing over an existing stream also requires resolving its publication history. These times cover ordinary snapshot saves to a local file. Probe timings include scheduling and varied substantially across runs. The [verification record](receipts/2026-12-final.md) identifies the local inputs and logs.
+
 ## Source and scope
 
 The CLI uses studio.bench schema 1 with a local two-gate parser. [StudioBench.swift](../Sources/Kit/StudioBench.swift) has SHA-256 `b4574f695ad89b39f3778345a151415494cb72101ba0fdf189b761bf3010a2df`. [BenchMeasurements.swift](../Sources/Kit/BenchMeasurements.swift) contains the tool-specific fixture and metric list. Tests cover threshold direction, machine separation, clean-history selection, duplicates, missing and renamed metrics, deterministic reporting and malformed input. Longer validation suites remain separate from these quick runs.

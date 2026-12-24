@@ -1,6 +1,10 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Preview cancelled": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Preview cancelled"}},"ja":{"stringUnit":{"state":"needs_review","value":"Preview cancelled"}}}},
+    "Resume Preview": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Resume Preview"}},"ja":{"stringUnit":{"state":"needs_review","value":"Resume Preview"}}}},
+    "Retry Preview": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Retry Preview"}},"ja":{"stringUnit":{"state":"needs_review","value":"Retry Preview"}}}},
+    "Updating preview…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Updating preview…"}},"ja":{"stringUnit":{"state":"needs_review","value":"Updating preview…"}}}},
     "%@ already exists. Existing captures are kept.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"%@ already exists. Existing captures are kept."}},"ja":{"stringUnit":{"state":"needs_review","value":"%@ はすでに存在します。既存のキャプチャは上書きしません。"}}}},
     "%@ does not match its SHA-256 in the manifest.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"%@ does not match its SHA-256 in the manifest."}},"ja":{"stringUnit":{"state":"needs_review","value":"%@ の SHA-256 が情報ファイルと一致しません。"}}}},
     "%@ has %lld bytes. The manifest lists %lld.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"%@ has %lld bytes. The manifest lists %lld."}},"ja":{"stringUnit":{"state":"needs_review","value":"%1$@ は %2$lld バイトですが、情報ファイルでは %3$lld バイトです。"}}}},

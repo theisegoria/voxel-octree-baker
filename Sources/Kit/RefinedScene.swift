@@ -80,6 +80,10 @@ public struct RefinedScene: Sendable {
     }
 
     public init(snapshot: Data, refinement: Data) throws {
+        try self.init(snapshot: snapshot, refinement: refinement, validated: nil)
+    }
+
+    private init(snapshot: Data, refinement: Data, validated: Octree?) throws {
         let bad = StudioError("Invalid triangle index or mismatched SVOB and SVOR files.")
         guard (32...76_000_036).contains(refinement.count), snapshot.count >= 128 else { throw bad }
         let bytes = Data(refinement)
@@ -95,7 +99,7 @@ public struct RefinedScene: Sendable {
               word(12) == EditLog.checksum(snapshot), word(28) == EditLog.checksum(bytes.dropFirst(32)) else {
             throw bad
         }
-        let tree = try Octree(data:Data(snapshot))
+        let tree = try validated ?? Octree(data: snapshot)
         guard tree.leaves == leaves else { throw bad }
         let refStart = 32+4*(leaves+1), vertexStart = refStart+4*refs
         let offsets = (0...leaves).map { word(32+4*$0) }
@@ -240,10 +244,10 @@ extension RefinedScene {
         if project.partitioned == true {
             return try publish { temp in
                 let file = temp.appendingPathComponent("Scene.svo"), builder = Builder()
-                try PartitionedBake.write(project,to:file,exclusive:true,faces:builder)
-                let snapshot = try Data(contentsOf:file,options:.alwaysMapped)
-                let index = builder.encode(snapshot:snapshot)
-                let scene = try Self(snapshot:snapshot,refinement:index)
+                let result = try PartitionedBake.writeValidated(project,to:file,exclusive:true,faces:builder)
+                let tree = Octree(validated: result.file)
+                let index = builder.encode(snapshot:tree.bytes)
+                let scene = try Self(snapshot:tree.bytes,refinement:index,validated:tree)
                 try index.write(to:temp.appendingPathComponent("Scene.svorefine"),options:.withoutOverwriting)
                 return scene
             }
@@ -254,7 +258,7 @@ extension RefinedScene {
                             metal:project.metal == true,retainFaces:true)
         let tree = try Octree(data:Octree.encode(grid))
         let index = try encode(tree:tree,grid:grid,faces:source,scale:scale)
-        let scene = try Self(snapshot:tree.bytes,refinement:index)
+        let scene = try Self(snapshot:tree.bytes,refinement:index,validated:tree)
         return try publish { temp in
             try tree.bytes.write(to:temp.appendingPathComponent("Scene.svo"),options:.withoutOverwriting)
             try index.write(to:temp.appendingPathComponent("Scene.svorefine"),options:.withoutOverwriting)

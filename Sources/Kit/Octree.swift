@@ -16,6 +16,7 @@ extension Data {
 /// consecutive subtrees, each grouped by its depth-five Morton prefix.
 struct Octree: Sendable {
     private(set) var bytes: Data
+    private(set) var reader: OctreeFile?
     let depth: Int
     let nodes: Int
     let leaves: Int
@@ -24,6 +25,7 @@ struct Octree: Sendable {
     let cell: Float
     let origin: V3
     var attributeStart: Int { 128 + nodes * 8 }
+    var directoryStart: Int { attributeStart + leaves * 8 }
 
     static func encode(_ grid: Grid) -> Data {
         let keys = grid.cells.keys.sorted()
@@ -100,22 +102,19 @@ struct Octree: Sendable {
     static func reading(_ data: Data) throws -> Octree { try Octree(reading: data) }
 
     private init(reading data: Data) throws {
-        guard let file = try? OctreeFile(data: data) else { throw StudioError("Invalid or unsupported SVOB file.") }
-        self.init(file,bytes:file.version == 1 && data.startIndex == 0 ? data : file.canonicalData)
+        guard let file = try? OctreeFile(sharing: data) else { throw StudioError("Invalid or unsupported SVOB file.") }
+        self.init(validated: file)
     }
 
     /// A stream reader has already validated the canonical tree and its layout.
     init(validated file: OctreeFile) {
-        self.init(file,bytes:file.canonicalData)
-    }
-
-    private init(_ file: OctreeFile, bytes: Data) {
+        reader = file
         levelCounts = file.levelCounts
         depth = file.depth
         nodes = file.nodeCount
         leaves = file.leafCount
         chunks = file.chunkCount
-        self.bytes = bytes
+        bytes = file.sharedCanonicalData
         origin = file.origin
         cell = file.cellSize
     }
@@ -152,6 +151,7 @@ struct Octree: Sendable {
     /// Pass just the leaf byte span. The node and chunk tables are immutable.
     func copyingAttributes(_ update: (UnsafeMutableRawBufferPointer) throws -> Void) rethrows -> Self {
         var copy = self
+        copy.reader = nil
         let range = attributeStart..<(attributeStart+leaves*8)
         try copy.bytes.withUnsafeMutableBytes { (all: UnsafeMutableRawBufferPointer) in
             try update(UnsafeMutableRawBufferPointer(rebasing:all[range]))

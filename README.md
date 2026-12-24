@@ -12,6 +12,8 @@ Open `VoxelOctreeBaker.xcodeproj` with Xcode 27 and run the app, or use `./scrip
 
 Orbit the aqueduct and switch diagnostic views. Export the tree and inspect its chunk statistics from the command line.
 
+The ray view shows the live chunk count and snapshot size. **Export** reuses an up-to-date ray preview. Choose **Cancel** during a long bake and **Resume Preview** to start again. Editing the recipe also starts a new preview.
+
 Switch to **Relief** to inspect the shape of overlapping shells. Light catches the stored normals and roughness, while nearby occupied cells darken creases.
 
 Choose **Measure** (⇧⌘M) to [inspect a baked cell or measure between two surfaces](docs/Engine.md#measure-the-baked-surface). Click two points or aim the crosshair and press Return. The ruler shows the hit cell, entry face, colour, roughness and distance in metres. **Copy JSON** gives you both world positions for a game-side check.
@@ -212,7 +214,9 @@ Engine sidecars use new paths and leave the input untouched. See the [interior b
 
 ## Verification
 
-Run `swift test` for package checks. Run `./script/verify_xcode.sh` to test all three shared schemes and compare the standalone and embedded commands. On a Mac with a graphical login, `./script/test.sh` also builds the application, checks sample reproducibility and export, opens the sample in a dedicated instance and waits for a completed offscreen Metal frame and verified test process exit. Use a new output path for each export.
+Run `swift test` for package checks. Run `./script/verify_xcode.sh` to check the three Mac schemes and compare the standalone and embedded commands. On a Mac with a graphical login, `./script/test.sh` also checks sample reproducibility and export, opens the sample in a dedicated instance, checks offscreen mesh pixels and a change of ray camera, and verifies the test process exits. Use a new output path for each export.
+
+Both scripts default to Debug. Set `SVO_CONFIGURATION=Release` for optimised local checks. The scripts limit the build to two jobs and request serial testing. Run them one at a time.
 
 | Check | Evidence |
 | --- | --- |

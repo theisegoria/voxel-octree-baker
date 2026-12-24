@@ -93,7 +93,9 @@ struct Controls: View {
                     }
                     .disabled(!canExport || mesh || preview?.engineSnapshot == nil)
                     .sheet(item:$engineExport) { source in
-                        EngineExportSheet(source:source,didExport:didExport)
+                        EngineExportSheet(source:source) { url in
+                            if source.matches(document.project) { didExport(url) }
+                        }
                     }
                     if mesh {
                         Text("Turn off Mesh to export engine data at bake resolution.")

@@ -32,6 +32,7 @@ struct Viewport: NSViewRepresentable {
     }
     func updateNSView(_ view: MTKView, context: Context) {
         let renderer = context.coordinator
+        guard renderer.revision != revision || renderer.camera != camera else { return }
         if renderer.revision != revision {
             renderer.upload(mesh, to: view)
             renderer.revision = revision
@@ -100,7 +101,7 @@ struct Viewport: NSViewRepresentable {
         encoder.endEncoding()
     }
 
-    // test.sh checks the Debug app and release.sh the app inside the disk image.
+    // test.sh checks the local app and release.sh the app inside the disk image.
     // A background -g launch may never acquire a drawable. Exercise the same vertex buffer,
     // shaders and encoding path in a texture and inspect its contents after GPU completion.
     static func verifySample(_ snapshot: Project) {
@@ -113,7 +114,9 @@ struct Viewport: NSViewRepresentable {
             let preview = try Engine.preview(snapshot, mode: 0, time: 0.25)
             let renderer = Renderer()
             let triangles = try renderer.verify(preview.mesh)
-            result = "Sample: Metal frame completed (\(triangles) triangles, offscreen pixel check)\n"
+            let changed = try RayRenderer.verifySample(snapshot)
+            result = "Sample: Metal frame completed (\(triangles) triangles, offscreen pixel check)\n" +
+                "Ray viewport: \(changed) pixels changed after orbiting.\n"
         } catch {
             result = "Sample failed: \(error.localizedDescription)\n"
         }

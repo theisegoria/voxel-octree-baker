@@ -396,10 +396,17 @@ public enum EngineOutput: Equatable, Sendable {
 /// Bound by Engine.preview after validation. Opening a sheet retains this exact bake.
 public struct EngineExportSnapshot: Identifiable, Sendable {
     public let id = UUID()
-    private let tree: Octree
+    let tree: Octree
     private let project: Project
     public let solid: Bool
     public var depth: Int { tree.depth }
+    public var occupiedCells: Int { tree.leaves }
+    public var chunkCount: Int { tree.chunks }
+    /// Header, nodes and attributes only. Both viewport kernels use global indices.
+    public var viewportBytes: Data { tree.bytes.prefix(tree.directoryStart) }
+    /// A snapshot save preserves an imported stream, including empty entries and generation.
+    public var snapshotByteCount: Int { snapshotBytes.count }
+    var snapshotBytes: Data { project.isOctree ? (project.input ?? tree.bytes) : tree.bytes }
     public var name: String { project.name }
     public var canUseMesh: Bool { solid && !project.isOctree && (project.edits ?? []).isEmpty }
 

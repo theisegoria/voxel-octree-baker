@@ -40,7 +40,7 @@ import Testing
         #expect(ViewerLens.texel(at: SIMD2(0.5, 0.5), size: .zero) == nil)
     }
 
-    @Test func validatePickedCellsAcrossMaterialsAndCameraChanges() throws {
+    @Test func validatePickedCellsAcrossMaterialsAndCameraChanges() async throws {
         var p = try Engine.importing(Self.root.appendingPathComponent("Examples/Crater.terrain"), into: Project())
         p["cell"] = 100
         let tree = try Engine.baked(p)
@@ -53,6 +53,15 @@ import Testing
         let valid = [SIMD4(index, 0, 0, 0), SIMD4(0, 1, 0, Float(1).bitPattern),
                      coordinates(0.5, 1, 0.5), coordinates(0.5, 2, 0.5), coordinates(0, -1, 0)]
         let hit = try #require(try probe.sample(valid))
+        let before = EngineExportSnapshot(project: p, tree: tree, stats: nil)
+        let shared = try await ViewerProbe.open(before)
+        #expect(try shared.sample(valid) == hit)
+        let changed = tree.copyingAttributes { $0[Int(index) * 8] ^= 255 }
+        let after = EngineExportSnapshot(project: p, tree: changed, stats: nil)
+        let updated = try await ViewerProbe.open(after)
+        let painted = try #require(try updated.sample(valid))
+        #expect(painted.albedoSRGB.x == (hit.albedoSRGB.x ^ 255))
+        #expect(try shared.sample(valid) == hit)
         #expect(hit.runtimeAgrees)
         #expect(hit.entryFaces == SIMD3(0, 1, 0))
         #expect(hit.positionMetres == SIMD3(0, 1, 0))
@@ -441,7 +450,10 @@ import Testing
         let device = try #require(MTLCreateSystemDefaultDevice())
         let cache = try ViewerUpload(queue:#require(device.makeCommandQueue()))
         var current = try SolidPublication(StudioBench.editCube())
-        _ = try cache.upload(current)
+        let initial = try cache.upload(current)
+        let initialBytes = current.stream.flattened.prefix(initial.length)
+        #expect(Data(bytes:initial.contents(),count:initial.length) == initialBytes)
+        #expect(cache.payloadBytes == initial.length - 128 && cache.controlBytes == 128 && cache.reused == 0)
         let size = SIMD2(64,64), lens = ViewerLens(yaw:0.37,pitch:0.76,zoom:1.33)
         for op in ["cut-box,0.5,0.5,0.5,0.2","add-box,0.5,0.5,0.5,0.2,amber","roughness,0.2,0.2,0.01,0.05,37"] {
             current = try current.appending([VolumeEdit.parse(op)])
@@ -459,5 +471,6 @@ import Testing
             #expect(try a.pixels(size,lens:lens,mode:0) == b.pixels(size,lens:lens,mode:0))
             print("Upload \(op) payload \(cache.payloadBytes) control \(cache.controlBytes) reused \(cache.reused)")
         }
+        #expect(Data(bytes:initial.contents(),count:initial.length) == initialBytes)
     }
 }

@@ -115,6 +115,16 @@ public struct ViewerProbe: Sendable {
         return try Self(tree)
     }
 
+    @concurrent public static func open(_ snapshot: EngineExportSnapshot) async throws -> Self {
+        try Task.checkCancellation()
+        // Attribute-only edits detach the bytes from the old reader. Never measure
+        // against the pre-paint attributes even though all cell indices still match.
+        let file = try snapshot.tree.reader ?? OctreeFile(sharing: snapshot.tree.bytes)
+        try Task.checkCancellation()
+        return Self(validated: file)
+    }
+
+    private init(validated file: OctreeFile) { self.file = file }
     init(_ tree: Data) throws { file = try OctreeFile(data: tree) }
 
     /// The five uint4 rows match the rayViewportProbe kernel. A miss never

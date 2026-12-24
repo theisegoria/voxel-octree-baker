@@ -8,8 +8,13 @@ case "$mode" in
   run|--verify|--debug|--logs|--telemetry|--build) ;;
   *) echo "usage: $0 [--build|--verify|--debug|--logs|--telemetry]" >&2; exit 2 ;;
 esac
-xcodebuild -project "$scheme.xcodeproj" -scheme "$scheme" -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$PWD/build" -quiet build
-app="$PWD/build/Build/Products/Debug/$name.app"
+configuration=${SVO_CONFIGURATION:-Debug}
+case "$configuration" in
+  Debug|Release) ;;
+  *) echo 'SVO_CONFIGURATION must be Debug or Release.' >&2; exit 2 ;;
+esac
+xcodebuild -project "$scheme.xcodeproj" -scheme "$scheme" -configuration "$configuration" -destination 'platform=macOS,arch=arm64' -derivedDataPath "$PWD/build" -jobs 2 -quiet build
+app="$PWD/build/Build/Products/$configuration/$name.app"
 case "$mode" in
   --build) echo "$app" ;;
   --debug) exec lldb "$app/Contents/MacOS/$name" ;;

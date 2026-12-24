@@ -6,13 +6,18 @@ name="$(awk -F '"' '/let name =/{print $2;exit}' Sources/Kit/Studio.swift)"
 cli="$(awk -F '"' '/let cli =/{print $2;exit}' Sources/Kit/Studio.swift)"
 ext="$(awk -F '"' '/let projectExtension =/{print $2;exit}' Sources/Kit/Studio.swift)"
 derived="$PWD/build"
-product="$derived/Build/Products/Debug"
+configuration=${SVO_CONFIGURATION:-Debug}
+case "$configuration" in
+    Debug|Release) ;;
+    *) echo 'SVO_CONFIGURATION must be Debug or Release.' >&2; exit 2 ;;
+esac
+product="$derived/Build/Products/$configuration"
 sample="$PWD/Examples/Sample.$ext"
 app="$product/$name.app"
 mkdir -p "$derived"
 work="$(mktemp -d "$derived/verify-xcode.XXXXXXXX")"
-common=(-project "$scheme.xcodeproj" -configuration Debug -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" -jobs 4)
-xcodebuild "${common[@]}" -scheme "${scheme}Tests" test
+common=(-project "$scheme.xcodeproj" -configuration "$configuration" -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" -jobs 2)
+xcodebuild "${common[@]}" -scheme "${scheme}Tests" -parallel-testing-enabled NO ENABLE_TESTABILITY=YES test
 xcodebuild "${common[@]}" -scheme "${scheme}CLI" -quiet build
 mkdir "$work/cwd"
 (cd "$work/cwd" && "$product/$cli" --help)

@@ -1,4 +1,5 @@
 import Foundation
+import SVOReader
 import simd
 
 public enum Engine {
@@ -265,16 +266,23 @@ public enum Engine {
         return (try Octree(data:Octree.encode(scene)), scene.solidStats)
     }
 
-    /// A partitioned mesh or terrain project streams to disk. Everything else writes one validated buffer.
-    public static func export(_ project: Project, to url: URL) throws {
-        if project.partitioned == true, !project.isOctree {
+    /// Only an immutable preview of this exact recipe may bypass the bake.
+    /// Without one, partitioned meshes and terrain stream directly to disk.
+    public static func export(_ project: Project, to url: URL, snapshot: EngineExportSnapshot? = nil) throws {
+        try Task.checkCancellation()
+        if let snapshot, snapshot.matches(project) {
+            try snapshot.snapshotBytes.write(to: url, options: .atomic)
+        } else if project.partitioned == true, !project.isOctree {
             try PartitionedBake.write(project, to: url)
         } else if project.isOctree, let data = project.input {
             // An imported snapshot of either version is copied as validated.
             _ = try Octree.reading(data)
+            try Task.checkCancellation()
             try data.write(to: url, options: .atomic)
         } else {
-            try baked(project).bytes.write(to: url, options: .atomic)
+            let tree = try baked(project)
+            try Task.checkCancellation()
+            try tree.bytes.write(to: url, options: .atomic)
         }
     }
 
@@ -284,18 +292,20 @@ public enum Engine {
         try streamed(project,over:previous.map { try StreamedOctree(data:$0) },restartOnNewGrid:restartOnNewGrid)
     }
 
-    private static func streamed(_ project: Project, over previous: StreamedOctree?, restartOnNewGrid: Bool) throws -> StreamedOctree {
+    private static func streamed(_ project: Project, over previous: StreamedOctree?, restartOnNewGrid: Bool,
+                                 snapshot: EngineExportSnapshot? = nil) throws -> StreamedOctree {
         var before = previous
-        let tree = try baked(project)
+        let tree: Octree
+        if let snapshot, snapshot.matches(project) { tree = snapshot.tree }
+        else { tree = try baked(project) }
         // Version 2 streams are still encoded in memory.
         guard project.partitioned != true || tree.leaves <= PartitionedBake.residentLeafLimit else {
             throw StudioError("This partitioned scene is too large to hold in memory. Export it from the Mesh view or with svo-bake bake.")
         }
         if restartOnNewGrid, before?.sharesGrid(with:tree) == false { before = nil }
         var solid = false, materials = [[UInt8]]()
-        if project.isOctree, let data = project.input, StreamedOctree.isStreamed(data) {
-            let source = try StreamedOctree(data:data)
-            (solid,materials) = (source.solid,source.materials)
+        if project.isOctree, let info = tree.reader?.stream {
+            (solid,materials) = (info.solid,info.materialBytes)
         } else if project.solid == true, !project.isOctree, !project.isTerrain {
             solid = true
             materials = try Solid.interiorMaterials(Triangle.scene(project))
@@ -306,14 +316,16 @@ public enum Engine {
     /// Publish a version 2 stream. A valid stream of the same grid already at
     /// `url` becomes the previous generation. Returns the published generation.
     @discardableResult
-    public static func exportStream(_ project: Project, to url: URL, publication: SolidPublication? = nil) throws -> Int {
+    public static func exportStream(_ project: Project, to url: URL, publication: SolidPublication? = nil,
+                                    snapshot: EngineExportSnapshot? = nil) throws -> Int {
+        try Task.checkCancellation()
         let previous = try? StreamedOctree(data:Data(contentsOf:url))
         let next: StreamedOctree
         if let publication, publication.state.recipe == project {
             let compatible = previous?.sharesGrid(with:publication.state.tree) == true
             next = try publication.stream.republished(over:compatible ? previous : nil)
         } else {
-            next = try streamed(project,over:previous,restartOnNewGrid:true)
+            next = try streamed(project,over:previous,restartOnNewGrid:true,snapshot:snapshot)
         }
         try Task.checkCancellation()
         try next.bytes.write(to:url,options:.atomic)

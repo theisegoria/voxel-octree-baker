@@ -1,6 +1,14 @@
 import Foundation
 import SVOReader
 
+extension OctreeStreamInfo {
+    var materialBytes: [[UInt8]] {
+        interiorMaterials.map {
+            [$0.red, $0.green, $0.blue, $0.roughness, $0.normalX, $0.normalY, $0.metalness, $0.emission]
+        }
+    }
+}
+
 /// SVOB version 2, the optional streaming layout.
 ///
 /// The tree is the version 1 tree. Each chunk is stored as one independent byte
@@ -204,15 +212,13 @@ struct StreamedOctree: Sendable {
     }
 
     init(data: Data) throws {
-        guard Self.isStreamed(data), let file = try? OctreeFile(data: data), let info = file.stream else {
+        guard Self.isStreamed(data), let file = try? OctreeFile(sharing: data), let info = file.stream else {
             throw StudioError("Invalid or unsupported SVOB file.")
         }
         depth = file.depth
         generation = info.generation
         solid = info.solid
-        materials = info.interiorMaterials.map {
-            [$0.red, $0.green, $0.blue, $0.roughness, $0.normalX, $0.normalY, $0.metalness, $0.emission]
-        }
+        materials = info.materialBytes
         entries = info.directory
         bytes = data.startIndex == 0 ? data : Data(data)
         tree = Octree(validated:file)

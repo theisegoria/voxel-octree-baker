@@ -1,15 +1,16 @@
 import Foundation
+import SVOReader
 
 /// Partitioned bakes for `compare`, the ray preview and the edit-log base checksum.
 ///
 /// The snapshot streams to a temporary file, as an export does, and is then read
-/// through a read-only mapping. The file is removed at once; the mapping keeps it
+/// through a private mapping. The file is removed at once; the mapping keeps it
 /// readable until the tree is released. Memory holds the validator's flags and the
 /// pages a caller touches, which the system can drop, never the assembled tree.
 enum MappedBake {
     /// Bake a partitioned mesh, terrain or volume project.
     static func project(_ project: Project, faces: RefinedScene.Builder? = nil) throws -> (Octree, PartitionedReport) {
-        try temporary { file, _ in try PartitionedBake.write(project, to: file, faces: faces) }
+        try temporary { file, _ in try PartitionedBake.writeValidated(project, to: file, faces: faces) }
     }
 
     /// Run a bake that emits the snapshot in order. `bake` receives the spool stem and the emitter.
@@ -29,20 +30,20 @@ enum MappedBake {
                 }
             }
             try handle.write(contentsOf: pending)
-            return report
+            return (try OctreeFile(contentsOf: file), report)
         }
     }
 
-    private static func temporary(_ body: (URL, URL) throws -> PartitionedReport) throws -> (Octree, PartitionedReport) {
+    private static func temporary(_ body: (URL, URL) throws -> (OctreeFile, PartitionedReport)) throws -> (Octree, PartitionedReport) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("svob-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("bake.svo")
-        let report = try body(file, folder.appendingPathComponent("bake"))
-        let tree = try Octree(data: Data(contentsOf: file, options: .alwaysMapped))
-        guard tree.leaves == report.leaves, tree.nodes == report.nodes, tree.chunks == report.chunks else {
+        let (reader, report) = try body(file, folder.appendingPathComponent("bake"))
+        guard reader.version == 1, reader.leafCount == report.leaves,
+              reader.nodeCount == report.nodes, reader.chunkCount == report.chunks else {
             throw StudioError("Invalid or unsupported SVOB file.")
         }
-        return (tree, report)
+        return (Octree(validated: reader), report)
     }
 }

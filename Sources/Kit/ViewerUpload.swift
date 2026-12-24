@@ -10,8 +10,9 @@ public final class ViewerUpload {
         let node, leaf: UInt32
     }
     private let queue: MTLCommandQueue
-    private let pipeline: MTLComputePipelineState
-    private var previous: StreamedOctree?
+    private var pipeline: MTLComputePipelineState?
+    private var previous: Data?
+    private var oldAttributes: UInt32 = 0
     private var mapping: MTLBuffer?
     private var slots = [Int:Slice]()
     public private(set) var payloadBytes = 0
@@ -41,11 +42,19 @@ public final class ViewerUpload {
 
     public init(queue: MTLCommandQueue) throws {
         self.queue = queue
+    }
+
+    /// A first upload is a single copy. Only a later edit with reusable chunks
+    /// needs the relocation kernel.
+    private func relocationPipeline() throws -> MTLComputePipelineState {
+        if let pipeline { return pipeline }
         let library = try queue.device.makeLibrary(source:Self.source,options:nil)
         guard let function = library.makeFunction(name:"relocate") else {
             throw StudioError("Cannot initialise the voxel chunk uploader.")
         }
-        pipeline = try queue.device.makeComputePipelineState(function:function)
+        let state = try queue.device.makeComputePipelineState(function:function)
+        pipeline = state
+        return state
     }
 
     public func upload(_ publication: SolidPublication) throws -> MTLBuffer {
@@ -55,23 +64,22 @@ public final class ViewerUpload {
     func upload(_ stream: StreamedOctree) throws -> MTLBuffer {
         let canonical = stream.flattened
         let failure = StudioError("Cannot prepare the updated Metal octree.")
-        func word(_ offset: Int) -> Int {
-            canonical.withUnsafeBytes { Int(UInt32(littleEndian:$0.loadUnaligned(fromByteOffset:offset,as:UInt32.self))) }
-        }
-        let attributes = word(48), directory = word(52)
+        let attributes = stream.tree.attributeStart, directory = stream.tree.directoryStart
         guard let target = queue.device.makeBuffer(length:directory,options:.storageModeShared) else { throw failure }
         // Only the header, nodes and attributes are used by the viewport.
         var uploaded = 0, updated = [Int:Slice](), ranges = [SIMD4<UInt32>]()
-        let oldAttributes = previous?.flattened.withUnsafeBytes {
-            UInt32(littleEndian:$0.loadUnaligned(fromByteOffset:48,as:UInt32.self)) / 8
-        } ?? 0
+        updated.reserveCapacity(stream.tree.chunks - 1)
+        let initial = slots.isEmpty
         try canonical.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            func word(_ offset: Int) -> Int {
+                Int(UInt32(littleEndian:raw.loadUnaligned(fromByteOffset:offset,as:UInt32.self)))
+            }
             func copy(_ at: Int, _ count: Int) {
                 if count == 0 { return }
                 target.contents().advanced(by:at).copyMemory(from:raw.baseAddress!.advanced(by:at),byteCount:count)
                 uploaded += count
             }
-            copy(0,128)
+            copy(0,initial ? directory : 128)
             var index = 0
             for e in stream.entries where !e.isEmpty {
                 let at = directory + index*24
@@ -83,19 +91,21 @@ public final class ViewerUpload {
                     // Versions alone are not unique across separate documents.
                     if let prior = slots[e.prefix], let previous, prior.entry.version == e.version,
                        prior.entry.nodes == e.nodes, prior.entry.leaves == e.leaves, prior.entry.crc == e.crc,
-                       previous.bytes[prior.entry.offset..<(prior.entry.offset+e.byteCount)] ==
+                       previous[prior.entry.offset..<(prior.entry.offset+e.byteCount)] ==
                            stream.bytes[e.offset..<(e.offset+e.byteCount)] {
                         ranges.append(SIMD4(prior.node,node,UInt32(e.nodes),oldAttributes))
                         ranges.append(SIMD4(prior.leaf,leaf,UInt32(e.leaves),UInt32(attributes/8)))
                         continue
                     }
                 }
+                if initial { continue }
                 copy(128+Int(node)*8,e.nodes*8)
                 copy(attributes+Int(leaf)*8,e.leaves*8)
             }
         }
         let planSize = ranges.count * MemoryLayout<SIMD4<UInt32>>.stride
         if !ranges.isEmpty {
+            let pipeline = try relocationPipeline()
             guard let mapping,
                   let plan = queue.device.makeBuffer(bytes:ranges,length:planSize,options:.storageModeShared),
                   let command = queue.makeCommandBuffer(), let encoder = command.makeComputeCommandEncoder()
@@ -116,7 +126,8 @@ public final class ViewerUpload {
         reused = ranges.count/2
         mapping = target
         slots = updated
-        previous = stream
+        previous = updated.isEmpty ? nil : stream.bytes
+        oldAttributes = UInt32(attributes/8)
         return target
     }
 }
