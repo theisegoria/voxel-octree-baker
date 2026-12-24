@@ -81,7 +81,7 @@ struct SurfacePick: Sendable {
         pipeline = state
     }
 
-    func sample(_ pick: SurfacePick, size: SIMD2<Int>, mapping: MTLBuffer,
+    func sample(_ pick: SurfacePick, size: SIMD2<Int>, mapping: ViewerMapping,
                 queue: MTLCommandQueue, instrument: SurfaceInstrument) {
         guard pick.id != submitted else { return }
         submitted = pick.id
@@ -94,7 +94,7 @@ struct SurfacePick: Sendable {
         var uniforms = pick.lens.uniforms(mode: 0)
         var eye = pick.lens.position
         encoder.setComputePipelineState(pipeline)
-        encoder.setBuffer(mapping, offset: 0, index: 0)
+        mapping.bind(to: encoder)
         encoder.setBytes(&uniforms, length: 16, index: 1)
         encoder.setBytes(&eye, length: 16, index: 2)
         encoder.setBytes(&texel, length: 16, index: 3)

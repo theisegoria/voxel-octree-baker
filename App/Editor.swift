@@ -9,15 +9,6 @@ private struct Request: Equatable, Sendable {
     let attempt: Int
 }
 
-/// A retiring bake may still be releasing its spools or finishing a GPU batch.
-/// Serialise work for this window without blocking camera gestures on the main actor.
-private actor PreviewBaker {
-    func bake(_ request: Request, previous: StudioKit.Preview?) throws -> StudioKit.Preview {
-        try Task.checkCancellation()
-        return try Engine.preview(request.project, mode: request.mode, time: 0.25, previous: previous)
-    }
-}
-
 struct Editor: View {
     let document: StudioDocument
     @Environment(\.undoManager) private var undo
@@ -28,9 +19,10 @@ struct Editor: View {
     @FocusState private var focused: Bool
     private let displays = ["Shaded","Level","Normal","Chunks","Roughness","Relief"]
     private var meshMode: Bool { mesh && !document.project.isOctree && !document.project.isTerrain }
-    @State private var preview: StudioKit.Preview?
+    @State private var frame: (preview: StudioKit.Preview, mapping: ViewerMapping?)?
+    private var preview: StudioKit.Preview? { frame?.preview }
     @State private var revision = 0
-    @State private var baker = PreviewBaker()
+    @State private var baker = ViewerBaker()
     @State private var completed: Request?
     @State private var cancelled = false
     @State private var attempt = 0
@@ -171,6 +163,7 @@ struct Editor: View {
         .onChange(of: request) { cancelled = false }
         .task(id: input) {
             if let input { await refresh(input) }
+            else { await baker.clear() }
         }
         .tint(Theme.accent)
     }
@@ -226,20 +219,21 @@ struct Editor: View {
         let displayedRevision = revision
         return ZStack {
             Theme.viewportBackground
-            if let preview {
+            if let frame {
+                let preview = frame.preview
                 Group {
-                    if let snapshot = preview.engineSnapshot {
+                    if preview.engineSnapshot != nil {
                         GeometryReader { geometry in
                             let size = geometry.size
                             let texture = quality.textureSize(width: size.width, height: size.height,
                                                               displayScale: displayScale, lowPower: lowPower)
-                            RayViewport(tree: snapshot.viewportBytes, publication: preview.publication, revision: revision, lens: lens, mode: mode,
+                            RayViewport(mapping: frame.mapping, revision: displayedRevision, lens: lens, mode: mode,
                                         texture: texture, pick: ready ? measure.pending : nil, instrument: measure) {
                                 if displayedRevision == revision { rendererFailure = $0 }
                             }
                                 .contentShape(Rectangle())
                                 .simultaneousGesture(SpatialTapGesture().onEnded { event in
-                                    guard measure.enabled, !busy,
+                                    guard measure.enabled, !busy, displayedRevision == revision,
                                           let location = ViewerLens.location(x: event.location.x, y: event.location.y,
                                                                              width: size.width, height: size.height) else { return }
                                     focused = true
@@ -278,7 +272,7 @@ struct Editor: View {
                     Text(LocalizedStringKey(issue))
                 } actions: {
                     Button("Retry Preview") {
-                        preview = nil
+                        frame = nil
                         attempt += 1
                     }
                 }.preferredColorScheme(.dark)
@@ -333,7 +327,7 @@ struct Editor: View {
                 Text("Updating preview…")
                 Button("Cancel", role: .cancel) {
                     cancelled = true
-                    preview = nil
+                    frame = nil
                     completed = nil
                 }
             }
@@ -353,15 +347,15 @@ struct Editor: View {
         guard !Task.isCancelled, !cancelled, input == request, input != completed else { return }
         do {
             try await Task.sleep(for: .milliseconds(65))
-            let result = try await baker.bake(input, previous: preview)
+            let result = try await baker.bake(input.project, mode: input.mode, previous: preview)
             guard !Task.isCancelled, !cancelled, input == request else { return }
             failure = nil
-            preview = result
+            frame = result
             revision += 1
         } catch {
             guard !Task.isCancelled, !cancelled, input == request else { return }
             failure = error.localizedDescription
-            preview = nil
+            frame = nil
         }
         rendererFailure = nil
         completed = input
@@ -466,8 +460,7 @@ struct Editor: View {
 }
 
 private struct RayViewport: NSViewRepresentable {
-    let tree: Data
-    let publication: SolidPublication?
+    let mapping: ViewerMapping?
     let revision: Int
     let lens: ViewerLens
     let mode: Int
@@ -484,7 +477,7 @@ private struct RayViewport: NSViewRepresentable {
         view.enableSetNeedsDisplay = true
         view.isPaused = true
         view.colorPixelFormat = .bgra8Unorm
-        do { try context.coordinator.prepare(view) }
+        do { try context.coordinator.prepare(view, device: mapping?.device) }
         catch {
             let message = error.localizedDescription
             Task { @MainActor in onError(message) }
@@ -496,8 +489,8 @@ private struct RayViewport: NSViewRepresentable {
         let size = CGSize(width: texture.x, height: texture.y)
         let redraw = view.drawableSize != size || revision != renderer.revision || renderer.lens != lens || renderer.mode != mode
         if view.drawableSize != size { view.drawableSize = size }
-        if revision != renderer.revision, let gpu = view.device {
-            renderer.update(tree, publication:publication, device:gpu)
+        if revision != renderer.revision, view.device != nil {
+            renderer.mapping = mapping
             renderer.revision = revision
             if renderer.mapping == nil { Task { @MainActor in onError("Unable to allocate the octree buffer.") } }
         }
@@ -512,32 +505,13 @@ private struct RayViewport: NSViewRepresentable {
     var revision = -1
     var lens = ViewerLens(yaw: Studio.yaw, pitch: Studio.pitch, zoom: 1)
     var mode = 0
-    var mapping: MTLBuffer?
-    private var chunks: ViewerUpload?
-
-    func update(_ tree: Data, publication: SolidPublication?, device: MTLDevice) {
-        if let publication, let queue {
-            do {
-                let cache = try chunks ?? ViewerUpload(queue:queue)
-                mapping = try cache.upload(publication)
-                chunks = cache
-                return
-            } catch {
-                // A full mapping also works on devices without the relocation kernel.
-            }
-        }
-        chunks = nil
-        mapping = tree.withUnsafeBytes { bytes in
-            guard let address = bytes.baseAddress else { return nil }
-            return device.makeBuffer(bytes:address,length:bytes.count,options:.storageModeShared)
-        }
-    }
+    var mapping: ViewerMapping?
     private var sampler: SurfaceSampler?
     private var queue: MTLCommandQueue?
     private var pipeline: MTLComputePipelineState?
 
-    func prepare(_ view: MTKView) throws {
-        guard let gpu = MTLCreateSystemDefaultDevice(), let queue = gpu.makeCommandQueue(),
+    func prepare(_ view: MTKView, device: MTLDevice? = nil) throws {
+        guard let gpu = device ?? MTLCreateSystemDefaultDevice(), let queue = gpu.makeCommandQueue(),
               let shader = gpu.makeDefaultLibrary()?.makeFunction(name:"rayViewport") else {
             throw StudioError("Metal ray casting is unavailable.")
         }
@@ -570,7 +544,7 @@ private struct RayViewport: NSViewRepresentable {
         var uniforms = lens.uniforms(mode: mode)
         var position = lens.position
         encoder.setComputePipelineState(pipeline)
-        encoder.setBuffer(mapping,offset:0,index:0)
+        mapping.bind(to: encoder)
         encoder.setBytes(&uniforms,length:16,index:1)
         encoder.setBytes(&position,length:16,index:2)
         encoder.setTexture(texture,index:0)
@@ -588,7 +562,7 @@ private struct RayViewport: NSViewRepresentable {
         view.isPaused = true
         try renderer.prepare(view)
         guard let device = view.device, let snapshot = preview.engineSnapshot else { throw StudioError("Metal ray casting is unavailable.") }
-        renderer.update(snapshot.viewportBytes, publication: preview.publication, device: device)
+        renderer.mapping = ViewerMapping(copying: snapshot, device: device)
         let size = 256
         let spec = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: size, height: size, mipmapped: false)
         spec.storageMode = .shared

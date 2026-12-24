@@ -446,6 +446,41 @@ import Testing
     }
 
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Requires Metal"))
+    @MainActor func stagedViewerKeepsPreviewPixelsAndPicksOnOneGeneration() async throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let baker = ViewerBaker(queue: try #require(device.makeCommandQueue()))
+        var project = StudioBench.editCube()
+        let first = try await baker.bake(project, mode: 4, previous: nil)
+        let original = try #require(first.mapping?.buffer)
+        let bytes = try #require(first.preview.engineSnapshot?.viewportBytes)
+        #expect(Data(bytes: original.contents(), count: original.length) == bytes)
+
+        project.edits = [try VolumeEdit.parse("cut-box,0.5,0.5,0.5,0.2")]
+        let edited = try await baker.bake(project, mode: 4, previous: first.preview)
+        let mapping = try #require(edited.mapping?.buffer)
+        let tree = try #require(edited.preview.publication?.state.tree)
+        #expect(Data(bytes: mapping.contents(), count: mapping.length) == tree.bytes.prefix(mapping.length))
+        let staged = try Renderer(tree, uploaded: mapping), reference = try Renderer(tree)
+        let size = SIMD2(64,64), lens = ViewerLens(yaw: 0.37, pitch: 0.76, zoom: 1.33)
+        #expect(try staged.samples(4096, lens: lens, size: size) == reference.samples(4096, lens: lens, size: size))
+        #expect(try staged.pixels(size, lens: lens, mode: 0) == reference.pixels(size, lens: lens, mode: 0))
+        #expect(Data(bytes: original.contents(), count: original.length) == bytes)
+
+        // No previous generation should leak into a cutaway or a direct upload.
+        let mesh = try await baker.bake(Project(), mode: 0, previous: edited.preview)
+        #expect(mesh.mapping == nil && mesh.preview.engineSnapshot == nil)
+        let direct = try await baker.bake(Project(), mode: 4, previous: mesh.preview)
+        let copied = try #require(direct.mapping?.buffer)
+        #expect(direct.preview.publication == nil)
+        #expect(Data(bytes: copied.contents(), count: copied.length) == direct.preview.engineSnapshot?.viewportBytes)
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await baker.bake(Project(), mode: 4, previous: direct.preview)
+        }
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Requires Metal"))
     func incrementalMetalUploadMatchesCanonicalPixelsAndPicks() throws {
         let device = try #require(MTLCreateSystemDefaultDevice())
         let cache = try ViewerUpload(queue:#require(device.makeCommandQueue()))

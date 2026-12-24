@@ -1,6 +1,75 @@
 import Foundation
 import Metal
 
+/// Both viewport kernels bind the tree read-only. The uploader completes all
+/// writes before publication and always allocates a new buffer for the next edit.
+public struct ViewerMapping: @unchecked Sendable {
+    let buffer: MTLBuffer
+    public var device: MTLDevice { buffer.device }
+
+    fileprivate init(_ buffer: MTLBuffer) { self.buffer = buffer }
+
+    public init?(copying snapshot: EngineExportSnapshot, device: MTLDevice) {
+        guard let buffer = snapshot.viewportBytes.withUnsafeBytes({ bytes -> MTLBuffer? in
+            guard let address = bytes.baseAddress else { return nil }
+            return device.makeBuffer(bytes: address, length: bytes.count, options: .storageModeShared)
+        }) else { return nil }
+        self.init(buffer)
+    }
+
+    public func bind(to encoder: MTLComputeCommandEncoder) {
+        encoder.setBuffer(buffer, offset: 0, index: 0)
+    }
+}
+
+/// One serial worker per window. Keep chunk comparisons, buffer copies, kernel
+/// compilation and the GPU completion wait off the main actor. The old frame
+/// stays drawable on its own queue until the entire new frame is ready.
+public actor ViewerBaker {
+    private var queue: MTLCommandQueue?
+    private var chunks: ViewerUpload?
+
+    public init() {}
+    init(queue: MTLCommandQueue) { self.queue = queue }
+
+    public func clear() {
+        if !Task.isCancelled { chunks = nil }
+    }
+
+    public func bake(_ project: Project, mode: Int, previous: Preview?) throws -> (preview: Preview, mapping: ViewerMapping?) {
+        try Task.checkCancellation()
+        do {
+            let preview = try Engine.preview(project, mode: mode, time: 0.25, previous: previous)
+            let mapping = try stage(preview)
+            try Task.checkCancellation()
+            return (preview, mapping)
+        } catch {
+            chunks = nil
+            throw error
+        }
+    }
+
+    func stage(_ preview: Preview) throws -> ViewerMapping? {
+        try Task.checkCancellation()
+        guard let snapshot = preview.engineSnapshot else { chunks = nil; return nil }
+        if queue == nil { queue = MTLCreateSystemDefaultDevice()?.makeCommandQueue() }
+        guard let queue else { return nil }
+        if let publication = preview.publication {
+            do {
+                let cache = try chunks ?? ViewerUpload(queue: queue)
+                let buffer = try cache.upload(publication)
+                chunks = cache
+                return ViewerMapping(buffer)
+            } catch {
+                // Devices without the relocation kernel can use a full copy.
+                try Task.checkCancellation()
+            }
+        }
+        chunks = nil
+        return ViewerMapping(copying: snapshot, device: queue.device)
+    }
+}
+
 /// One cache per viewport and command queue. Each prefix owns two ranges of a
 /// packed buffer. A new mapping lets in-flight pick and render commands retain
 /// their exact generation without writing into a live buffer.
@@ -82,6 +151,7 @@ public final class ViewerUpload {
             copy(0,initial ? directory : 128)
             var index = 0
             for e in stream.entries where !e.isEmpty {
+                if index.isMultiple(of: 256) { try Task.checkCancellation() }
                 let at = directory + index*24
                 index += 1
                 guard word(at) == e.prefix, word(at+12) == e.nodes, word(at+20) == e.leaves else { throw failure }
@@ -105,6 +175,7 @@ public final class ViewerUpload {
         }
         let planSize = ranges.count * MemoryLayout<SIMD4<UInt32>>.stride
         if !ranges.isEmpty {
+            try Task.checkCancellation()
             let pipeline = try relocationPipeline()
             guard let mapping,
                   let plan = queue.device.makeBuffer(bytes:ranges,length:planSize,options:.storageModeShared),
