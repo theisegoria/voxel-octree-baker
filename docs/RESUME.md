@@ -1,12 +1,15 @@
-# Voxel project status · 24 December 2026
+# Voxel project status · 25 December 2026
 
-## Paused after the Metal optimisation
+## Partitioned Metal and Voxel Scan
 
-The implementation checkpoint is `1bd0c77` on `main`, based on `4b8a0e0`. No baker job or queue request is pending. Resume only on the owner's direction.
+The Metal optimisation is `1bd0c77` on `main`, based on `4b8a0e0`. The [native Release check](receipts/2026-12-final.md#native-release-and-scan-review-on-25-december)
+ran on clean `cf560c6` before the follow-up iPhone changes.
 
 - The 14 focused tests and all 307 extended Release package tests passed. The Mac launch check verified CLI parity, mesh rendering, 16,628 changed ray pixels after orbit and a clean exit.
 - All 16 [large bakes](Benchmarks.md#large-partitioned-metal-bakes) matched. Metal went from 6.120 to 2.895 seconds by median. Updated CPU took 4.425 seconds. The local logs are in `build/validation/metal.PUQqSOmS/` and `build/validation/partitioned.H6jcIsxw/`. The large octrees were removed. The timing table, reference digest, inputs and cleanup records remain.
-- Native Xcode verification never started on this revision. On resume check disk, memory and the shared queue, then run `SVO_CONFIGURATION=Release TEST_RUNNER_SVO_REFINED_LONG=1 SVO_REFINED_LONG=1 ./script/verify_xcode.sh` first. Follow with the portable and cross-tool checks, large geometry, edit and startup measurements, benchmark repeat, staging, shared checksums and the two companion Simulator schemes. Use the previous [verification record](receipts/2026-12-final.md) for coverage and commands. Keep jobs serial.
+- All 237 native Xcode tests passed. The app resources, local signature, standalone and embedded commands, 80 public staging inputs and 26 shared checksums passed.
+- Voxel Scan `601df1e` keeps the previous mesh when a filter would hide the last usable surface and stops the frame source on failure or dismissal. Host probes and iOS SDK type-checks passed. Both companion Simulator runs and the [device checks](../iOS/docs/DEVICE_CHECKS.md) remain open on this revision.
+- Repeat the portable and cross-tool checks, large geometry, edit and startup measurements and benchmark comparison on the new Metal path. Use the [verification record](receipts/2026-12-final.md) for coverage and commands. Check disk, memory and the shared queue first and keep jobs serial.
 
 ## Earlier checks before the Metal optimisation
 
