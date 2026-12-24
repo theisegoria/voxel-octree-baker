@@ -110,6 +110,19 @@ private func mirroredGLTF(indexType: Int?, lastIndex: UInt32 = 0) throws -> Data
     }
 }
 
+@Test func mirroredGLTFKeepsItsOrientationWhenNestedScalesUnderflow() throws {
+    // The X and Y coordinates of the face survive, even when the product
+    // of the Z scales is too small to store in the Float position matrix.
+    let bytes = try mirroredGLTF(indexType:nil)
+    let object = try JSONSerialization.jsonObject(with:bytes)
+    var json = try #require(object as? [String:Any])
+    let nodes: [[String:Any]] = [["scale":[1,1,-1e-24],"children":[1]], ["mesh":0,"scale":[1,1,1e-24]]]
+    json["nodes"] = nodes
+    let scene = try GLTF.read(JSONSerialization.data(withJSONObject:json))
+    let grid = try Grid(scene,size:0.05,limit:1024)
+    #expect(scene.count == 1 && grid.cells.values.allSatisfy { $0.normal.z < 0 })
+}
+
 @Test func cancelledGLTFImportStopsBeforeExpandingInstances() async throws {
     let scene = try mirroredGLTF(indexType:5125)
     let task = Task.detached {

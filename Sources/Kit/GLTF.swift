@@ -111,22 +111,26 @@ struct GLTF: Decodable {
         }
         var result = [Triangle]()
         var seen = Set<Int>()
-        func visit(_ index: Int, parent: simd_float4x4, depth: Int) throws {
+        func visit(_ index: Int, parent: simd_float4x4, parentReflected: Bool, depth: Int) throws {
             try Task.checkCancellation()
             guard nodes.indices.contains(index), depth < 128, seen.insert(index).inserted else {
                 throw StudioError("Invalid, cyclic or excessively deep glTF hierarchy.")
             }
             let node = nodes[index]
             guard node.skin == nil else { throw StudioError("Bake skinned geometry to a static mesh first.") }
-            let matrix = try parent * node.transform()
-            for child in node.children ?? [] { try visit(child, parent: matrix, depth: depth + 1) }
+            let local = try node.transform()
+            let matrix = parent * local
+            // glTF 2.0 §3.7.4 defines winding per instance. Combine determinant
+            // signs before small scales can underflow in the Float position matrix.
+            let columns = local.columns
+            let determinant = simd_double4x4(SIMD4(columns.0), SIMD4(columns.1),
+                                             SIMD4(columns.2), SIMD4(columns.3)).determinant
+            let reflected = parentReflected != (determinant < 0)
+            for child in node.children ?? [] {
+                try visit(child, parent: matrix, parentReflected: reflected, depth: depth + 1)
+            }
             guard let m = node.mesh else { return }
             guard meshes.indices.contains(m) else { throw StudioError("Missing glTF mesh.") }
-            // glTF 2.0 §3.7.4 defines winding per instance, including all ancestors.
-            // Promote before multiplying so a small scene scale cannot erase the sign.
-            let columns = matrix.columns
-            let reflected = simd_double4x4(SIMD4(columns.0), SIMD4(columns.1),
-                                           SIMD4(columns.2), SIMD4(columns.3)).determinant < 0
             for part in meshes[m].primitives {
                 guard (part.mode ?? 4) == 4, let pos = part.attributes["POSITION"] else {
                     throw StudioError("Use glTF TRIANGLES primitives with POSITION attributes.")
@@ -142,7 +146,7 @@ struct GLTF: Decodable {
                 try Self.append(vertices:vertices, ids:ids, matrix:matrix, reflected:reflected, color:color, to:&result)
             }
         }
-        for root in scenes[scene ?? 0].nodes { try visit(root, parent: matrix_identity_float4x4, depth: 0) }
+        for root in scenes[scene ?? 0].nodes { try visit(root, parent: matrix_identity_float4x4, parentReflected: false, depth: 0) }
         return result
     }
 
