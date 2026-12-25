@@ -4,25 +4,37 @@ import simd
 typealias V3 = SIMD3<Float>
 
 struct Triangle {
-    /// Three scalar channels leave room for both finish bytes in the same
-    /// 16 bytes as the old SIMD3 colour. Meshes can have a million faces.
-    struct Material {
-        private let r, g, b: Float
-        let roughness, metalness: UInt8
-        var color: V3 { V3(r,g,b) }
+    /// Keep the unpainted fast path inline. Varying colours share a table
+    /// per primitive, so either representation fits the same 64-byte triangle.
+    enum Material: Sendable {
+        case constant(Float, Float, Float, UInt8, UInt8)
+        case varying(MeshPaint, UInt32)
 
         init(_ color: V3, roughness: UInt8 = 184, metalness: UInt8 = 0) {
-            (r,g,b) = (color.x,color.y,color.z)
-            self.roughness = roughness
-            self.metalness = metalness
+            self = .constant(color.x, color.y, color.z, roughness, metalness)
         }
 
-        func surface(normal: V3) -> Surface {
-            Surface(color:color,normal:normal,roughness:roughness,metalness:metalness)
+        var color: V3 { surface(normal:.zero).color }
+        var roughness: UInt8 { surface(normal:.zero).roughness }
+        var metalness: UInt8 { surface(normal:.zero).metalness }
+
+        /// A shell's nominal swatch is the centroid. The actual bake evaluates
+        /// a distinct colour at each occupied cell and each interior entry.
+        func surface(normal: V3, weights: SIMD3<Double> = SIMD3(repeating: 1.0 / 3)) -> Surface {
+            switch self {
+            case .constant(let r, let g, let b, let roughness, let metalness):
+                return Surface(color:V3(r,g,b),normal:normal,roughness:roughness,metalness:metalness)
+            case .varying(let paint, let offset):
+                return paint.sample(Int(offset), weights:weights, normal:normal)
+            }
         }
 
-        var interior: Surface {
-            Surface(color:color * 0.62,normal:V3(0,0,-1),roughness:roughness,metalness:metalness)
+        var interior: Surface { interior(weights:SIMD3(repeating: 1.0 / 3)) }
+
+        func interior(weights: SIMD3<Double>) -> Surface {
+            var sample = surface(normal:V3(0,0,-1),weights:weights)
+            sample.color *= 0.62
+            return sample
         }
     }
 
@@ -158,6 +170,7 @@ struct GridFrame {
         let zs: ClosedRange<Int>
         let test: BoxTest
         let sample: Surface
+        let paint: CellPaint?
         var count: Int { xs.count * ys.count * zs.count }
     }
     let depth: Int
@@ -218,8 +231,12 @@ struct GridFrame {
 
     func candidate(_ tri: Triangle) -> Candidate? {
         guard let f = footprint(tri) else { return nil }
-        return Candidate(xs:f.xs,ys:f.ys,zs:f.zs,test:BoxTest(f.a,f.b,f.c),
-                         sample:tri.material.surface(normal:V3(simd_normalize(f.normal))))
+        let normal = V3(simd_normalize(f.normal))
+        let paint = CellPaint(tri.material, footprint:f)
+        // With varying attributes only the normal is fixed. Sample colour
+        // and finish only once we know a cell intersects the triangle.
+        let sample = paint == nil ? tri.material.surface(normal:normal) : Surface(color:.zero, normal:normal)
+        return Candidate(xs:f.xs,ys:f.ys,zs:f.zs,test:BoxTest(f.a,f.b,f.c),sample:sample,paint:paint)
     }
 }
 
@@ -277,7 +294,7 @@ struct Grid {
             budget -= item.count
             guard budget >= 0 else { throw StudioError("Triangle bounds exceed the bake budget. Use larger cells or split the scene.") }
             if let voxelizer {
-                try voxelizer.append(xs, ys, zs, test: test, sample: sample, cells: &result)
+                try voxelizer.append(xs, ys, zs, test: test, sample: sample, paint: item.paint, cells: &result)
                 continue
             }
             for z in zs {
@@ -286,7 +303,7 @@ struct Grid {
                     for x in xs {
                         if test.intersects(V3(Float(x)+0.5,Float(y)+0.5,Float(z)+0.5)) {
                             let key = Self.morton(x,y,z)
-                            result[key] = sample
+                            result[key] = item.paint?.sample(x, y, z, normal:sample.normal) ?? sample
                             if retainFaces {
                                 references += 1
                                 guard references <= 8_000_000 else {

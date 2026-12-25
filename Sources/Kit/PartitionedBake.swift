@@ -715,7 +715,7 @@ enum PartitionedBake {
                         if nextEntry & 255 == 0 { try Task.checkCancellation() }
                         if let item = frame.candidate(source[Int(bins[nextEntry])]),
                            let xs = clamp(item.xs, wx), let ys = clamp(item.ys, wy), let zs = clamp(item.zs, wz),
-                           !gpu.queue(xs, ys, zs, test: item.test, sample: item.sample, block: nextBlock) {
+                           !gpu.queue(xs, ys, zs, test: item.test, sample: item.sample, paint: item.paint, block: nextBlock) {
                             return
                         }
                         nextEntry += 1
@@ -741,10 +741,21 @@ enum PartitionedBake {
                 samples[at] = sample
             }
             if let voxelizer {
-                try voxelizer.cover(block, fill: { try fillBatch(voxelizer) }) { sample, hits in
+                try voxelizer.cover(block, fill: { try fillBatch(voxelizer) }) { sample, paint, hits in
                     // An unpadded block is a Morton prefix. Its low bits
                     // already index the exact slot that the CPU path uses.
-                    if !solid {
+                    if let paint {
+                        hits.forEach { key in
+                            let p = Grid.position(key)
+                            let at = pad == 0 ? key & local : slot(p.x, p.y, p.z)
+                            let value = paint.sample(p.x, p.y, p.z, normal:sample.normal)
+                            if solid { markSolid(at, value) }
+                            else {
+                                occupied[at] = true
+                                packed[at] = value.packed
+                            }
+                        }
+                    } else if !solid {
                         let word = sample.packed
                         hits.forEach { key in
                             let at = key & local
@@ -766,14 +777,15 @@ enum PartitionedBake {
                     if entry & 255 == 0 { try Task.checkCancellation() }
                     guard let item = frame.candidate(source[Int(bins[entry])]),
                           let xs = clamp(item.xs, wx), let ys = clamp(item.ys, wy), let zs = clamp(item.zs, wz) else { continue }
-                    let word = solid ? 0 : item.sample.packed
+                    let word = solid || item.paint != nil ? 0 : item.sample.packed
                     for z in zs { for y in ys { for x in xs
                         where item.test.intersects(V3(Float(x) + 0.5, Float(y) + 0.5, Float(z) + 0.5)) {
                         let at = slot(x, y, z)
-                        if solid { markSolid(at, item.sample) }
+                        let value = item.paint?.sample(x, y, z, normal:item.sample.normal)
+                        if solid { markSolid(at, value ?? item.sample) }
                         else {
                             occupied[at] = true
-                            packed[at] = word
+                            packed[at] = value?.packed ?? word
                         }
                         if faces != nil {
                             guard hitFaces.count < available else {
@@ -789,7 +801,7 @@ enum PartitionedBake {
                 let tile = place.y * 32 + place.x
                 func fill(_ x: Int, _ y: Int, _ span: ClosedRange<Int>, _ index: Int) {
                     guard let zs = clamp(span, wz) else { return }
-                    let material = source[index].material.interior
+                    let material = scan.interior(source[index], x:x, y:y)
                     for z in zs {
                         let at = slot(x, y, z)
                         if occupied[at] { continue }

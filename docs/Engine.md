@@ -20,7 +20,7 @@ The ray view shows the live chunk count and the size of a normal snapshot export
 
 Each window finishes or cancels the previous bake before starting another. While the next preview is pending, the previous image can still be orbited. Measurement and export wait for the current result. Choose **Cancel** in the status bar to stop a long preview. **Resume Preview** starts it again, as does changing the recipe. **Retry Preview** also recreates the viewport after a rendering failure.
 
-Use a self-contained glTF 2.0 file or a UTF-8 Wavefront OBJ. The glTF reader applies scene hierarchy transforms and reads indexed or unindexed triangle primitives, dense float positions and material factors. Supply embedded base64 buffers. Skins, required extensions, textures, external resources and GLB containers are outside this importer.
+Use a self-contained glTF 2.0 file or a UTF-8 Wavefront OBJ. The glTF reader applies scene hierarchy transforms and reads indexed or unindexed triangle primitives, dense float positions and material factors. Supply embedded base64 buffers. Skins, required extensions, external resources and GLB containers are outside this importer.
 
 For mirrored glTF instances the baker uses the full node transform to determine winding, including any reflections
 in parent nodes. Two reflections cancel. This keeps the computed surface normals facing the intended side of a
@@ -29,7 +29,12 @@ Rebake older scenes with mirrored parts to update their stored normals. Existing
 
 ### Mesh materials
 
-Assigned materials use the [glTF metallic-roughness factors](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#reference-material-pbrmetallicroughness). The baker applies its usual display conversion to RGB and rounds each linear `roughnessFactor` and `metallicFactor` times 255 to the nearest byte. Omitted factors in an assigned material default to 1. A primitive without a material keeps the baker's original colour, roughness 184 and metalness 0. The reader skips texture sampling, alpha and emissive factors.
+The baker combines [glTF metallic-roughness materials](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#metallic-roughness-material) with per-vertex `COLOR_0` and embedded PNG or JPEG images. Supply images as base64 data URIs or buffer views with a media type. For older projects with external texture references, embed the images or remove those references before baking. Export images with straight alpha or without transparency so the baker can retain RGB at transparent texels. Each side can be up to 8,192 pixels. The decoder allows up to 16,777,216 pixels per image and 33,554,432 across referenced images.
+
+- Supply dense RGB or RGBA vertex colours and two-component `TEXCOORD_n` attributes as Float32 or normalized unsigned 8-bit or 16-bit values. Each attribute must have one entry per position. The colour and finish maps can select separate coordinate sets.
+- For each surface cell, the baker finds the closest point on the triangle to the cell centre. It interpolates the vertex colours and UVs there. It decodes base-colour texels from sRGB and multiplies them by linear vertex colours and the base-colour factor before applying the baker's display transfer. The finish map supplies linear roughness in green and metalness in blue. Each channel is multiplied by its factor, then rounded to the nearest byte.
+- Repeat, mirrored repeat and clamp-to-edge work independently on each axis. Sampling uses the magnification filter, then the minification filter if no magnification filter is specified, then bilinear filtering by default. Only the base image is sampled. Alpha does not cut holes in the surface. Normal and emissive maps are ignored.
+- Omitted factors in an assigned material default to 1. An unassigned primitive uses its vertex colours if present, otherwise the original grey-blue swatch. Both unassigned cases use roughness 184 and metalness 0. Re-bake older textured projects to update their exported cells.
 
 For example, the three materials in [Weave.gltf](../Examples/Weave.gltf) specify roughness 0.55 and metalness 0. **Measure → Copy JSON** reports 140 and 0. Where triangles overlap, the last triangle supplies the entire surface material. Solid interiors inherit the entry face's roughness and metalness along with 62% of its colour. Colour paint preserves both values. A roughness brush changes only roughness.
 

@@ -63,6 +63,7 @@ final class MetalVoxelizer {
     fileprivate struct Segment {
         let range: Range<Int>
         let sample: Surface
+        let paint: CellPaint?
         let test: BoxTest
         let block: Int
     }
@@ -145,7 +146,7 @@ final class MetalVoxelizer {
 
     /// Single-pass meshes can span a whole batch in one triangle.
     func append(_ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, _ zs: ClosedRange<Int>,
-                test: BoxTest, sample: Surface, cells: inout [Int: Surface]) throws {
+                test: BoxTest, sample: Surface, paint: CellPaint?, cells: inout [Int: Surface]) throws {
         let total = xs.count * ys.count * zs.count
         var start = 0
         while start < total {
@@ -153,7 +154,7 @@ final class MetalVoxelizer {
                 try flush(into: &cells)
             }
             let n = min(Self.batchSize - count, total - start)
-            enqueue(xs, ys, zs, test: test, sample: sample, block: 0, start: start, length: n)
+            enqueue(xs, ys, zs, test: test, sample: sample, paint: paint, block: 0, start: start, length: n)
             start += n
         }
     }
@@ -161,9 +162,14 @@ final class MetalVoxelizer {
     func flush(into cells: inout [Int: Surface]) throws {
         guard count > 0 else { return }
         try submit()
-        try consume(0) { sample, hits in
+        try consume(0) { sample, paint, hits in
             try hits.forEach { key in
-                cells[key] = sample
+                if let paint {
+                    let p = Grid.position(key)
+                    cells[key] = paint.sample(p.x, p.y, p.z, normal:sample.normal)
+                } else {
+                    cells[key] = sample
+                }
                 guard cells.count <= 2_000_000 else { throw StudioError("Bake exceeds two million cells. Increase cell size.") }
             }
         }
@@ -172,18 +178,18 @@ final class MetalVoxelizer {
     /// A clipped partition reference fits in 34³ cells including the cut
     /// margin. Keep the complete reference together, even at a batch boundary.
     func queue(_ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, _ zs: ClosedRange<Int>,
-               test: BoxTest, sample: Surface, block: Int) -> Bool {
+               test: BoxTest, sample: Surface, paint: CellPaint?, block: Int) -> Bool {
         let n = xs.count * ys.count * zs.count
         precondition(n <= Self.batchSize)
         guard count + n <= Self.batchSize, segments.count < Self.segmentLimit else { return false }
-        enqueue(xs, ys, zs, test: test, sample: sample, block: block, start: 0, length: n)
+        enqueue(xs, ys, zs, test: test, sample: sample, paint: paint, block: block, start: 0, length: n)
         return true
     }
 
     /// Pull ordered segments directly from shared memory. A block can span
     /// batches. A batch can span blocks, including gaps with only solid fill.
     func cover(_ block: Int, fill: () throws -> Void,
-               accept: (Surface, inout Hits) throws -> Void) throws {
+               accept: (Surface, CellPaint?, inout Hits) throws -> Void) throws {
         while true {
             if count == 0 {
                 try fill()
@@ -197,13 +203,13 @@ final class MetalVoxelizer {
     }
 
     private func enqueue(_ xs: ClosedRange<Int>, _ ys: ClosedRange<Int>, _ zs: ClosedRange<Int>,
-                         test: BoxTest, sample: Surface, block: Int, start: Int, length n: Int) {
+                         test: BoxTest, sample: Surface, paint: CellPaint?, block: Int, start: Int, length n: Int) {
         let offset = UInt32(planes.count)
         for p in test.intervals {
             planes.append(SIMD4(V3(p.axis),Float(p.low)))
             planes.append(SIMD4(Float(p.high),0,0,0))
         }
-        segments.append(Segment(range: count..<(count+n), sample: sample, test: test, block: block))
+        segments.append(Segment(range: count..<(count+n), sample: sample, paint: paint, test: test, block: block))
         for i in stride(from: 0, to: n, by: Self.tileSize) {
             descriptors.append(SIMD4(UInt32(xs.lowerBound), UInt32(ys.lowerBound), UInt32(zs.lowerBound), UInt32(start+i)))
             descriptors.append(SIMD4(UInt32(xs.count), UInt32(ys.count), UInt32(min(Self.tileSize, n-i)), UInt32(count+i)))
@@ -213,14 +219,14 @@ final class MetalVoxelizer {
         candidates += n
     }
 
-    private func consume(_ block: Int, _ accept: (Surface, inout Hits) throws -> Void) throws {
+    private func consume(_ block: Int, _ accept: (Surface, CellPaint?, inout Hits) throws -> Void) throws {
         guard let keyBuffer else { throw StudioError("Missing Metal coverage results.") }
         assert(segments[cursor].block >= block)
         while cursor < segments.count, segments[cursor].block == block {
             try Task.checkCancellation()
             let segment = segments[cursor]
             var hits = Hits(segment: segment, buffer: keyBuffer)
-            try accept(segment.sample, &hits)
+            try accept(segment.sample, segment.paint, &hits)
             rechecks += hits.rechecks
             cursor += 1
         }

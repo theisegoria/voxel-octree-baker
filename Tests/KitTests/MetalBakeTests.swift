@@ -35,6 +35,38 @@ struct MetalBakeTests {
         #expect(try PartitionedBake.data(faces,size:1/64,metal:.automatic).0 == bytes)
     }
 
+    @Test func interpolatedColourBytesMatchCPUAcrossCoveragePaths() throws {
+        let paint = MeshPaint(base:[1,1,1], colors:[[1,0,0],[0,1,0],[0,0,1]], albedo:nil, finish:nil,
+                              roughness:0.5, metalness:0.25)
+        let faces = [Triangle([0,0,0],[1,0,0],[0,1,0], material:.varying(paint,0))]
+        let reference = try Grid(faces,size:1/64,limit:1024)
+        let bytes = Octree.encode(reference)
+        let gpu = try Grid(faces,size:1/64,limit:1024,metal:true)
+        #expect(Octree.encode(gpu) == bytes)
+        #expect(try PartitionedBake.data(faces,size:1/64,metal:.automatic).0 == bytes)
+    }
+
+    @Test func texturedSolidCutAcrossPartitionMatchesMetal() throws {
+        let box = try GLTF.read(GLTFColorTests().scene(5121,4,cube:true))
+        let tile = MeshTexture(image:try paintTestRaster(), s:.mirror, t:.tile, nearest:false)
+        let faces = box.map { t in
+            let uv = [t.a,t.b,t.c].map { SIMD2<Float>($0.x * 4, ($0.y+$0.z) * 8) }
+            let map = MeshPaint.Map(texture:tile,uv:uv)
+            let paint = MeshPaint(base:[1,1,1],colors:[],albedo:map,finish:map,roughness:0.8,metalness:0.5)
+            return Triangle(t.a,t.b,t.c,material:.varying(paint,0))
+        }
+        // The cut spans a block boundary, so the solid path needs a halo.
+        let cuts = [VolumeEdit(operation:.cut,center:[0.5,0.0625,0.125],radius:0.05)]
+        let reference = try Grid(faces,size:1/64,limit:1024,solid:true,edits:cuts)
+        let gpu = try Grid(faces,size:1/64,limit:1024,solid:true,edits:cuts,metal:true)
+        let split = try PartitionedBake.data(faces,size:1/64,solid:true,edits:cuts,metal:.automatic)
+        let bytes = Octree.encode(reference)
+        #expect(reference.cells[Grid.morton(32,4,5)] == nil)
+        #expect(Set(reference.cells.values.map(\.roughness)).count > 8)
+        #expect(Octree.encode(gpu) == bytes)
+        #expect(split.1.partitions > 1 && split.0 == bytes)
+    }
+
     @Test func coverageLibraryAndFreshProfile() throws {
         let actual = try MetalVoxelizer().startup
         #if SWIFT_PACKAGE

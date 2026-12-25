@@ -34,6 +34,7 @@ struct GLTF: Decodable {
     struct Material: Decodable {
         struct PBR: Decodable {
             let baseColorFactor: [Float]?
+            let baseColorTexture, metallicRoughnessTexture: TextureRef?
             let roughnessFactor, metallicFactor: Double?
         }
         let pbrMetallicRoughness: PBR?
@@ -60,6 +61,7 @@ struct GLTF: Decodable {
         let bufferView, componentType, count: Int
         let byteOffset: Int?
         let type: String
+        let normalized: Bool?
         let sparse: Sparse?
         struct Sparse: Decodable {}
     }
@@ -72,12 +74,50 @@ struct GLTF: Decodable {
     let bufferViews: [View]
     let accessors: [Accessor]
     let materials: [Material]?
+    let textures: [Texture]?
+    let images: [Image]?
+    let samplers: [Sampler]?
     let extensionsRequired: [String]?
 
     /// The complete range of every element is checked before borrowing its bytes.
+    private enum Attribute { case position, index, color, uv }
     private struct Elements {
         let data: Data
-        let base, stride, count, size: Int
+        let base, stride, count, size, scalarSize: Int
+
+        /// Expand only referenced corners and follow reflected winding exactly.
+        func corners<T>(_ indices: [Int], channels: Int, make: (V3) -> T) throws -> [T] {
+            try data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                var output: [T] = []
+                output.reserveCapacity(indices.count)
+                for (i, vertex) in indices.enumerated() {
+                    if i & 4095 == 0 { try Task.checkCancellation() }
+                    let start = base + vertex * stride
+                    func component(_ channel: Int) -> Float {
+                        let offset = start + channel * scalarSize
+                        if scalarSize == 1 { return Float(raw[offset]) / 255 }
+                        if scalarSize == 2 {
+                            let bits = raw.loadUnaligned(fromByteOffset:offset, as:UInt16.self)
+                            return Float(UInt16(littleEndian:bits)) / 65535
+                        }
+                        let bits = raw.loadUnaligned(fromByteOffset:offset, as:UInt32.self)
+                        return Float(bitPattern:UInt32(littleEndian:bits))
+                    }
+                    let value = V3(component(0),component(1),channels == 3 ? component(2) : 0)
+                    guard value.x.isFinite, value.y.isFinite, value.z.isFinite else {
+                        throw StudioError("Use finite glTF colours and texture coordinates.")
+                    }
+                    if channels == 3 {
+                        let alpha = size == scalarSize * 4 ? component(3) : 1
+                        guard simd_reduce_min(value) >= 0, simd_reduce_max(value) <= 1, (0...1).contains(alpha) else {
+                            throw StudioError("Use glTF vertex colours between 0 and 1.")
+                        }
+                    }
+                    output.append(make(value))
+                }
+                return output
+            }
+        }
 
         func index(_ i: Int, in bytes: UnsafeRawBufferPointer) -> Int {
             let at = base + stride * i
@@ -108,17 +148,31 @@ struct GLTF: Decodable {
                   raw.count == b.byteLength else { throw StudioError("Expected embedded base64 glTF buffers with valid lengths.") }
             return raw
         }
-        func array(_ index: Int, positions: Bool) throws -> Elements {
+        func array(_ index: Int, _ usage: Attribute) throws -> Elements {
             guard accessors.indices.contains(index) else { throw StudioError("Invalid glTF accessor.") }
             let a = accessors[index]
-            guard bufferViews.indices.contains(a.bufferView), a.sparse == nil,
-                  (1...3_000_000).contains(a.count), a.type == (positions ? "VEC3" : "SCALAR"),
-                  (positions ? [5126] : [5121,5123,5125]).contains(a.componentType) else {
+            guard bufferViews.indices.contains(a.bufferView), a.sparse == nil, (1...3_000_000).contains(a.count) else {
                 throw StudioError("Expected dense Float32 positions and unsigned triangle indices.")
+            }
+            let normalized = a.normalized ?? false
+            let scalarSize = a.componentType == 5121 ? 1 : (a.componentType == 5123 ? 2 : 4)
+            let elementSize: Int
+            switch usage {
+            case .position, .index:
+                guard !normalized, a.type == (usage == .position ? "VEC3" : "SCALAR"),
+                      (usage == .position ? [5126] : [5121,5123,5125]).contains(a.componentType) else {
+                    throw StudioError("Expected dense Float32 positions and unsigned triangle indices.")
+                }
+                elementSize = usage == .position ? 12 : scalarSize
+            case .color, .uv:
+                guard usage == .color ? ["VEC3","VEC4"].contains(a.type) : a.type == "VEC2",
+                      normalized ? [5121,5123].contains(a.componentType) : a.componentType == 5126 else {
+                    throw StudioError("Use Float32 or normalized unsigned byte or short glTF colours and texture coordinates.")
+                }
+                elementSize = scalarSize * (a.type == "VEC4" ? 4 : (a.type == "VEC3" ? 3 : 2))
             }
             let v = bufferViews[a.bufferView]
             let start = v.byteOffset ?? 0, local = a.byteOffset ?? 0
-            let elementSize = positions ? 12 : (a.componentType == 5121 ? 1 : (a.componentType == 5123 ? 2 : 4))
             let stride = v.byteStride ?? elementSize
             guard bytes.indices.contains(v.buffer), start >= 0, start <= bytes[v.buffer].count,
                   v.byteLength >= 0, v.byteLength <= bytes[v.buffer].count - start,
@@ -126,7 +180,54 @@ struct GLTF: Decodable {
                   (a.count - 1) * stride + elementSize <= v.byteLength - local else {
                 throw StudioError("glTF accessor exceeds its buffer.")
             }
-            return Elements(data: bytes[v.buffer], base: start + local, stride: stride, count: a.count, size: elementSize)
+            return Elements(data: bytes[v.buffer], base: start + local, stride: stride, count: a.count, size: elementSize, scalarSize: scalarSize)
+        }
+        var cache = ImageCache()
+        func paint(_ part: Primitive, _ pbr: Material.PBR?, vertices: Elements,
+                   ids: Elements?, reflected: Bool) throws -> MeshPaint? {
+            let color = part.attributes["COLOR_0"]
+            guard color != nil || pbr?.baseColorTexture != nil || pbr?.metallicRoughnessTexture != nil else { return nil }
+            let length = ids?.count ?? vertices.count
+            var indices = [Int]()
+            indices.reserveCapacity(length)
+            try (ids?.data ?? Data()).withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                for i in 0..<length {
+                    if i & 4095 == 0 { try Task.checkCancellation() }
+                    let j = ids?.index(i, in:raw) ?? i
+                    guard j < vertices.count else { throw StudioError("glTF index exceeds the POSITION count.") }
+                    indices.append(j)
+                }
+            }
+            if reflected {
+                for i in stride(from:0, to:length, by:3) { indices.swapAt(i+1,i+2) }
+            }
+            func attribute(_ index: Int, _ kind: Attribute) throws -> Elements {
+                let view = try array(index, kind)
+                guard view.count == vertices.count else {
+                    throw StudioError("Match the glTF colour and texture coordinate counts to POSITION.")
+                }
+                return view
+            }
+            let colors = try color.map { try attribute($0,.color).corners(indices, channels:3) { $0 } } ?? []
+            var uvSets: [Int:[SIMD2<Float>]] = [:]
+            func map(_ ref: TextureRef) throws -> MeshPaint.Map {
+                let set = ref.texCoord ?? 0
+                guard set >= 0, let index = part.attributes["TEXCOORD_\(set)"] else {
+                    throw StudioError("Provide the glTF texture coordinates requested by the material.")
+                }
+                let uv: [SIMD2<Float>]
+                if let stored = uvSets[index] { uv = stored }
+                else {
+                    uv = try attribute(index,.uv).corners(indices, channels:2) { SIMD2($0.x,$0.y) }
+                    uvSets[index] = uv
+                }
+                return MeshPaint.Map(texture:try texture(ref, buffers:bytes, cache:&cache), uv:uv)
+            }
+            let f = pbr?.baseColorFactor ?? [1,1,1,1]
+            return MeshPaint(base:V3(f[0],f[1],f[2]), colors:colors, albedo:try pbr?.baseColorTexture.map(map),
+                             finish:try pbr?.metallicRoughnessTexture.map(map),
+                             roughness:pbr?.roughnessFactor ?? (part.material == nil ? 184.0/255 : 1),
+                             metalness:pbr?.metallicFactor ?? (part.material == nil ? 0 : 1))
         }
         var result = [Triangle]()
         var seen = Set<Int>()
@@ -154,17 +255,26 @@ struct GLTF: Decodable {
                 guard (part.mode ?? 4) == 4, let pos = part.attributes["POSITION"] else {
                     throw StudioError("Use glTF TRIANGLES primitives with POSITION attributes.")
                 }
-                let vertices = try array(pos, positions: true)
-                let ids = try part.indices.map { try array($0, positions: false) }
+                let vertices = try array(pos, .position)
+                let ids = try part.indices.map { try array($0, .index) }
+                let length = ids?.count ?? vertices.count
+                guard length % 3 == 0, result.count + length / 3 <= 1_000_000 else {
+                    throw StudioError("Expected complete triangles and at most one million primitives.")
+                }
+                let pbr: Material.PBR?
                 let material: Triangle.Material
                 if let k = part.material {
                     guard let materials, materials.indices.contains(k) else { throw StudioError("Missing glTF material.") }
                     material = try materials[k].baked()
+                    pbr = materials[k].pbrMetallicRoughness
                 } else {
-                    // Keep unassigned primitives identical to earlier bakes.
+                    pbr = nil
+                    // Keep unpainted primitives identical to earlier bakes.
                     material = Triangle.Material(V3(0.67,0.75,0.79))
                 }
-                try Self.append(vertices:vertices, ids:ids, matrix:matrix, reflected:reflected, material:material, to:&result)
+                let variation = try paint(part, pbr, vertices:vertices, ids:ids, reflected:reflected)
+                try Self.append(vertices:vertices, ids:ids, matrix:matrix, reflected:reflected,
+                                material:material, paint:variation, to:&result)
             }
         }
         for root in scenes[scene ?? 0].nodes { try visit(root, parent: matrix_identity_float4x4, parentReflected: false, depth: 0) }
@@ -172,11 +282,8 @@ struct GLTF: Decodable {
     }
 
     private static func append(vertices: Elements, ids: Elements?, matrix: simd_float4x4, reflected: Bool,
-                               material: Triangle.Material, to result: inout [Triangle]) throws {
+                               material: Triangle.Material, paint: MeshPaint?, to result: inout [Triangle]) throws {
         let length = ids?.count ?? vertices.count
-        guard length % 3 == 0, result.count + length / 3 <= 1_000_000 else {
-            throw StudioError("Expected complete triangles and at most one million primitives.")
-        }
         if result.isEmpty { result.reserveCapacity(length / 3) }
         // Borrow once per primitive instead of opening Data for each coordinate.
         try vertices.data.withUnsafeBytes { (points: UnsafeRawBufferPointer) in
@@ -195,7 +302,8 @@ struct GLTF: Decodable {
                 for k in Swift.stride(from: 0, to: length, by: 3) {
                     if k & 4095 == 0 { try Task.checkCancellation() }
                     let a = try point(k), b = try point(k+1), c = try point(k+2)
-                    result.append(reflected ? Triangle(a,c,b,material:material) : Triangle(a,b,c,material:material))
+                    let finish = paint.map { Triangle.Material.varying($0, UInt32(k)) } ?? material
+                    result.append(reflected ? Triangle(a,c,b,material:finish) : Triangle(a,b,c,material:finish))
                 }
             }
         }

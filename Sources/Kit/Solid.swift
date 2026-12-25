@@ -281,6 +281,18 @@ enum Solid {
             return (a,b,c,area,clip(min(a.x,b.x,c.x))...clip(max(a.x,b.x,c.x)),clip(min(a.y,b.y,c.y))...clip(max(a.y,b.y,c.y)))
         }
 
+        /// Reconstruct the actual point of entry in the same XY projection
+        /// used by crossings, keeping the original corner order for attributes.
+        func interior(_ t: Triangle, x: Int, y: Int) -> Surface {
+            guard case .varying = t.material else { return t.material.interior }
+            let a = point(t.a), b = point(t.b), c = point(t.c)
+            let area = edge(a,b,c.x,c.y)
+            guard area != 0 else { return t.material.interior }
+            let u = Double(x)+0.5, v = Double(y)+0.5
+            let weights = D(edge(b,c,u,v), edge(c,a,u,v), edge(a,b,u,v)) / area
+            return t.material.interior(weights:weights)
+        }
+
         /// Visit the column centres `t` covers, with the height of the crossing.
         /// A window restricts the columns without changing any crossing.
         func crossings(_ t: Triangle, xs: ClosedRange<Int>? = nil, ys: ClosedRange<Int>? = nil,
@@ -345,7 +357,7 @@ enum Solid {
                     let low = scan.clip(hits[j].z), high = scan.clip(hits[j+1].z)
                     budget -= high-low+1
                     guard budget >= 0 else { throw StudioError("Solid volume exceeds budget. Increase cell size.") }
-                    let material = source[hits[j].index].material.interior
+                    let material = scan.interior(source[hits[j].index], x:key%side, y:key/side)
                     for z in low...high {
                         let code = Grid.morton(key%side,key/side,z)
                         if cells[code] == nil {
