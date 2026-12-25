@@ -10,7 +10,8 @@ enum MeshPreview {
     /// Both the turntable and the saved thumbnail use the same face colours as the phone bake.
     static func render(_ scan: VoxelScan.Prepared, yaw: Float, pitch: Float = 0.6, width: Int, height: Int) -> [UInt8] {
         guard scan.mesh.triangleCount > 0 else { return [] }
-        return render(scan.mesh, yaw: yaw, pitch: pitch, width: width, height: height, faceColour: scan.colour(at:))
+        return render(scan.mesh, yaw: yaw, pitch: pitch, width: width, height: height,
+                      includePartialCoverage: scan.studio.mode != .object, faceColour: scan.colour(at:))
     }
 
     /// A palette-only mesh, without a prepared scan.
@@ -22,7 +23,8 @@ enum MeshPreview {
     }
 
     /// RGBA rows, top to bottom. `yaw` turns the mesh about its vertical axis, `pitch` is how far above level the viewer sits.
-    private static func render(_ mesh: ScanMesh, yaw: Float, pitch: Float, width: Int, height: Int, faceColour: (Int) -> SIMD3<UInt8>?) -> [UInt8] {
+    private static func render(_ mesh: ScanMesh, yaw: Float, pitch: Float, width: Int, height: Int,
+                               includePartialCoverage: Bool = false, faceColour: (Int) -> SIMD3<UInt8>?) -> [UInt8] {
         guard width > 0, height > 0, !Task.isCancelled, ScanGeometry.fault(in: mesh) == nil else { return [] }
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
         for pixel in 0..<(width * height) {
@@ -40,6 +42,9 @@ enum MeshPreview {
         let scale = Float(min(width, height)) * 0.47 / radius
         let light = simd_normalize(towards + up * 0.6 + right * 0.3)
         var depth = [Float](repeating: -.infinity, count: width * height)
+        // Noisy room anchors can leave subpixel gaps. Keep partial coverage
+        // separately so a foreground edge never displaces a centre sample.
+        var edgeDepth = [Float](repeating: -.infinity, count: includePartialCoverage ? width * height : 0)
         func screen(_ p: SIMD3<Float>) -> SIMD3<Float> {
             let local = p - centre
             return SIMD3(Float(width) / 2 + simd_dot(local, right) * scale, Float(height) / 2 - simd_dot(local, up) * scale, simd_dot(local, towards))
@@ -56,20 +61,36 @@ enum MeshPreview {
             guard abs(area) > 1e-6 else { continue }
             let shade = 0.55 + 0.45 * max(simd_dot(normal, light), 0)
             let colour = SIMD3<Float>(rgb) * shade
-            let x0 = max(0, Int(min(a.x, b.x, c.x).rounded(.down))), x1 = min(width - 1, Int(max(a.x, b.x, c.x).rounded(.up)))
-            let y0 = max(0, Int(min(a.y, b.y, c.y).rounded(.down))), y1 = min(height - 1, Int(max(a.y, b.y, c.y).rounded(.up)))
+            let x0 = max(0, Int(min(a.x, b.x, c.x).rounded(.down))), x1 = min(width, Int(max(a.x, b.x, c.x).rounded(.up))) - 1
+            let y0 = max(0, Int(min(a.y, b.y, c.y).rounded(.down))), y1 = min(height, Int(max(a.y, b.y, c.y).rounded(.up))) - 1
             guard x0 <= x1, y0 <= y1 else { continue }
+            // X and Y bounds above, plus the three edge normals, give the
+            // separating axes for a pixel square and the projected triangle.
+            func radius(_ p: SIMD3<Float>, _ q: SIMD3<Float>) -> Float {
+                0.5 * (abs(p.x - q.x) + abs(p.y - q.y)) / abs(area)
+            }
+            let r0 = radius(b,c), r1 = radius(c,a), r2 = radius(a,b)
             for y in y0...y1 {
                 for x in x0...x1 {
                     let px = Float(x) + 0.5, py = Float(y) + 0.5
                     let w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area
                     let w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) / area
                     let w2 = 1 - w0 - w1
-                    guard w0 >= 0, w1 >= 0, w2 >= 0 else { continue }
-                    let z = w0 * a.z + w1 * b.z + w2 * c.z
-                    guard z > depth[y * width + x] else { continue }
-                    depth[y * width + x] = z
-                    let at = (y * width + x) * 4
+                    let index = y * width + x
+                    if w0 >= 0, w1 >= 0, w2 >= 0 {
+                        let z = w0 * a.z + w1 * b.z + w2 * c.z
+                        guard z > depth[index] else { continue }
+                        depth[index] = z
+                    } else {
+                        guard includePartialCoverage, depth[index] == -.infinity,
+                              w0 > -r0, w1 > -r1, w2 > -r2 else { continue }
+                        // Interpolate on the face, never beyond its depth range.
+                        let u = max(0, w0), v = max(0, w1), w = max(0, w2)
+                        let z = (u * a.z + v * b.z + w * c.z) / (u + v + w)
+                        guard z > edgeDepth[index] else { continue }
+                        edgeDepth[index] = z
+                    }
+                    let at = index * 4
                     pixels[at] = UInt8(min(255, colour.x.rounded()))
                     pixels[at + 1] = UInt8(min(255, colour.y.rounded()))
                     pixels[at + 2] = UInt8(min(255, colour.z.rounded()))

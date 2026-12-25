@@ -250,6 +250,44 @@ final class CaptureStore {
         _ = try directoryID(folder)
     }
 
+    /// Load only the selected scan. Navigation holds the exact revision that
+    /// was displayed, even if Files later replaces a bundle at the same URL.
+    @concurrent static func reopen(_ scan: StoredScan, in folder: URL) async throws -> VoxelScan.Prepared {
+        try Task.checkCancellation()
+        try checkLocation(scan, in: folder)
+        guard scan.problem == nil, let reviewed = scan.revision else { throw CaptureError("Check the scan in Library.") }
+        let changed = CaptureError("This scan changed. Check it in Library.")
+        var failure: NSError?, result: Result<(Data, Data?, VoxelScan.Studio), Error>?
+        NSFileCoordinator().coordinate(readingItemAt: scan.url, options: .withoutChanges, error: &failure) { url in
+            result = Result {
+                guard url.path == scan.url.path, try inspect(url).revision == reviewed else { throw changed }
+                func read(_ name: String, limit: Int) throws -> Data {
+                    try Task.checkCancellation()
+                    let file = url.appendingPathComponent(name)
+                    let info = try FileManager.default.attributesOfItem(atPath: file.path)
+                    guard info[.type] as? FileAttributeType == .typeRegular,
+                          let size = (info[.size] as? NSNumber)?.intValue, (1...limit).contains(size) else { throw changed }
+                    let handle = try FileHandle(forReadingFrom: file)
+                    defer { try? handle.close() }
+                    guard let bytes = try handle.read(upToCount: size + 1), bytes.count == size,
+                          CaptureBundle.sha256(bytes) == reviewed.hashes[name] else { throw changed }
+                    return bytes
+                }
+                let meta = try read(CaptureBundle.manifestName, limit: 1 << 20)
+                let manifest = try JSONDecoder().decode(VoxelScan.Manifest.self, from: meta)
+                let scene = try read(VoxelScan.scenePath, limit: PaletteGLTF.maximumSceneBytes)
+                let classes = reviewed.hashes[VoxelScan.classesPath] == nil ? nil :
+                    try read(VoxelScan.classesPath, limit: manifest.studio.triangleCount)
+                guard try directoryID(url) == reviewed.directoryID else { throw changed }
+                return (scene, classes, manifest.studio)
+            }
+        }
+        if let failure { throw failure }
+        guard let result else { throw CaptureError("The scan is unavailable.") }
+        let (scene, classes, studio) = try result.get()
+        return try PaletteGLTF.restore(scene, classes: classes, studio: studio)
+    }
+
     /// Do not give the activity controller a mutable Documents URL.
     @concurrent static func prepareTransfer(_ scan: StoredScan, in folder: URL) async throws -> ScanTransfer {
         try checkLocation(scan, in: folder)

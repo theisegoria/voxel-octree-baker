@@ -15,9 +15,10 @@ struct ReviewScreen: View {
         object = nil
     }
 
-    init(object: VoxelScan.Prepared) {
+    init(object: VoxelScan.Prepared, saved: StoredScan? = nil) {
         session = nil
         self.object = object
+        _savedObject = State(initialValue: saved)
     }
 
     var body: some View {

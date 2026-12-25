@@ -1,6 +1,9 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "This scan cannot be reopened. Check its saved geometry and colours.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"This scan cannot be reopened. Check its saved geometry and colours."}},"ja":{"stringUnit":{"state":"translated","value":"このスキャンを再度開けません。保存済みの形状と色のデータを確認してください。"}}}},
+    "Could not open scan": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Could not open scan"}},"ja":{"stringUnit":{"state":"translated","value":"スキャンを開けませんでした"}}}},
+    "Opening scan…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Opening scan…"}},"ja":{"stringUnit":{"state":"translated","value":"スキャンを開いています…"}}}},
     "This iPhone is too hot to bake. Let it cool down and try again.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"This iPhone is too hot to bake. Let it cool down and try again."}},"ja":{"stringUnit":{"state":"translated","value":"iPhone が高温のためベイクできません。冷めてからやり直してください。"}}}},
     "This bake exceeds the phone’s work limit. Choose larger cells or capture a smaller area.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"This bake exceeds the phone’s work limit. Choose larger cells or capture a smaller area."}},"ja":{"stringUnit":{"state":"translated","value":"このベイクは iPhone の処理上限を超えています。セルサイズを大きくするか、撮影範囲を狭くしてください。"}}}},
     "The model exceeds 1,024 cells across. Choose a larger cell size.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"The model exceeds 1,024 cells across. Choose a larger cell size."}},"ja":{"stringUnit":{"state":"translated","value":"モデルの幅が 1,024 セルを超えています。セルサイズを大きくしてください。"}}}},

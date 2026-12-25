@@ -26,6 +26,34 @@ import simd
                                      options: .init(mode: .object, paletteLimit: limit))
     }
 
+    @Test func roomPreviewCoversOnlyIntersectingPixelsAndRespectsCentreSamples() throws {
+        // The middle sample misses both strips. The pixel itself touches both
+        // for a narrow seam, and neither when there is a real opening.
+        func centre(gap: Float, mode: VoxelScan.Mode = .room, rear: Bool = false) throws -> SIMD3<UInt8> {
+            var mesh = ScanMesh()
+            var colours = [SIMD3<UInt8>]()
+            func strip(_ left: Float, _ right: Float, _ z: Float, _ rgb: SIMD3<UInt8>) {
+                let i = UInt32(mesh.positions.count)
+                mesh.positions += [[left,-1,z], [right,-1,z], [right,1,z], [left,1,z]]
+                mesh.indices += [i,i+1,i+2,i,i+2,i+3]
+                colours += [rgb, rgb]
+            }
+            strip(-1, -gap/2, 0, [255,0,0])
+            strip(gap/2, 1, 0, [255,0,0])
+            if rear { strip(-1, 1, -0.1, [0,0,255]) }
+            let scan = try VoxelScan.prepare(mesh, colours: colours, options: .init(mode: mode))
+            let image = MeshPreview.render(scan, yaw: 0, pitch: 0, width: 65, height: 65)
+            try #require(image.count == 65 * 65 * 4)
+            let i = (32 * 65 + 32) * 4
+            return [image[i], image[i+1], image[i+2]]
+        }
+        #expect(try centre(gap: 0.01).x > 220)
+        #expect(try centre(gap: 0.01, mode: .area).x > 220)
+        #expect(try centre(gap: 0.01, mode: .object) == MeshPreview.background)
+        #expect(try centre(gap: 0.15) == MeshPreview.background)
+        #expect(try centre(gap: 0.01, rear: true).z > 220)
+    }
+
     @Test(arguments: [1, 2])
     func previewAndBakeKeepBothTriangleColours(paletteLimit: Int) async throws {
         let scan = try splitSquare(limit: paletteLimit)
@@ -61,6 +89,29 @@ import simd
             #expect(MeshPreview.render(invalid, yaw: 0, width: 16, height: 16).isEmpty)
             #expect(MeshPreview.render(invalid, yaw: .pi, width: 16, height: 16).isEmpty)
             await #expect(throws: PhoneBake.Failure.invalidMesh) { try await PhoneBake.make(invalid, millimetres: 10) }
+        }
+    }
+
+    @MainActor @Test func reopeningWithoutTheCameraKeepsBakesAndOriginalFiles() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for limit in [1, 2] {
+            let original = try splitSquare(limit: limit)
+            let saved = try CaptureStore.write(original, preview: nil, capabilities: ["photogrammetry"],
+                                              systemVersion: "test", into: folder)
+            let before = try VoxelScan.read(saved.url)
+            let store = CaptureStore(folder: folder)
+            await store.refresh()
+            let row = try #require(store.scans.first { $0.url.lastPathComponent == saved.url.lastPathComponent })
+            let restored = try await CaptureStore.reopen(row, in: folder)
+            #expect(restored == original)
+            for size in [5, 10] {
+                let initial = try await PhoneBake.make(original, millimetres: size)
+                let again = try await PhoneBake.make(restored, millimetres: size)
+                #expect(initial.withBytes { Data($0) } == again.withBytes { Data($0) })
+            }
+            #expect(try VoxelScan.read(saved.url) == before)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == limit)
         }
     }
 

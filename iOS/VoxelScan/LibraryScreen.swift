@@ -1,3 +1,4 @@
+import CompanionFormat
 import SwiftUI
 import UIKit
 
@@ -18,7 +19,7 @@ struct LibraryScreen: View {
                 }
                 ForEach(store.scans) { scan in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(scan.name)
+                        Text(scan.name).accessibilityIdentifier("library.scan")
                         if let problem = scan.problem {
                             Text(problem).font(.footnote).foregroundStyle(.red)
                         } else {
@@ -30,10 +31,18 @@ struct LibraryScreen: View {
                                 }
                             }
                             .font(.footnote).foregroundStyle(.secondary)
-                            ScanShareButton(scan: scan).font(.footnote)
+                            HStack(spacing: 24) {
+                                NavigationLink(value: scan) {
+                                    Label("Review", systemImage: "cube")
+                                }
+                                .accessibilityIdentifier("library.open")
+                                ScanShareButton(scan: scan)
+                            }
+                            .buttonStyle(.borderless)
+                            .controlSize(.regular)
+                            .padding(.vertical, 4)
                         }
                     }
-                    .accessibilityIdentifier("library.scan")
                     .swipeActions {
                         if scan.canDelete {
                             Button("Delete", systemImage: "trash", role: .destructive) { deleting = scan }
@@ -42,6 +51,11 @@ struct LibraryScreen: View {
                 }
             }
             .navigationTitle("Library")
+            .navigationDestination(for: StoredScan.self) { scan in
+                SavedScanReview(saved: scan)
+                    .navigationTitle(scan.name)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
             .toolbar {
                 Button("Done") { dismiss() }.accessibilityIdentifier("library.done")
             }
@@ -58,6 +72,36 @@ struct LibraryScreen: View {
             }
             .task(id: scenePhase) { if scenePhase == .active { await store.refresh() } }
             .refreshable { await store.refresh() }
+        }
+    }
+}
+
+private struct SavedScanReview: View {
+    let saved: StoredScan
+    @Environment(CaptureStore.self) private var store
+    @State private var scan: VoxelScan.Prepared?
+    @State private var problem: String?
+
+    var body: some View {
+        Group {
+            if let scan {
+                ReviewScreen(object: scan, saved: saved)
+            } else if let problem {
+                ContentUnavailableView("Could not open scan", systemImage: "exclamationmark.triangle",
+                                       description: Text(verbatim: problem))
+            } else {
+                ProgressView("Opening scan…")
+            }
+        }
+        .task(id: saved) {
+            guard scan == nil else { return }
+            do {
+                let loaded = try await CaptureStore.reopen(saved, in: store.folder)
+                try Task.checkCancellation()
+                scan = loaded
+            } catch {
+                if !Task.isCancelled { problem = error.localizedDescription }
+            }
         }
     }
 }

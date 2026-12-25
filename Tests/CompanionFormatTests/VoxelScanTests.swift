@@ -224,6 +224,8 @@ enum Fixture {
                                         options: .init(mode: .object))
         #expect(scan.faceColours == nil)
         #expect(scan.gltf == original.scene && scan.studio == original.manifest.studio)
+        let restored = try PaletteGLTF.restore(original.scene, classes: original.classes, studio: original.manifest.studio)
+        #expect(restored == scan)
         for face in scan.assignment.indices {
             #expect(scan.colour(at: face) == scan.palette[scan.assignment[face]])
         }
@@ -244,6 +246,50 @@ enum Fixture {
         #expect(scan.studio.colorErrorMean > 0)
         #expect(scan.faceColours == order.map { world.colours[$0] })
         #expect(scan.classes == Data(order.map { world.mesh.classes[$0] }))
+        let restored = try PaletteGLTF.restore(scan.gltf, classes: scan.classes, studio: scan.studio)
+        #expect(restored.mesh == scan.mesh && restored.studio == scan.studio)
+        #expect(restored.palette == scan.palette && restored.assignment == scan.assignment)
+        #expect(restored.faceColours == scan.faceColours && restored.classes == scan.classes)
+    }
+
+    @Test func savedPaletteRoundTripsEveryChannelAndMaterial() throws {
+        let mesh = DecimationTests.sheet(side: 16).mesh
+        let colours: [SIMD3<UInt8>] = (0..<256).map { i in
+            let c = UInt8(i)
+            return [c, 255-c, c &* 17]
+        }
+        let original = try VoxelScan.prepare(mesh, colours: colours + colours, options: .init(paletteLimit: 256))
+        try #require(original.palette.count == 256)
+        let restored = try PaletteGLTF.restore(original.gltf, classes: original.classes, studio: original.studio)
+        #expect(restored == original)
+    }
+
+    @Test func savedGeometryRejectsInvalidOffsetsCoordinatesClassesAndBounds() throws {
+        let scan = try VoxelScan.prepare(PaletteAndGeometryTests.cube(),
+            colours: (0..<12).map { [UInt8($0), 50, 100] }, options: .init(paletteLimit: 1))
+        let data = scan.gltf
+        let begin = try #require(data.range(of: Data("base64,".utf8))).upperBound
+        let end = data.endIndex - Data("\"}]}\n".utf8).count
+        let bytes = try #require(Data(base64Encoded: data[begin..<end]))
+        func replacing(_ offset: Int, with value: UInt32) -> Data {
+            var copy = bytes
+            withUnsafeBytes(of: value.littleEndian) { copy.replaceSubrange(offset..<(offset+4), with: $0) }
+            return data[..<begin] + copy.base64EncodedData() + data[end...]
+        }
+        let json = String(decoding: data, as: UTF8.self)
+        let stride = json.replacingOccurrences(of: "\"byteOffset\":0", with: "\"byteOffset\":4")
+        let huge = json.replacingOccurrences(of: "\"count\":36,", with: "\"count\":9223372036854775807,")
+        for damaged in [replacing(0, with: Float.nan.bitPattern),
+                        replacing(scan.mesh.positions.count * 12, with: .max),
+                        Data(stride.utf8), Data(huge.utf8), Data(data.dropLast())] {
+            #expect(throws: CaptureError.self) {
+                try PaletteGLTF.restore(damaged, classes: nil, studio: scan.studio)
+            }
+        }
+        #expect(throws: CaptureError.self) { try PaletteGLTF.restore(data, classes: Data([1]), studio: scan.studio) }
+        var wrong = scan.studio
+        wrong.boundsM.max[1] += 1
+        #expect(throws: CaptureError.self) { try PaletteGLTF.restore(data, classes: nil, studio: wrong) }
     }
 
     @Test func decimationRetainsTheOriginalSampleOfEachSurvivingFace() throws {

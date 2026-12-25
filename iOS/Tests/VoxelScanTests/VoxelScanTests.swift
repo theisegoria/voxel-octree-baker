@@ -190,6 +190,8 @@ import simd
         let reviewed = try #require(store.scans.first)
         #expect(reviewed.problem == nil && reviewed.triangleCount == mesh.triangleCount)
         #expect(!saved.hasFaceColours && !reviewed.hasFaceColours)
+        let restored = try await CaptureStore.reopen(reviewed, in: folder)
+        #expect(restored == prepared)
         let manifestURL = saved.url.appendingPathComponent(CaptureBundle.manifestName)
         var manifest = try JSONDecoder().decode(VoxelScan.Manifest.self, from: Data(contentsOf: manifestURL))
         manifest.studio.triangleCount -= 1
@@ -214,6 +216,8 @@ import simd
         await store.refresh()
         let reviewed = try #require(store.scans.first)
         #expect(reviewed.hasFaceColours && reviewed.problem == nil && reviewed.triangleCount == colours.count)
+        let reopened = try await CaptureStore.reopen(reviewed, in: folder)
+        #expect(reopened == prepared)
         let copy = try await CaptureStore.prepareTransfer(reviewed, in: folder)
         let staged = CaptureStore(folder: copy.url.deletingLastPathComponent())
         await staged.refresh()
@@ -225,6 +229,7 @@ import simd
         let tail = bytes.count - 32
         bytes[tail] = bytes[tail] == 65 ? 66 : 65
         try bytes.write(to: saved.url.appendingPathComponent(VoxelScan.scenePath))
+        await #expect(throws: (any Error).self) { try await CaptureStore.reopen(reviewed, in: folder) }
         await #expect(throws: (any Error).self) { try await CaptureStore.prepareTransfer(reviewed, in: folder) }
         await store.refresh()
         let damaged = try #require(store.scans.first)
@@ -253,6 +258,7 @@ import simd
         try fm.moveItem(at: replacement, to: url)
         let changed = try VoxelScan.read(url)
         #expect(changed.manifest.captureId != original.manifest.captureId)
+        await #expect(throws: (any Error).self) { try await CaptureStore.reopen(reviewed, in: folder) }
         await #expect(throws: (any Error).self) { try await CaptureStore.prepareTransfer(reviewed, in: folder) }
         await store.delete(reviewed)
         #expect(store.message != nil)

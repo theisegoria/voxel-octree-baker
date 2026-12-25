@@ -448,6 +448,12 @@ If the iPhone camera stops with an error after recording mesh triangles and at l
 Check the turntable for gaps or grey surfaces, then choose **Export** before leaving Review. **Send** shares the saved package.
 The camera session ends on failure. Recovery uses only frames still in memory, so closing the scan or quitting the app loses an unsaved room.
 
+To try another cell size after saving, open **Voxel Scan → Library → Review → Voxelise on iPhone**.
+Review checks the selected revision and reloads the saved surface with its original triangle colours.
+Changing the voxel size creates a new preview and leaves the capture intact. Use **Save to Files** to keep
+an octree. Surface filters and the count of triangles unseen by the camera are available only during the
+original session. Reopening supports the Voxel Scan v1 palette writer, including older palette-only scans.
+
 ```sh
 svo-bake import-scan Room.voxelscan --out Room.svoproject
 svo-bake bake Room.svoproject --partitioned --out Room.svo

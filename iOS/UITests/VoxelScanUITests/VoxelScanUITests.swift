@@ -117,10 +117,45 @@ final class VoxelScanUITests: XCTestCase {
         scrollTo(send, in: app)
         XCTAssertTrue(send.exists)
 
-        // The scan is in the library.
-        app.navigationBars.buttons.element(boundBy: 0).tap()
-        app.buttons["mode.library"].tap()
+        // Reopen without the old in-memory session, camera or keyframes.
+        app.terminate()
+        app.launchArguments = []
+        app.launch()
+        let library = app.buttons["mode.library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 20))
+        library.tap()
         XCTAssertTrue(app.descendants(matching: .any)["library.scan"].firstMatch.waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["library.empty"].exists)
+        let reopen = app.descendants(matching: .any)["library.open"].firstMatch
+        XCTAssertTrue(reopen.waitForExistence(timeout: 10))
+        let libraryShot = XCTAttachment(screenshot: app.screenshot())
+        libraryShot.name = "Saved room in Library"
+        libraryShot.lifetime = .keepAlways
+        add(libraryShot)
+        reopen.tap()
+        XCTAssertTrue(app.images["review.mesh"].waitForExistence(timeout: 30))
+        let reopenedShot = XCTAttachment(screenshot: app.screenshot())
+        reopenedShot.name = "Reopened room after relaunch"
+        reopenedShot.lifetime = .keepAlways
+        add(reopenedShot)
+        XCTAssertTrue(voxelise.waitForExistence(timeout: 10))
+        voxelise.tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 60))
+        XCTAssertEqual(value(of: "bake.count", in: app), first)
+        size.buttons["50"].tap()
+        let matches = expectation(for: NSPredicate(format: "exists == true AND value == %@", current ?? "missing"), evaluatedWith: count)
+        wait(for: [matches], timeout: 60)
+        XCTAssertTrue(preview.waitForExistence(timeout: 60))
+        // The sheet also exposes the underlying mode screen's toolbar.
+        // Pop the visible bake, leaving the saved scan open for sharing.
+        let back = app.navigationBars["Voxelise"].buttons["BackButton"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        back.tap()
+        XCTAssertTrue(app.images["review.mesh"].waitForExistence(timeout: 20))
+        let saved = app.descendants(matching: .any)["review.saved"].firstMatch
+        scrollTo(saved, in: app)
+        XCTAssertTrue(saved.exists)
+        XCTAssertFalse(export.exists)
+        XCTAssertTrue(send.waitForExistence(timeout: 10))
     }
 }
