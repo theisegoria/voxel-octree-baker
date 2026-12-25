@@ -121,26 +121,40 @@ struct ComparisonCamera {
 
     /// Pixels whose rays may cross the triangle, or nil if none can.
     func footprint(_ a: D3, _ b: D3, _ c: D3) -> (x: ClosedRange<Int>, y: ClosedRange<Int>)? {
-        var xs = [Double](), ys = [Double]()
+        let p = a - origin, q = b - origin, r = c - origin
+        func project(_ axis: D3) -> D3 {
+            D3(simd_dot(p,axis),simd_dot(q,axis),simd_dot(r,axis))
+        }
+        let xs, ys: D3
         if perspective {
-            let depths = [a,b,c].map { simd_dot($0 - origin,forward) }
-            if depths.allSatisfy({ $0 <= 0 }) { return nil }
-            if depths.contains(where:{ $0 <= 1e-6 }) { return (0...width-1, 0...width-1) }
-            for p in [a,b,c] {
-                let z = simd_dot(p - origin,forward)
-                xs.append((simd_dot(p - origin,right) / z / step + 1) * Double(width) / 2 - 0.5)
-                ys.append((simd_dot(p - origin,up) / z / step + 1) * Double(width) / 2 - 0.5)
+            let z = project(forward)
+            if simd_reduce_max(z) <= 0 { return nil }
+            let x = project(right), y = project(up)
+            if simd_reduce_min(z) <= 1e-6 {
+                // Projection is unbounded at the eye plane. Before falling back
+                // to all pixels, reject triangles wholly beyond one side plane.
+                // The signed plane distances are linear even behind the eye.
+                let extent = z * step
+                let scale = simd_reduce_max(simd_max(simd_abs(x),simd_max(simd_abs(y),simd_abs(extent))))
+                // Leave a larger margin than the ray test's barycentric tolerance.
+                let margin = max(1,scale) * 1e-7
+                func outside(_ u: D3) -> Bool {
+                    simd_reduce_min(u - extent) > margin || simd_reduce_max(u + extent) < -margin
+                }
+                if outside(x) || outside(y) { return nil }
+                return (0...width-1, 0...width-1)
             }
+            let half = Double(width) / 2
+            xs = (x / z / step + 1) * half - 0.5
+            ys = (y / z / step + 1) * half - 0.5
         } else {
-            for p in [a,b,c] {
-                xs.append(simd_dot(p - origin,right) / step - 0.5)
-                ys.append(simd_dot(p - origin,up) / step - 0.5)
-            }
+            xs = project(right) / step - 0.5
+            ys = project(up) / step - 0.5
         }
         // One pixel of margin; the exact ray test decides.
-        func bounds(_ projected: [Double]) -> ClosedRange<Int>? {
-            let low = max(0, floor(projected.min()!) - 1)
-            let high = min(Double(width - 1), ceil(projected.max()!) + 1)
+        func bounds(_ projected: D3) -> ClosedRange<Int>? {
+            let low = max(0, floor(simd_reduce_min(projected)) - 1)
+            let high = min(Double(width - 1), ceil(simd_reduce_max(projected)) + 1)
             guard low <= high else { return nil }
             return Int(low)...Int(high)
         }

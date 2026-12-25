@@ -216,6 +216,34 @@ These local measurements cover 17,693,550 reference cells. No updated cell was o
 
 The two S-11 checks used the same local geometry as the import measurements and are separate from the eight generated scenes. The small [editor sample](../Examples/Weave.gltf) has 18,432 triangles and three embedded materials. A 2 cm bake covered 634,904 reference cells and added 76 boundary cells.
 
+## Comparing interior camera views on 25 December 2026
+
+In a view from inside a mesh, triangles can cross the plane through the camera while lying entirely
+outside its field of view. The earlier comparison tested every pixel against each such triangle.
+The new comparison checks the four side planes first and keeps the full pixel search for uncertain
+cases. It also projects three vertices together without allocating arrays for each triangle.
+
+Each time below is the median of five separate Release CLI runs after one warmup on the same
+Apple silicon Mac running macOS 27.3. The baseline ran first. Times include process startup,
+glTF import, the CPU surface bake, all requested views and JSON output. All reports matched
+byte for byte, including depth errors and extra voxel hits. The exterior control barely changed.
+
+| Scene | Cell | Pixels per view | `--view` argument | `f21df4b` | Updated |
+|---|---:|---:|---|---:|---:|
+| Weave, interior | 8 cm | 256 × 256 | `persp:0,0,0,0,0,1,55` | 221.9 ms | 106.2 ms |
+| Weave, six axes and interior | 8 cm | 128 × 128 | `axes --view persp:0,0,0,0,0,1,55` | 214.4 ms | 170.2 ms |
+| Weave, exterior | 8 cm | 128 × 128 | `persp:6,4,6,0,0,0,65` | 67.9 ms | 67.8 ms |
+| Hollow, interior | 100 cm | 256 × 256 | `persp:32,10,32,32,10,33,65` | 158.3 ms | 122.7 ms |
+
+```sh
+svo-bake compare Examples/Weave.gltf --cell-cm 8 --width 256 --json --view persp:0,0,0,0,0,1,55
+svo-bake compare Examples/Hollow.terrain/scene.gltf --cell-cm 100 --width 256 --json --view persp:32,10,32,32,10,33,65
+```
+
+A separate [regression test](../Tests/KitTests/ViewComparisonTests.swift) checked every pixel of a
+17 × 17 view against 512 triangles at each of four fields of view. Across 591,872 ray tests, the
+projected bounds retained every hit found by the exhaustive search.
+
 ## Opening saved octrees on 24 December 2026
 
 On an Apple M5 with 24 GiB, macOS 27.3 and Swift 6.4.4, two optimised command-line readers opened the same five files in the same order. The baseline used `67c8c3e`. The second reader checked chunk ownership, used bitsets for coverage and called the existing portable CRC-32 routine. Each pair alternated which process ran first. After one discarded pair, the medians below cover eleven opens per reader. Timing starts immediately before `OctreeFile(contentsOf:)` and ends on return. It includes mapping, validation and any flattening. The file cache was warm.

@@ -72,6 +72,52 @@ private func viewRows(_ result: [String:Any]) throws -> [[String:Any]] {
     try #require(result["views"] as? [[String:Any]])
 }
 
+@Test func eyePlaneCrossingsOutsideTheFrustumDoNotScanEveryPixel() throws {
+    let camera = try ComparisonCamera(.perspective(eye:.zero,target:[0,0,1],fieldOfView:90),
+                                      side:64,gridOrigin:.zero,cell:1,width:512)
+    for side in [camera.right, -camera.right, camera.up, -camera.up] {
+        // One vertex is behind the eye and on the other side of the centre
+        // line. All three are still outside the same slanted frustum plane.
+        let a = side * -0.25 - camera.forward
+        let b = side * 0.5 + camera.forward * 0.25
+        let c = side * 1.5 + camera.forward + (camera.right + camera.up) * 0.125
+        #expect(camera.footprint(a,b,c) == nil)
+    }
+}
+
+@Test func perspectiveFootprintsKeepEveryExhaustiveTriangleHit() throws {
+    let width = 17
+    var seed = ViewSeed(state: 7357)
+    var hits = 0, rejected = 0, missing = 0
+    for fov in [1.0,35,90,170] {
+        let view = ComparisonView.perspective(eye:[2,3,4],target:[3,5,7],fieldOfView:fov)
+        let camera = try ComparisonCamera(view,side:64,gridOrigin:[-4,-5,-6],cell:0.25,width:width)
+        func point(_ depth: Double) -> SIMD3<Double> {
+            let u = seed.range(-3,3) * camera.step, v = seed.range(-3,3) * camera.step
+            return camera.origin + camera.forward * depth + camera.right * u + camera.up * v
+        }
+        for i in 0..<512 {
+            let a = point(i.isMultiple(of: 4) ? 0.1 : -1)
+            let b = point([0.0,1e-8,-0.5,0.5,1.5][i % 5])
+            let c = point(2)
+            let area = camera.footprint(a,b,c)
+            if area == nil { rejected += 1 }
+            for y in 0..<width {
+                for x in 0..<width {
+                    let ray = camera.ray(x,y)
+                    if ViewComparison.intersect(ray.origin,ray.direction,a,b-a,c-a) != nil {
+                        hits += 1
+                        if area?.x.contains(x) != true || area?.y.contains(y) != true { missing += 1 }
+                    }
+                }
+            }
+        }
+    }
+    #expect(hits > 10_000)
+    #expect(rejected > 100)
+    #expect(missing == 0)
+}
+
 @Test func viewsAlongAxesAndCamerasNeverMissTriangleSamples() throws {
     var rays = 0, matched = 0, extra = 0, missed = 0, scenes = 0, views = 0
     for index in 0..<36 {
