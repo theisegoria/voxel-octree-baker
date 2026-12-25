@@ -186,11 +186,20 @@ struct GLTF: Decodable {
             }
             return Elements(data: bytes[v.buffer], base: start + local, stride: stride, count: a.count, size: elementSize, scalarSize: scalarSize)
         }
+        // A node changes the position of each corner, not its vertex colour
+        // or texture coordinates. Mirrored placements swap B and C, so they
+        // need their own corner order. Keep this cache local to one import.
+        struct PaintKey: Hashable {
+            let mesh, primitive: Int
+            let reflected: Bool
+        }
+        var paints = [PaintKey: MeshPaint]()
         var cache = ImageCache()
         func paint(_ part: Primitive, _ pbr: Material.PBR?, vertices: Elements,
-                   ids: Elements?, reflected: Bool) throws -> MeshPaint? {
+                   ids: Elements?, key: PaintKey) throws -> MeshPaint? {
             let color = part.attributes["COLOR_0"]
             guard color != nil || pbr?.baseColorTexture != nil || pbr?.metallicRoughnessTexture != nil else { return nil }
+            if let stored = paints[key] { return stored }
             let length = ids?.count ?? vertices.count
             var indices = [Int]()
             indices.reserveCapacity(length)
@@ -202,7 +211,7 @@ struct GLTF: Decodable {
                     indices.append(j)
                 }
             }
-            if reflected {
+            if key.reflected {
                 for i in stride(from:0, to:length, by:3) { indices.swapAt(i+1,i+2) }
             }
             func attribute(_ index: Int, _ kind: Attribute) throws -> Elements {
@@ -228,10 +237,12 @@ struct GLTF: Decodable {
                 return MeshPaint.Map(texture:try texture(ref, buffers:bytes, cache:&cache), uv:uv)
             }
             let f = pbr?.baseColorFactor ?? [1,1,1,1]
-            return MeshPaint(base:V3(f[0],f[1],f[2]), colors:colors, albedo:try pbr?.baseColorTexture.map(map),
-                             finish:try pbr?.metallicRoughnessTexture.map(map),
-                             roughness:pbr?.roughnessFactor ?? (part.material == nil ? 184.0/255 : 1),
-                             metalness:pbr?.metallicFactor ?? (part.material == nil ? 0 : 1))
+            let paint = try MeshPaint(base:V3(f[0],f[1],f[2]), colors:colors, albedo:pbr?.baseColorTexture.map(map),
+                                      finish:pbr?.metallicRoughnessTexture.map(map),
+                                      roughness:pbr?.roughnessFactor ?? (part.material == nil ? 184.0/255 : 1),
+                                      metalness:pbr?.metallicFactor ?? (part.material == nil ? 0 : 1))
+            paints[key] = paint
+            return paint
         }
         var result = [Triangle]()
         var seen = Set<Int>()
@@ -266,7 +277,7 @@ struct GLTF: Decodable {
                 colours = Array(bytes[0][range])
             } else { colours = nil }
             var colourOffset = 0
-            for part in meshes[m].primitives {
+            for (ordinal, part) in meshes[m].primitives.enumerated() {
                 guard (part.mode ?? 4) == 4, let pos = part.attributes["POSITION"] else {
                     throw StudioError("Use glTF TRIANGLES primitives with POSITION attributes.")
                 }
@@ -292,7 +303,8 @@ struct GLTF: Decodable {
                           part.attributes["COLOR_0"] == nil, pbr?.baseColorTexture == nil,
                           pbr?.metallicRoughnessTexture == nil else { throw PaletteGLTF.FaceColours.invalid }
                 }
-                let variation = try paint(part, pbr, vertices:vertices, ids:ids, reflected:reflected)
+                let key = PaintKey(mesh:m, primitive:ordinal, reflected:reflected)
+                let variation = try paint(part, pbr, vertices:vertices, ids:ids, key:key)
                 try Self.append(vertices:vertices, ids:ids, matrix:matrix, reflected:reflected,
                                 material:material, paint:variation, colours:colours, colourOffset:colourOffset, to:&result)
                 colourOffset += length

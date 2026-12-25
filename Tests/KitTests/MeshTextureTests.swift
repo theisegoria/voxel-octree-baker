@@ -120,6 +120,28 @@ func paintTestRaster() throws -> MeshTexture.Raster {
         #expect(Octree.encode(grid) == partitioned)
         json["images"] = [["uri":"data:image/png;base64," + imageBytes]]
         #expect(try Octree.encode(Grid(read(json),size:1/64,limit:1024)) == Octree.encode(grid))
+
+        // Change both UV sets at corner B. A reflection swaps B with C,
+        // whether inherited from a parent or applied on the mesh node.
+        var repeated = json
+        bytes[40] = 255
+        bytes[42] = 0
+        repeated["buffers"] = [["uri":"data:application/octet-stream;base64," + bytes.base64EncodedString(),
+                                "byteLength":bytes.count]]
+        let nodes: [[String:Any]] = [["mesh":0],["mesh":0,"scale":[-1,1,1]],["scale":[-1,1,1],"children":[3,4]],
+                                     ["mesh":0],["mesh":0,"scale":[-1,1,1]]]
+        repeated["nodes"] = nodes
+        repeated["scenes"] = [["nodes":[0,1,2]]]
+        let copies = try read(repeated)
+        try #require(copies.count == 4)
+        let tables = try copies.map { face in
+            guard case .varying(let table, _) = face.material else { throw StudioError("Missing texture.") }
+            return table
+        }
+        #expect(tables[0] === tables[3] && tables[1] === tables[2])
+        #expect(tables[0].albedo?.uv[1] == SIMD2<Float>(1,1) && tables[1].albedo?.uv[1] == SIMD2<Float>(0,1))
+        #expect(tables[0].finish?.uv[1] == SIMD2<Float>(0,1) && tables[1].finish?.uv[1] == SIMD2<Float>(1,1))
+
         for invalid: [String:Any] in [
             ["uri":"unlinked.png"], ["uri":"data:image/jpeg;base64," + imageBytes],
             ["bufferView":3,"mimeType":"image/png"], ["uri":"data:image/png;base64,AAAA"]

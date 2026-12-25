@@ -90,6 +90,49 @@ import Testing
         #expect(Array(hit.bytes.prefix(3)) == rgb([0.0625,0.125,1.0/6]))
     }
 
+    @Test func repeatedPlacementsSharePaintByMeshPrimitiveAndWinding() throws {
+        let data = try scene(5121,3)
+        var json = try #require(JSONSerialization.jsonObject(with:data) as? [String:Any])
+        let plain: [String:Any] = ["attributes":["POSITION":0,"COLOR_0":1],"indices":2]
+        var coated = plain
+        coated["material"] = 0
+        let meshes = [["primitives":[plain,coated]], ["primitives":[coated,plain]]]
+        var nodes = [[String:Any]]()
+        for i in 0..<64 {
+            let mirrored = i % 2 == 1
+            nodes.append(["mesh":(i/2)%2,"translation":[2*i + (mirrored ? 1 : 0),0,0],
+                          "scale":[mirrored ? -1 : 1,1,1]])
+        }
+        json["scenes"] = [["nodes":Array(nodes.indices)]]
+        json["nodes"] = nodes
+        json["meshes"] = meshes
+        let faces = try GLTF.read(JSONSerialization.data(withJSONObject:json))
+        try #require(faces.count == 2 * nodes.count)
+        var tables = Set<ObjectIdentifier>()
+        for (index, face) in faces.enumerated() {
+            guard case .varying(let paint, let offset) = face.material else {
+                Issue.record("A repeated primitive lost its vertex colours.")
+                return
+            }
+            let node = index/2
+            tables.insert(ObjectIdentifier(paint))
+            #expect(offset == 0 && face.a.x == Float(2*node + node%2))
+            #expect(face.material.roughness == ((node/2)%2 == index%2 ? 184 : 51))
+            #expect(paint.colors[1] == (node%2 == 0 ? V3(0,1,0) : V3(0,0,1.0/3)))
+        }
+        #expect(tables.count == 2 * 2 * 2)
+
+        // Give every placement its own mesh. Neither its corner storage nor
+        // the later primitive's paint can then be shared with a previous one.
+        json["meshes"] = nodes.indices.map { meshes[($0/2)%2] }
+        for i in nodes.indices { nodes[i]["mesh"] = i }
+        json["nodes"] = nodes
+        let expanded = try GLTF.read(JSONSerialization.data(withJSONObject:json))
+        let reference = try Octree.encode(Grid(expanded,size:0.25,limit:1024))
+        #expect(try Octree.encode(Grid(faces,size:0.25,limit:1024)) == reference)
+        #expect(try PartitionedBake.data(faces,size:0.25).0 == reference)
+    }
+
     @Test func solidGradientSurvivesCutsAndFinishEdits() throws {
         let source = try scene(5121,4,cube:true,material:true)
         let faces = try GLTF.read(source)

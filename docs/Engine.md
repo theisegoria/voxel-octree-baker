@@ -27,6 +27,10 @@ in parent nodes. Two reflections cancel. This keeps the computed surface normals
 mirrored part. See [glTF 2.0 §3.7.4](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#instantiation).
 Rebake older scenes with mirrored parts to update their stored normals. Existing octree files keep their original data.
 
+For repeated parts, point multiple nodes at the same glTF mesh. Placements share the primitive's vertex colours and
+texture coordinates, with a separate corner order for mirrored copies. Each instance still uses its own transform
+and counts toward the one-million-triangle limit.
+
 ### Mesh materials
 
 The baker combines [glTF metallic-roughness materials](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#metallic-roughness-material) with per-vertex `COLOR_0` and embedded PNG or JPEG images. Supply images as base64 data URIs or buffer views with a media type. For older projects with external texture references, embed the images or remove those references before baking. Export images with straight alpha or without transparency so the baker can retain RGB at transparent texels. Each side can be up to 8,192 pixels. The decoder allows up to 16,777,216 pixels per image and 33,554,432 across referenced images.
