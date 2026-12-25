@@ -11,10 +11,10 @@ enum PhoneBake {
 
         var errorDescription: String? {
             switch self {
-            case .invalidMesh: "The model has no usable surface. Try capturing it again."
-            case .tooLarge: "The model exceeds 1,024 cells across. Choose a larger cell size."
-            case .tooDense: "This bake exceeds the phone’s work limit. Choose larger cells or capture a smaller area."
-            case .tooHot: "This iPhone is too hot to bake. Let it cool down and try again."
+            case .invalidMesh: String(localized:"The model has no usable surface. Try capturing it again.")
+            case .tooLarge: String(localized:"The model exceeds 1,024 cells across. Choose a larger cell size.")
+            case .tooDense: String(localized:"This bake exceeds the phone’s work limit. Choose larger cells or capture a smaller area.")
+            case .tooHot: String(localized:"This iPhone is too hot to bake. Let it cool down and try again.")
             }
         }
     }
@@ -48,12 +48,12 @@ enum PhoneBake {
                 try Task.checkCancellation()
                 if ProcessInfo.processInfo.thermalState == .critical { throw Failure.tooHot }
             }
-            guard scan.palette.indices.contains(scan.assignment[face]) else { throw Failure.invalidMesh }
+            guard let rgb = scan.colour(at: face) else { throw Failure.invalidMesh }
             let corners = mesh.corners(face)
             let a = point(corners.0), b = point(corners.1), c = point(corners.2)
             let n = simd_cross(b - a, c - a)
             guard simd_length_squared(n) >= 1e-16 else { continue }
-            let sample = attribute(scan.palette[scan.assignment[face]], normal: SIMD3<Float>(simd_normalize(n)))
+            let sample = attribute(rgb, normal: SIMD3<Float>(simd_normalize(n)))
             let lo = simd_max(Point.zero, (simd_min(a, simd_min(b, c)) - padding).rounded(.down))
             let hi = simd_min(Point(repeating: limit), (simd_max(a, simd_max(b, c)) + padding).rounded(.down))
             guard all(lo .<= hi) else { continue }

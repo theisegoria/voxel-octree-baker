@@ -200,7 +200,7 @@ final class ScanSession {
             if prepared == nil {
                 phase = .failed(error.localizedDescription)
             } else {
-                filterError = "The previous surfaces were kept. \(error.localizedDescription)"
+                filterError = String(localized:"The previous surfaces were kept. \(error.localizedDescription)")
             }
         }
     }
@@ -220,7 +220,8 @@ final class ScanSession {
         let result = await Task.detached(priority: .userInitiated) {
             Result {
                 let size = 512
-                let pixels = MeshPreview.render(scan.mesh, palette: scan.palette, assignment: scan.assignment, yaw: 0.6, width: size, height: size)
+                let pixels = MeshPreview.render(scan, yaw: 0.6, width: size, height: size)
+                guard !pixels.isEmpty else { throw PhoneBake.Failure.invalidMesh }
                 return try CaptureStore.write(scan, preview: Self.heic(rgba: pixels, width: size, height: size), capabilities: capabilities, systemVersion: system, into: folder)
             }
         }.value
@@ -229,7 +230,7 @@ final class ScanSession {
             store.record(stored)
             return stored
         case .failure(let error):
-            store.message = "The scan was not saved. \(error.localizedDescription)"
+            store.message = String(localized:"The scan was not saved. \(error.localizedDescription)")
             return nil
         }
     }
@@ -265,17 +266,17 @@ final class ScanSession {
 
 /// What ARKit calls each mesh class, for the class filter.
 enum MeshClassName {
-    static func name(_ value: UInt8) -> String {
+    static func name(_ value: UInt8, locale: Locale = .current) -> String {
         switch value {
-        case 0: "Unclassified"
-        case 1: "Walls"
-        case 2: "Floor"
-        case 3: "Ceiling"
-        case 4: "Tables"
-        case 5: "Seats"
-        case 6: "Windows"
-        case 7: "Doors"
-        default: "Class \(value)"
+        case 0: String(localized:"Unclassified",locale:locale)
+        case 1: String(localized:"Walls",locale:locale)
+        case 2: String(localized:"Floor",locale:locale)
+        case 3: String(localized:"Ceiling",locale:locale)
+        case 4: String(localized:"Tables",locale:locale)
+        case 5: String(localized:"Seats",locale:locale)
+        case 6: String(localized:"Windows",locale:locale)
+        case 7: String(localized:"Doors",locale:locale)
+        default: String(localized:"Class \(value)",locale:locale)
         }
     }
 }

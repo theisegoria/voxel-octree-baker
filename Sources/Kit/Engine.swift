@@ -19,6 +19,8 @@ public enum Engine {
       Demo outputs require a new path. Export can replace a separate baked file.
       svo-bake import-scan <room.voxelscan> [--cell-cm N] [--partitioned] [--solid] --out <new.svoproject>
       Keep the capture inside the project folder. Only closed scans can request solid fill.
+      svo-bake scan-gltf <room.voxelscan> --out <new.gltf>
+      Export a portable mesh with the original triangle colours as standard COLOR_0.
       svo-bake bake <folder.terrain> [--cell-cm 100] [--dig x,z,cm] --out ground.svo
       svo-bake recipe <folder.terrain> [--dig x,z,cm] --out ground.svoproject
       svo-bake compare <folder.terrain|ground.svoproject> [--dig x,z,cm] [--json]
@@ -515,6 +517,12 @@ public enum Engine {
             project.inputName = input.lastPathComponent
             project.input = bytes
             return project
+        }
+        if command == "scan-gltf" {
+            try validateFlags(after:2,values:["--out"],switches:[])
+            let out = try value("--out")
+            try exportScanGLTF(URL(fileURLWithPath:arguments[1]).absoluteURL,to:URL(fileURLWithPath:out).absoluteURL)
+            return out
         }
         if command == "import-scan" {
             try validateFlags(after:2,values:["--out","--cell-cm"],switches:["--solid","--partitioned","--shell-parity"])

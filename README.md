@@ -76,10 +76,13 @@ The native app and standalone Xcode CLI carry a precompiled coverage kernel. Try
 
 Choose **File → Import Capture…**, select [Block.voxelscan](Examples/Block.voxelscan), then save a new project beside the capture. The editor opens the embedded mesh. The [import guide](docs/Engine.md#import-a-voxel-scan) explains the manifest reference, suggested cell size and closed-solid option. The example uses generated geometry and six flat colours.
 
+New scans keep the sampled colour of each surviving triangle even if the palette has fewer entries. Voxel Scan uses those colours for Review, thumbnails and iPhone bakes. The Mac app and CLI use them when opening the scan. Use `scan-gltf` to give another editor a standard mesh with vertex colours. The exported file contains room geometry, so check it before sharing.
+
 ```sh
 mkdir -p build
 work=$(mktemp -d "$PWD/build/scan.XXXXXXXX")
 cp -R Examples/Block.voxelscan "$work/"
+swift run svo-bake scan-gltf "$work/Block.voxelscan" --out "$work/Block.gltf"
 swift run svo-bake import-scan "$work/Block.voxelscan" --cell-cm 2 --out "$work/Block.svoproject"
 swift run svo-bake compare "$work/Block.svoproject" --view axes --json
 swift run svo-bake bake "$work/Block.svoproject" --out "$work/Block.svo"

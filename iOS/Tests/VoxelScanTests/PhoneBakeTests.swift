@@ -1,4 +1,5 @@
 import CompanionFormat
+import CoreGraphics
 import Foundation
 import ImageIO
 import PhotosUI
@@ -15,6 +16,96 @@ import simd
     private func triangle(side: Float) throws -> VoxelScan.Prepared {
         let mesh = ScanMesh(positions: [.zero, SIMD3(side, 0, 0), SIMD3(0, side, 0)], indices: [0, 1, 2])
         return try VoxelScan.prepare(mesh, colours: [SIMD3(220, 70, 25)], options: .init(mode: .object))
+    }
+
+    /// Front-facing square, red below the diagonal and blue above it.
+    private func splitSquare(limit: Int = 1) throws -> VoxelScan.Prepared {
+        let mesh = ScanMesh(positions: [.zero, SIMD3(0.08, 0, 0), SIMD3(0.08, 0.08, 0), SIMD3(0, 0.08, 0)],
+                            indices: [0, 1, 2, 0, 2, 3])
+        return try VoxelScan.prepare(mesh, colours: [SIMD3(255, 0, 0), SIMD3(0, 0, 255)],
+                                     options: .init(mode: .object, paletteLimit: limit))
+    }
+
+    @Test(arguments: [1, 2])
+    func previewAndBakeKeepBothTriangleColours(paletteLimit: Int) async throws {
+        let scan = try splitSquare(limit: paletteLimit)
+        #expect(scan.palette.count == paletteLimit)
+        #expect((scan.faceColours != nil) == (paletteLimit == 1))
+        #expect((scan.studio.colorErrorMean > 0) == (paletteLimit == 1))
+        let pixels = MeshPreview.render(scan, yaw: 0, pitch: 0, width: 64, height: 64)
+        try #require(pixels.count == 64 * 64 * 4)
+        let file = try await PhoneBake.make(scan, millimetres: 10)
+        for (x, y, pixel, channel) in [(6, 2, 43, 0), (2, 6, 21, 2)] {
+            // The turntable shades the front face. The octree stores the unlit source bytes.
+            let offset = (pixel * 64 + pixel) * 4
+            #expect(pixels[offset + channel] > 220)
+            #expect(pixels[offset + 1] == 0 && pixels[offset + 2 - channel] == 0)
+            let leaf = try #require(file.leafIndex(x: x, y: y, z: 0))
+            let sample = try #require(file.attribute(at: leaf))
+            let rgb = SIMD3(sample.red, sample.green, sample.blue)
+            #expect(rgb[channel] == 255 && rgb[1] == 0 && rgb[2 - channel] == 0)
+            #expect(sample.roughness == 184 && sample.metalness == 0 && sample.emission == 0)
+            #expect(sample.normal.z > 0.99)
+        }
+    }
+
+    @Test func inconsistentFaceColoursNeverProducePartialImagesOrBakes() async throws {
+        let scan = try splitSquare()
+        var broken = Array(repeating: scan, count: 5)
+        broken[0].faceColours = [.zero]
+        broken[1].faceColours = [.zero, .zero, .zero]
+        broken[2].assignment = [0]
+        broken[3].assignment = [0, -1]
+        broken[4].assignment = [0, scan.palette.count]
+        for invalid in broken {
+            #expect(MeshPreview.render(invalid, yaw: 0, width: 16, height: 16).isEmpty)
+            #expect(MeshPreview.render(invalid, yaw: .pi, width: 16, height: 16).isEmpty)
+            await #expect(throws: PhoneBake.Failure.invalidMesh) { try await PhoneBake.make(invalid, millimetres: 10) }
+        }
+    }
+
+    @MainActor @Test func savedScanAndThumbnailKeepBothTriangleColours() async throws {
+        let scan = try splitSquare()
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = CaptureStore(folder: folder)
+        let saved = try #require(await ScanSession.export(scan, capabilities: ["photogrammetry"], to: store))
+        #expect(saved.hasFaceColours && saved.paletteSize == 1)
+        await store.refresh()
+        #expect(store.scans.first?.hasFaceColours == true && store.scans.first?.problem == nil)
+        let url = saved.url.appending(path: VoxelScan.previewPath)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            // Some simulators cannot encode HEIC. A missing image is only valid on those systems.
+            let pixels = MeshPreview.render(scan, yaw: 0.6, width: 512, height: 512)
+            try #require(pixels.count == 512 * 512 * 4)
+            #expect(ScanSession.heic(rgba: pixels, width: 512, height: 512) == nil)
+            return
+        }
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        #expect(image.width == 512 && image.height == 512)
+        // Decode the actual saved image, allowing for shading, chroma subsampling and compression.
+        var pixels = [UInt8](repeating: 0, count: 32 * 32 * 4)
+        try pixels.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+            let format = CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            let context = try #require(CGContext(data: buffer.baseAddress, width: 32, height: 32, bitsPerComponent: 8,
+                                               bytesPerRow: 32 * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let offsets = stride(from: 0, to: pixels.count, by: 4)
+        #expect(offsets.contains { pixels[$0] > 150 && pixels[$0 + 2] < 75 })
+        #expect(offsets.contains { pixels[$0 + 2] > 150 && pixels[$0] < 75 })
+    }
+
+    @MainActor @Test func exportRejectsAnIncompleteFaceTableBeforeWriting() async throws {
+        var scan = try splitSquare()
+        scan.faceColours = []
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = CaptureStore(folder: folder)
+        let saved = await ScanSession.export(scan, capabilities: ["photogrammetry"], to: store)
+        #expect(saved == nil && store.scans.isEmpty && store.message != nil)
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
     }
 
     @Test func smallTriangleCoversOnlyItsSurface() async throws {

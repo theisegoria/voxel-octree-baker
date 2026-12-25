@@ -73,6 +73,18 @@ public enum VoxelScan {
         public var assignment: [Int]
         /// Triangles no keyframe saw.
         public var unseen: Int
+        /// Sampled sRGB bytes in scene order, omitted when the palette is exact.
+        public var faceColours: [SIMD3<UInt8>]? = nil
+
+        public func colour(at face: Int) -> SIMD3<UInt8>? {
+            guard assignment.count == mesh.triangleCount, assignment.indices.contains(face),
+                  palette.indices.contains(assignment[face]) else { return nil }
+            if let faceColours {
+                guard faceColours.count == assignment.count else { return nil }
+                return faceColours[face]
+            }
+            return palette[assignment[face]]
+        }
     }
 
     /// Section 4.2 steps 1 to 6 on a world-space mesh and the keyframes that saw it.
@@ -101,7 +113,17 @@ public enum VoxelScan {
             colourTable.append(palette.colours[entry])
         }
         let assignment = fitted.assignment.map { renumber[$0] }
-        let scene = try PaletteGLTF.write(fitted.mesh, palette: colourTable, assignment: assignment)
+        // Keep the sample of each surviving face even when a corner moved during
+        // decimation. Compare only surviving colours, before grouping by material.
+        let retained: [SIMD3<UInt8>]
+        if let alive = fitted.survivingFaces {
+            retained = colours.indices.compactMap { alive[$0] ? colours[$0] : nil }
+        } else {
+            retained = colours
+        }
+        let differs = assignment.indices.contains { retained[$0] != colourTable[assignment[$0]] }
+        let scene = try PaletteGLTF.write(fitted.mesh, palette: colourTable, assignment: assignment,
+                                          faceColours: differs ? retained : nil)
         var ordered = ScanMesh(positions: fitted.mesh.positions)
         ordered.indices.reserveCapacity(fitted.mesh.indices.count)
         for triangle in scene.order {
@@ -120,7 +142,8 @@ public enum VoxelScan {
                             droppedClasses: options.droppedClasses.map(Int.init).sorted(),
                             closed: ScanGeometry.isClosed(ScanGeometry.welded(ordered)))
         return Prepared(gltf: scene.gltf, classes: ordered.classes.isEmpty ? nil : Data(ordered.classes), studio: studio,
-                        palette: colourTable, mesh: ordered, assignment: scene.order.map { assignment[$0] }, unseen: unseen)
+                        palette: colourTable, mesh: ordered, assignment: scene.order.map { assignment[$0] }, unseen: unseen,
+                        faceColours: differs ? scene.order.map { retained[$0] } : nil)
     }
 
     /// Writes a new bundle. An existing bundle of the same name is never replaced.

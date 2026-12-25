@@ -111,6 +111,7 @@ import simd
         #expect(session.phase == .review)
         let scan = try #require(session.prepared)
         #expect(scan.unseen == 0 && Set(scan.palette) == Self.roomColours)
+        #expect(scan.gltf.count < 256 * 1024 && scan.faceColours == nil)
         #expect(scan.studio.triangleCount == session.triangleCount && scan.studio.suggestedCellCm == 2 && scan.studio.mode == .room)
         #expect(scan.studio.colorErrorMean == 0)
         #expect(session.classCounts.keys.sorted() == [1, 2, 3, 4])
@@ -142,6 +143,9 @@ import simd
             #expect(protection == .complete || protection == nil)
         }
         #expect(store.scans.count == 1 && store.scans[0].problem == nil && store.scans[0].triangleCount == scan.studio.triangleCount)
+        #expect(store.scans.first?.hasFaceColours == false)
+        await store.refresh()
+        #expect(store.scans.first?.hasFaceColours == false && store.scans.first?.problem == nil)
 
         let sceneURL = url.appendingPathComponent("scene.gltf")
         var bytes = try Data(contentsOf: sceneURL)
@@ -162,23 +166,30 @@ import simd
         #expect(store.scans.isEmpty)
     }
 
-    @Test func largerPaletteSceneChecksCountsBeyondTheMetadataPrefix() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let store = CaptureStore(folder: folder)
+    /// Enough unshared positions to push the inline buffer past the library's 256 KiB window.
+    private static func largeMesh() -> ScanMesh {
         var mesh = ScanMesh()
-        for triangle in 0..<5000 {
+        for triangle in 0..<4200 {
             let x = Float(triangle % 100), z = Float(triangle / 100)
             let base = UInt32(mesh.positions.count)
             mesh.positions += [SIMD3(x, 0, z), SIMD3(x + 1, 0, z), SIMD3(x, 0, z + 1)]
             mesh.indices += [base, base + 1, base + 2]
         }
+        return mesh
+    }
+
+    @Test func largerPaletteSceneChecksCountsBeyondTheMetadataPrefix() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = CaptureStore(folder: folder)
+        let mesh = Self.largeMesh()
         let prepared = try VoxelScan.prepare(mesh, colours: Array(repeating: SIMD3(20, 30, 40), count: mesh.triangleCount))
         #expect(prepared.gltf.count > 256 * 1024)
         let saved = try CaptureStore.write(prepared, preview: nil, capabilities: [], systemVersion: "test", into: folder)
         await store.refresh()
         let reviewed = try #require(store.scans.first)
         #expect(reviewed.problem == nil && reviewed.triangleCount == mesh.triangleCount)
+        #expect(!saved.hasFaceColours && !reviewed.hasFaceColours)
         let manifestURL = saved.url.appendingPathComponent(CaptureBundle.manifestName)
         var manifest = try JSONDecoder().decode(VoxelScan.Manifest.self, from: Data(contentsOf: manifestURL))
         manifest.studio.triangleCount -= 1
@@ -187,6 +198,40 @@ import simd
         let changed = try #require(store.scans.first)
         #expect(changed.problem != nil && changed.canDelete)
         await #expect(throws: (any Error).self) { try await CaptureStore.prepareTransfer(changed, in: folder) }
+    }
+
+    @Test func largeScanKeepsFaceColoursThroughRefreshAndPrivateSharing() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = CaptureStore(folder: folder)
+        let mesh = Self.largeMesh()
+        let colours: [SIMD3<UInt8>] = (0..<mesh.triangleCount).map { $0.isMultiple(of: 2) ? [220, 30, 5] : [4, 90, 210] }
+        let prepared = try VoxelScan.prepare(mesh, colours: colours, options: .init(paletteLimit: 1))
+        try #require(prepared.gltf.count > 256 * 1024 + 32)
+        #expect(prepared.studio.colorErrorMean > 0 && prepared.faceColours == colours)
+        let saved = try CaptureStore.write(prepared, preview: nil, capabilities: [], systemVersion: "test", into: folder)
+        #expect(saved.hasFaceColours && saved.paletteSize == 1)
+        await store.refresh()
+        let reviewed = try #require(store.scans.first)
+        #expect(reviewed.hasFaceColours && reviewed.problem == nil && reviewed.triangleCount == colours.count)
+        let copy = try await CaptureStore.prepareTransfer(reviewed, in: folder)
+        let staged = CaptureStore(folder: copy.url.deletingLastPathComponent())
+        await staged.refresh()
+        let shared = try #require(staged.scans.first)
+        #expect(shared.hasFaceColours && shared.problem == nil && shared.paletteSize == 1)
+
+        // Change a colour byte beyond the inspected prefix without breaking the JSON or base64.
+        var bytes = prepared.gltf
+        let tail = bytes.count - 32
+        bytes[tail] = bytes[tail] == 65 ? 66 : 65
+        try bytes.write(to: saved.url.appendingPathComponent(VoxelScan.scenePath))
+        await #expect(throws: (any Error).self) { try await CaptureStore.prepareTransfer(reviewed, in: folder) }
+        await store.refresh()
+        let damaged = try #require(store.scans.first)
+        #expect(damaged.problem == "scene.gltf does not match its SHA-256 in the manifest.")
+        #expect(!damaged.hasFaceColours && damaged.canDelete)
+        await #expect(throws: (any Error).self) { try await CaptureStore.prepareTransfer(damaged, in: folder) }
+        #expect(try VoxelScan.read(copy.url).scene == prepared.gltf)
     }
 
     @Test func replacementCannotBeSentOrDeletedFromThePreviousReview() async throws {
@@ -348,6 +393,6 @@ import simd
     }
 
     @Test func classNamesFollowARKit() {
-        #expect((0...8).map { MeshClassName.name(UInt8($0)) } == ["Unclassified", "Walls", "Floor", "Ceiling", "Tables", "Seats", "Windows", "Doors", "Class 8"])
+        #expect((0...8).map { MeshClassName.name(UInt8($0),locale:Locale(identifier:"en")) } == ["Unclassified", "Walls", "Floor", "Ceiling", "Tables", "Seats", "Windows", "Doors", "Class 8"])
     }
 }

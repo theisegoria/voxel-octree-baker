@@ -87,3 +87,8 @@ capture remain open. Synthetic placement and occlusion do not establish any of t
 ## Session records
 
 None yet.
+
+
+## Original triangle colours
+
+On a LiDAR iPhone, capture a room with more than 256 sampled colours. Check a surface with several strong colour boundaries. Compare Review, the saved thumbnail and a phone bake before and after class filtering. Reopen Library, send the capture to a Mac and compare a baked sample at the same cell size. Check the portable glTF in a separate editor. Repeat with an older palette-only scan. Record iPhone model, OS build and any differences. These camera and physical-device checks remain unverified.

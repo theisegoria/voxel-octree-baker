@@ -444,6 +444,16 @@ svo-bake compare Room.svoproject --partitioned --view axes --json
 
 The importer checks the bundle type and version, payload sizes and SHA-256 digests, mesh metadata and the glTF surface. The project embeds the exact bytes of `scene.gltf`. Its `suite.references` entry has kind `capture`, role `scan`, a relative bundle path and the SHA-256 of the original `manifest.json`. The pin checks the manifest on subsequent opens. Reimport to verify every payload again. The mesh stays available if the capture moves. A project can contain private room geometry, so review it before sharing.
 
+### Original scan colours
+
+A new scan compares each retained triangle’s sampled RGB with its palette entry after surface filtering and mesh simplification. If all samples match, the writer keeps the original palette-only layout. Otherwise Review shows the original colours and identifies the swatches and colour error as fallback information. A merged surface keeps the sample of its surviving face. The bundle contains no source photographs. It cannot restore missing observations, texture detail inside a triangle or colours discarded by a previous version.
+
+For other editors, run `svo-bake scan-gltf Room.voxelscan --out Room.gltf`. Choose a new path outside the bundle. The command verifies the capture and writes one unindexed triangle mesh. Each corner has a Float32 position and linear RGB `COLOR_0` with a neutral white material, roughness 0.72 and metalness 0. This preserves colour boundaries between adjacent faces. The export omits class labels, camera transforms, device details and capture notes. It still contains the scanned geometry and colours. Keep the original capture for provenance and class information.
+
+The on-disk capture stays at version 1. Older readers continue to see a standard palette scene. When needed, the sole glTF mesh carries `extras.voxelScanFaceColours` with integer `version` 1, `bufferView` and `count`. The referenced view is the final contiguous region of the single embedded buffer. Each triangle contributes three RGB8 bytes in primitive order, matching the order of `classes.u8`. The payload costs three bytes per triangle before base64 encoding, with no extra files. A recognised but invalid table stops import. The table replaces the palette RGB and retains the material finish. The writer does not combine the table with vertex or texture tints. See the [glTF specification on application data](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#reference-extras).
+
+### Scan grid
+
 Default cell size follows `suggestedCellCm`. Pass `--cell-cm` to choose 0.5–100 cm or `--partitioned` for a larger bake. Import starts as a surface. Add `--solid` only for a closed capture. The importer checks the actual solid bake before publishing. A failed import leaves no project and never replaces an existing file.
 
 The synthetic room replay imported at 2 cm, baked 165,645 occupied cells into 1,797,560 bytes and matched 6,333 triangle samples without a miss at 128 × 128. The six-colour [block fixture](../Examples/Block.voxelscan) is closed and supports both modes. The tests cover altered files, invalid sizes, directory links, a moved capture and a second import to an occupied destination. A real LiDAR room remains unverified.

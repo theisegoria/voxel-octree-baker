@@ -213,6 +213,105 @@ enum Fixture {
     }
 }
 
+@Suite struct ScanFaceColourTests {
+    @Test func exactPaletteStillWritesTheOriginalBlockScene() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Examples/Block.voxelscan").standardizedFileURL
+        let original = try VoxelScan.read(url)
+        let sides: [SIMD3<UInt8>] = [[120, 71, 25], [240, 156, 42], [33, 44, 83],
+                                    [211, 233, 246], [29, 126, 155], [44, 182, 189]]
+        let scan = try VoxelScan.prepare(PaletteAndGeometryTests.cube(), colours: sides.flatMap { [$0, $0] },
+                                        options: .init(mode: .object))
+        #expect(scan.faceColours == nil)
+        #expect(scan.gltf == original.scene && scan.studio == original.manifest.studio)
+        for face in scan.assignment.indices {
+            #expect(scan.colour(at: face) == scan.palette[scan.assignment[face]])
+        }
+    }
+
+    @Test func roomSamplesFollowClassFilteringAndPaletteGrouping() throws {
+        let ceiling = SyntheticRoom.Class.ceiling.rawValue
+        let world = Fixture.world
+        let scan = try VoxelScan.prepare(world.mesh, views: Fixture.room.views,
+                                        options: .init(paletteLimit: 2, droppedClasses: [ceiling]))
+        let kept = world.mesh.classes.indices.filter { world.mesh.classes[$0] != ceiling }
+        let palette = ScanPalette.quantize(kept.map { world.colours[$0] }, limit: 2)
+        let order = palette.colours.indices.flatMap { entry in
+            kept.indices.filter { palette.assignment[$0] == entry }.map { kept[$0] }
+        }
+        #expect(order != kept && scan.palette == palette.colours)
+        #expect(scan.studio.colorErrorMean == palette.errorMean && scan.studio.colorError95 == palette.error95)
+        #expect(scan.studio.colorErrorMean > 0)
+        #expect(scan.faceColours == order.map { world.colours[$0] })
+        #expect(scan.classes == Data(order.map { world.mesh.classes[$0] }))
+    }
+
+    @Test func decimationRetainsTheOriginalSampleOfEachSurvivingFace() throws {
+        var sheet = DecimationTests.sheet(side: 10)
+        // Give each of the 200 faces its own marker, independent of its palette group.
+        sheet.mesh.classes = sheet.assignment.indices.map { UInt8($0) }
+        let colours = sheet.mesh.classes.map { id -> SIMD3<UInt8> in
+            let hi = id / 10, lo = id % 10
+            return sheet.assignment[Int(id)] == 0 ? [230, hi, lo] : [hi, lo, 230]
+        }
+        let options = VoxelScan.Options(mode: .area, paletteLimit: 2, triangleLimit: 160)
+        let scan = try VoxelScan.prepare(sheet.mesh, colours: colours, options: options)
+        #expect(scan.studio.decimatedFrom == 200 && scan.mesh.triangleCount <= 160)
+        #expect(scan.studio.paletteSize == 2 && scan.assignment == scan.assignment.sorted())
+        let expected = scan.mesh.classes.map { colours[Int($0)] }
+        #expect(scan.faceColours == expected && scan.classes == Data(scan.mesh.classes))
+        #expect(try VoxelScan.prepare(sheet.mesh, colours: colours, options: options) == scan)
+    }
+
+    @Test func aChangedSampleOnlyOnADiscardedFaceNeedsNoPayload() throws {
+        var mesh = DecimationTests.sheet(side: 10).mesh
+        mesh.classes = (0..<mesh.triangleCount).map { UInt8($0) }
+        var colours = Array(repeating: SIMD3<UInt8>(repeating: 150), count: mesh.triangleCount)
+        let options = VoxelScan.Options(paletteLimit: 1, triangleLimit: 160)
+        let baseline = try VoxelScan.prepare(mesh, colours: colours, options: options)
+        let removed = try #require(mesh.classes.first { !baseline.mesh.classes.contains($0) })
+        colours[Int(removed)].x += 1
+        let scan = try VoxelScan.prepare(mesh, colours: colours, options: options)
+        #expect(scan.studio.colorErrorMean > 0 && scan.palette == baseline.palette)
+        #expect(scan.faceColours == nil && scan.gltf == baseline.gltf)
+    }
+
+    @Test func moreThan256SamplesSurviveBundleAndMacImport() throws {
+        let mesh = DecimationTests.sheet(side: 12).mesh
+        let colours = (0..<mesh.triangleCount).map { SIMD3<UInt8>(UInt8(truncatingIfNeeded: $0), UInt8($0 >> 8), 121) }
+        let scan = try VoxelScan.prepare(mesh, colours: colours)
+        let exact = try #require(scan.faceColours)
+        #expect(scan.studio.paletteSize <= 256 && Set(exact).count == 288)
+        let folder = try Fixture.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("Samples.voxelscan")
+        let manifest = try Fixture.write(scan, to: url)
+        #expect(manifest.formatVersion == 1 && manifest.files.map(\.role) == ["scene", "classification", "image"])
+        let capture = try VoxelScan.read(url)
+        let faces = try GLTF.read(capture.scene)
+        try #require(faces.count == exact.count)
+        for i in faces.indices {
+            #expect(scan.colour(at: i) == exact[i])
+            for c in 0..<3 { #expect(Fixture.byte(faces[i].color[c]) == Int(exact[i][c])) }
+        }
+    }
+
+    @Test func invalidFaceOrPaletteMetadataNeverIndexesOutsideTheScan() throws {
+        let mesh = DecimationTests.sheet(side: 1).mesh
+        var scan = try VoxelScan.prepare(mesh, colours: [[1, 2, 3], [254, 253, 252]], options: .init(paletteLimit: 1))
+        #expect(scan.colour(at: -1) == nil && scan.colour(at: 2) == nil)
+        #expect(scan.colour(at: 0) == SIMD3<UInt8>(1, 2, 3))
+        scan.assignment[0] = 1
+        #expect(scan.colour(at: 0) == nil)
+        scan.assignment[0] = 0
+        scan.faceColours?.removeLast()
+        #expect(scan.colour(at: 0) == nil)
+        scan.faceColours = nil
+        scan.assignment.removeLast()
+        #expect(scan.colour(at: 0) == nil)
+    }
+}
+
 @Suite struct BundleValidationTests {
     @Test func aWrittenBundleReadsBack() throws {
         let scan = try Fixture.prepared.get()

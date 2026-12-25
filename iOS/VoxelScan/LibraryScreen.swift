@@ -22,8 +22,14 @@ struct LibraryScreen: View {
                         if let problem = scan.problem {
                             Text(problem).font(.footnote).foregroundStyle(.red)
                         } else {
-                            Text("\(scan.triangleCount.formatted()) triangles · \(scan.paletteSize) colours · \(scan.suggestedCellCm) cm cells")
-                                .font(.footnote).foregroundStyle(.secondary)
+                            Group {
+                                if scan.hasFaceColours {
+                                    Text("\(scan.triangleCount.formatted()) triangles · Original face colours · \(scan.suggestedCellCm) cm cells")
+                                } else {
+                                    Text("\(scan.triangleCount.formatted()) triangles · \(scan.paletteSize) colours · \(scan.suggestedCellCm) cm cells")
+                                }
+                            }
+                            .font(.footnote).foregroundStyle(.secondary)
                             ScanShareButton(scan: scan).font(.footnote)
                         }
                     }

@@ -7,15 +7,30 @@ import simd
 enum MeshPreview {
     static let background = SIMD3<UInt8>(28, 30, 36)
 
-    /// RGBA rows, top to bottom. `yaw` turns the mesh about its vertical axis, `pitch` is how far above level the viewer sits.
+    /// Both the turntable and the saved thumbnail use the same face colours as the phone bake.
+    static func render(_ scan: VoxelScan.Prepared, yaw: Float, pitch: Float = 0.6, width: Int, height: Int) -> [UInt8] {
+        guard scan.mesh.triangleCount > 0 else { return [] }
+        return render(scan.mesh, yaw: yaw, pitch: pitch, width: width, height: height, faceColour: scan.colour(at:))
+    }
+
+    /// A palette-only mesh, without a prepared scan.
     static func render(_ mesh: ScanMesh, palette: [SIMD3<UInt8>], assignment: [Int], yaw: Float, pitch: Float = 0.6, width: Int, height: Int) -> [UInt8] {
+        guard assignment.count == mesh.triangleCount else { return [] }
+        return render(mesh, yaw: yaw, pitch: pitch, width: width, height: height) { face in
+            palette.indices.contains(assignment[face]) ? palette[assignment[face]] : nil
+        }
+    }
+
+    /// RGBA rows, top to bottom. `yaw` turns the mesh about its vertical axis, `pitch` is how far above level the viewer sits.
+    private static func render(_ mesh: ScanMesh, yaw: Float, pitch: Float, width: Int, height: Int, faceColour: (Int) -> SIMD3<UInt8>?) -> [UInt8] {
+        guard width > 0, height > 0, !Task.isCancelled, ScanGeometry.fault(in: mesh) == nil else { return [] }
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
         for pixel in 0..<(width * height) {
             pixels[pixel * 4] = background.x
             pixels[pixel * 4 + 1] = background.y
             pixels[pixel * 4 + 2] = background.z
         }
-        guard width > 0, height > 0, let bounds = mesh.bounds, assignment.count == mesh.triangleCount else { return pixels }
+        guard let bounds = mesh.bounds else { return pixels }
         let centre = (bounds.minimum + bounds.maximum) / 2
         let radius = max(simd_length(bounds.maximum - bounds.minimum) / 2, 1e-4)
         // View axes: right, up and towards the viewer.
@@ -31,14 +46,16 @@ enum MeshPreview {
         }
         for triangle in 0..<mesh.triangleCount {
             if triangle.isMultiple(of: 1024) && Task.isCancelled { return [] }
+            // Reject inconsistent colours even on a back face instead of saving a partial image.
+            guard let rgb = faceColour(triangle) else { return [] }
             let normal = mesh.normal(triangle)
-            guard simd_dot(normal, towards) > 0.02, palette.indices.contains(assignment[triangle]) else { continue }
+            guard simd_dot(normal, towards) > 0.02 else { continue }
             let corners = mesh.corners(triangle)
             let a = screen(corners.0), b = screen(corners.1), c = screen(corners.2)
             let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
             guard abs(area) > 1e-6 else { continue }
             let shade = 0.55 + 0.45 * max(simd_dot(normal, light), 0)
-            let colour = SIMD3<Float>(palette[assignment[triangle]]) * shade
+            let colour = SIMD3<Float>(rgb) * shade
             let x0 = max(0, Int(min(a.x, b.x, c.x).rounded(.down))), x1 = min(width - 1, Int(max(a.x, b.x, c.x).rounded(.up)))
             let y0 = max(0, Int(min(a.y, b.y, c.y).rounded(.down))), y1 = min(height - 1, Int(max(a.y, b.y, c.y).rounded(.up)))
             guard x0 <= x1, y0 <= y1 else { continue }

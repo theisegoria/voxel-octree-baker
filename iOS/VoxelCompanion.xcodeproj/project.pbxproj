@@ -41,6 +41,7 @@
 		ACD0B8D174DF22994AA28079 /* LiveCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 835B325FCF2018E7762BBDFD /* LiveCameraView.swift */; };
 		AD6F8F074A46FA4CFD411FF8 /* Fixtures in Resources */ = {isa = PBXBuildFile; fileRef = 8BE6044632436BE19E044281 /* Fixtures */; };
 		C41D730B4473932A48A35D52 /* PhotoObjectScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B228029D936C160AF8C85318 /* PhotoObjectScreen.swift */; };
+		D00CA8D0447319441EBE254E /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 0BAC09083EE22416E743565F /* Localizable.xcstrings */; };
 		D0ED966D0713BB500BAAE881 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 774FE3952EBE58E433EB616A /* Assets.xcassets */; };
 		D2BB6B2FE7F739B3B4076FEA /* MeshPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DE80572F82957CDA12F2624 /* MeshPreview.swift */; };
 		D5A4EF9E88AA6A36B06C357F /* ViewerLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0062369A0B61D484034CE1C0 /* ViewerLibrary.swift */; };
@@ -89,6 +90,7 @@
 		0594389DB7C25F48B8D78C98 /* project.yml */ = {isa = PBXFileReference; lastKnownFileType = text.yaml; path = project.yml; sourceTree = "<group>"; };
 		081B45A662FAB466994AD8AA /* make-fixtures.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "make-fixtures.sh"; sourceTree = "<group>"; };
 		088BD1F9EE5955BF96027367 /* PhoneBake.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneBake.swift; sourceTree = "<group>"; };
+		0BAC09083EE22416E743565F /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		0D5CECAB3ADEF4B94AD7CEC3 /* CaptureStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureStore.swift; sourceTree = "<group>"; };
 		1AD5FFCC2C15C7FCCE653D01 /* VoxelViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoxelViewTests.swift; sourceTree = "<group>"; };
 		206C239AB6195A1DC2A3728C /* ViewCast.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = ViewCast.metal; sourceTree = "<group>"; };
@@ -180,6 +182,7 @@
 				0D5CECAB3ADEF4B94AD7CEC3 /* CaptureStore.swift */,
 				DD763B38D7ED6F59F654D29E /* LibraryScreen.swift */,
 				835B325FCF2018E7762BBDFD /* LiveCameraView.swift */,
+				0BAC09083EE22416E743565F /* Localizable.xcstrings */,
 				8DE80572F82957CDA12F2624 /* MeshPreview.swift */,
 				8CD362E2366A582299E32B43 /* ModeScreen.swift */,
 				088BD1F9EE5955BF96027367 /* PhoneBake.swift */,
@@ -469,6 +472,7 @@
 			knownRegions = (
 				Base,
 				en,
+				ja,
 			);
 			mainGroup = 3FBF3220F8B8B789A186E6F6;
 			minimizedProjectReferenceProxies = 1;
@@ -496,6 +500,7 @@
 			files = (
 				E2AAC368FB274EBF4BC1CDCE /* Assets.xcassets in Resources */,
 				AD6F8F074A46FA4CFD411FF8 /* Fixtures in Resources */,
+				D00CA8D0447319441EBE254E /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

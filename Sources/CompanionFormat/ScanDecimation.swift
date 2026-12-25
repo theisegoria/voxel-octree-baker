@@ -11,6 +11,9 @@ public enum ScanDecimation {
         public var assignment: [Int]
         /// Triangle count before decimation, or nil when nothing was removed.
         public var decimatedFrom: Int?
+        /// Input faces retained in order, including those moved by an edge collapse.
+        /// Reuse the collapse mask so scans under budget need no identity map.
+        var survivingFaces: [Bool]? = nil
     }
 
     private struct Quadric {
@@ -181,6 +184,6 @@ public enum ScanDecimation {
             kept.indices[slot] = remap[Int(index)]
         }
         kept.positions = compact
-        return Result(mesh: kept, assignment: keptAssignment, decimatedFrom: count)
+        return Result(mesh: kept, assignment: keptAssignment, decimatedFrom: count, survivingFaces: alive)
     }
 }

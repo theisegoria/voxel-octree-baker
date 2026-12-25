@@ -10,6 +10,7 @@ struct StoredScan: Identifiable, Hashable, Sendable {
     let createdAt: String
     let triangleCount: Int
     let paletteSize: Int
+    let hasFaceColours: Bool
     let suggestedCellCm: Int
     let problem: String?
 
@@ -77,7 +78,7 @@ final class CaptureStore {
                 entries.append(try inspect(url))
             } catch {
                 entries.append(StoredScan(url: url, name: url.deletingPathExtension().lastPathComponent, createdAt: "",
-                                          triangleCount: 0, paletteSize: 0, suggestedCellCm: 0, problem: error.localizedDescription, revision: nil))
+                                          triangleCount: 0, paletteSize: 0, hasFaceColours: false, suggestedCellCm: 0, problem: error.localizedDescription, revision: nil))
             }
         }
         return entries
@@ -95,12 +96,13 @@ final class CaptureStore {
     /// Palette writer v1 puts all scene metadata (at most 256 materials) before
     /// the final inline buffer. Keep that metadata bounded and omit only the
     /// base64 body, whose bytes were already checked against the manifest.
-    private nonisolated static func checkScene(_ url: URL, studio: VoxelScan.Studio) throws {
+    private nonisolated static func checkScene(_ url: URL, studio: VoxelScan.Studio) throws -> Bool {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let limit = 256 * 1024
         var header = try handle.read(upToCount: limit) ?? Data()
         let length = try handle.seekToEnd()
+        var omitted = 0
         if length > header.count {
             let marker = Data(#""uri":"data:application/octet-stream;base64,"#.utf8)
             let suffix = Data("\"}]}\n".utf8)
@@ -111,13 +113,18 @@ final class CaptureStore {
             guard try handle.read(upToCount: suffix.count) == suffix else {
                 throw CaptureError("scene.gltf is not a palette scene.")
             }
+            guard length <= UInt64(CaptureBundle.maximumBytes) else {
+                throw CaptureError("The scan file is too large.")
+            }
+            omitted = Int(length) - body.upperBound - suffix.count
             header.removeSubrange(body.upperBound...)
             header.append(suffix)
         }
-        let summary = try PaletteGLTF.summary(of: header)
+        let summary = try PaletteGLTF.inspect(header, omittedBase64Bytes: omitted)
         guard summary.triangles == studio.triangleCount, summary.materials == studio.paletteSize else {
             throw CaptureError("The scan's manifest lists \(studio.triangleCount) triangles and \(studio.paletteSize) colours. Its scene has \(summary.triangles) and \(summary.materials).")
         }
+        return summary.hasFaceColours
     }
 
     /// Admit only the flat files the Voxel Scan writer produces. Check hidden files
@@ -175,8 +182,9 @@ final class CaptureStore {
             || manifest.file(role: "classification").map({ $0.bytes != studio.triangleCount }) == true {
             problem = CaptureError("The scan's manifest has a studio field outside its range.").message
         }
+        var hasFaceColours = false
         if problem == nil {
-            do { try checkScene(url.appendingPathComponent(VoxelScan.scenePath), studio: studio) }
+            do { hasFaceColours = try checkScene(url.appendingPathComponent(VoxelScan.scenePath), studio: studio) }
             catch let error as CaptureError { problem = error.message }
         }
         // Catch files added or a folder exchanged during a long hash pass.
@@ -184,7 +192,7 @@ final class CaptureStore {
             throw CaptureError("This scan changed. Check it in Library.")
         }
         return StoredScan(url: url, name: url.deletingPathExtension().lastPathComponent, createdAt: manifest.createdAt,
-                          triangleCount: studio.triangleCount, paletteSize: studio.paletteSize, suggestedCellCm: studio.suggestedCellCm,
+                          triangleCount: studio.triangleCount, paletteSize: studio.paletteSize, hasFaceColours: hasFaceColours, suggestedCellCm: studio.suggestedCellCm,
                           problem: problem, revision: .init(directoryID: id, hashes: hashes))
     }
 
@@ -272,7 +280,7 @@ final class CaptureStore {
         do {
             try await Self.remove(scan, from: folder)
         } catch {
-            message = "\(scan.name) was not deleted. \(error.localizedDescription)"
+            message = String(localized:"\(scan.name) was not deleted. \(error.localizedDescription)")
         }
         await refresh()
     }

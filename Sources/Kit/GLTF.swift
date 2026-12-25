@@ -1,3 +1,4 @@
+import CompanionFormat
 import Foundation
 import simd
 
@@ -30,7 +31,10 @@ struct GLTF: Decodable {
         let attributes: [String:Int]
         let indices, mode, material: Int?
     }
-    struct Geometry: Decodable { let primitives: [Primitive] }
+    struct Geometry: Decodable {
+        let primitives: [Primitive]
+        let extras: PaletteGLTF.MeshExtras?
+    }
     struct Material: Decodable {
         struct PBR: Decodable {
             let baseColorFactor: [Float]?
@@ -56,7 +60,7 @@ struct GLTF: Decodable {
         }
     }
     struct Buffer: Decodable { let uri: String; let byteLength: Int }
-    struct View: Decodable { let buffer, byteLength: Int; let byteOffset, byteStride: Int? }
+    typealias View = PaletteGLTF.BufferView
     struct Accessor: Decodable {
         let bufferView, componentType, count: Int
         let byteOffset: Int?
@@ -251,6 +255,17 @@ struct GLTF: Decodable {
             }
             guard let m = node.mesh else { return }
             guard meshes.indices.contains(m) else { throw StudioError("Missing glTF mesh.") }
+            // A Voxel Scan stores one measured RGB8 triplet per triangle,
+            // grouped exactly like the index triples in the palette mesh.
+            // Use constant materials so bends, cuts and mirrored instances
+            // follow the same compact path as older, palette-only scans.
+            let colours: [UInt8]?
+            if let ref = meshes[m].extras?.faceColours {
+                guard bytes.count == 1, meshes.count == 1 else { throw PaletteGLTF.FaceColours.invalid }
+                let range = try ref.byteRange(in:bufferViews, bufferLength:bytes[0].count)
+                colours = Array(bytes[0][range])
+            } else { colours = nil }
+            var colourOffset = 0
             for part in meshes[m].primitives {
                 guard (part.mode ?? 4) == 4, let pos = part.attributes["POSITION"] else {
                     throw StudioError("Use glTF TRIANGLES primitives with POSITION attributes.")
@@ -272,17 +287,25 @@ struct GLTF: Decodable {
                     // Keep unpainted primitives identical to earlier bakes.
                     material = Triangle.Material(V3(0.67,0.75,0.79))
                 }
+                if let colours {
+                    guard colourOffset <= colours.count, length <= colours.count - colourOffset,
+                          part.attributes["COLOR_0"] == nil, pbr?.baseColorTexture == nil,
+                          pbr?.metallicRoughnessTexture == nil else { throw PaletteGLTF.FaceColours.invalid }
+                }
                 let variation = try paint(part, pbr, vertices:vertices, ids:ids, reflected:reflected)
                 try Self.append(vertices:vertices, ids:ids, matrix:matrix, reflected:reflected,
-                                material:material, paint:variation, to:&result)
+                                material:material, paint:variation, colours:colours, colourOffset:colourOffset, to:&result)
+                colourOffset += length
             }
+            if let colours, colourOffset != colours.count { throw PaletteGLTF.FaceColours.invalid }
         }
         for root in scenes[scene ?? 0].nodes { try visit(root, parent: matrix_identity_float4x4, parentReflected: false, depth: 0) }
         return result
     }
 
     private static func append(vertices: Elements, ids: Elements?, matrix: simd_float4x4, reflected: Bool,
-                               material: Triangle.Material, paint: MeshPaint?, to result: inout [Triangle]) throws {
+                               material: Triangle.Material, paint: MeshPaint?, colours: [UInt8]?,
+                               colourOffset: Int, to result: inout [Triangle]) throws {
         let length = ids?.count ?? vertices.count
         if result.isEmpty { result.reserveCapacity(length / 3) }
         // Borrow once per primitive instead of opening Data for each coordinate.
@@ -302,7 +325,16 @@ struct GLTF: Decodable {
                 for k in Swift.stride(from: 0, to: length, by: 3) {
                     if k & 4095 == 0 { try Task.checkCancellation() }
                     let a = try point(k), b = try point(k+1), c = try point(k+2)
-                    let finish = paint.map { Triangle.Material.varying($0, UInt32(k)) } ?? material
+                    let finish: Triangle.Material
+                    if let colours {
+                        let i = colourOffset + k
+                        let rgb = SIMD3(colours[i], colours[i+1], colours[i+2])
+                        finish = Triangle.Material(V3(rgb)/255, roughness:material.roughness, metalness:material.metalness)
+                    } else if let paint {
+                        finish = .varying(paint, UInt32(k))
+                    } else {
+                        finish = material
+                    }
                     result.append(reflected ? Triangle(a,c,b,material:finish) : Triangle(a,b,c,material:finish))
                 }
             }

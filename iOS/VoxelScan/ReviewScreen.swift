@@ -45,16 +45,21 @@ struct ReviewScreen: View {
                     if let before = scan.studio.decimatedFrom {
                         LabeledContent("Before thinning", value: before.formatted())
                     }
-                    LabeledContent(scan.studio.mode == .object ? "Estimated size" : "Size", value: Self.size(scan.studio.boundsM))
-                    row("Suggested cell", "\(scan.studio.suggestedCellCm) cm", id: "review.cell")
-                    LabeledContent("Closed surface", value: scan.studio.closed ? "Yes" : "No")
+                    LabeledContent(scan.studio.mode == .object ? String(localized:"Estimated size") : String(localized:"Size"), value: Self.size(scan.studio.boundsM))
+                    row("Suggested cell", String(localized:"\(scan.studio.suggestedCellCm) cm"), id: "review.cell")
+                    LabeledContent("Closed surface", value: scan.studio.closed ? String(localized:"Yes") : String(localized:"No"))
                     if scan.unseen > 0 {
                         LabeledContent("Triangles no keyframe saw", value: scan.unseen.formatted())
                     }
                 }
                 Section("Colours") {
-                    row("Palette", "\(scan.studio.paletteSize) colours", id: "review.palette")
-                    LabeledContent("Colour error", value: "mean \(Self.error(scan.studio.colorErrorMean)), 95% \(Self.error(scan.studio.colorError95))")
+                    if scan.faceColours != nil {
+                        Text("The preview, iPhone bake and export keep each triangle’s original colour. The swatches and error below describe the fallback palette.")
+                            .font(.callout)
+                            .accessibilityIdentifier("review.faceColours")
+                    }
+                    row("Palette", String(localized:"\(scan.studio.paletteSize) colours"), id: "review.palette")
+                    LabeledContent("Colour error", value: String(localized:"mean \(Self.error(scan.studio.colorErrorMean)), 95% \(Self.error(scan.studio.colorError95))"))
                     Swatches(palette: scan.palette)
                 }
                 if let session, !session.classCounts.isEmpty {
@@ -116,7 +121,7 @@ struct ReviewScreen: View {
     }
 
     /// A titled figure that reads as one element with a value.
-    private func row(_ title: String, _ value: String, id: String) -> some View {
+    private func row(_ title: LocalizedStringKey, _ value: String, id: String) -> some View {
         LabeledContent(title, value: value)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(title)
@@ -155,7 +160,7 @@ private struct Turntable: View {
 
     @concurrent private static func render(_ scan: VoxelScan.Prepared, yaw: Float) async -> CGImage? {
         let size = 320
-        let pixels = MeshPreview.render(scan.mesh, palette: scan.palette, assignment: scan.assignment, yaw: yaw, width: size, height: size)
+        let pixels = MeshPreview.render(scan, yaw: yaw, width: size, height: size)
         return PixelImage.opaque(rgba: pixels, width: size, height: size)
     }
 }
