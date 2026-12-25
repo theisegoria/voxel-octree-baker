@@ -75,7 +75,7 @@ public struct Project: Codable, Sendable, Equatable {
     }
 
     public static func read(_ data: Data) throws -> Project {
-        let project = try JSONDecoder().decode(Self.self, from: data)
+        let project = try HistoryTimeline.decodeDocument(Self.self, from: data, tool: Studio.cli)
         try project.validateFormat()
         for control in Engine.controls where !control.range.contains(project[control.key]) {
             throw StudioError("Out of range: \(control.title)")

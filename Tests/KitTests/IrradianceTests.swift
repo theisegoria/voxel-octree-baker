@@ -198,6 +198,16 @@ import simd
             #expect(throws: StudioError.self) { try Engine.run(bad) }
             #expect(!FileManager.default.fileExists(atPath: rejected.path))
         }
+
+        var history = try HistoryTimeline(data: Data(contentsOf: base), tool: Studio.cli)
+        history.enable()
+        var document = try #require(JSONSerialization.jsonObject(with: history.encoded()) as? [String: Any])
+        document["name"] = "Conflicting scene"
+        try JSONSerialization.data(withJSONObject: document).write(to: base)
+        #expect(throws: HistoryError.self) {
+            try Engine.run(["irradiance",base.path,"--field",light.path,"--out",rejected.path])
+        }
+        #expect(!FileManager.default.fileExists(atPath: rejected.path))
     }
 }
 

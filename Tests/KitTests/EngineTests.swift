@@ -263,6 +263,45 @@ private func mirroredGLTF(indexType: Int?, lastIndex: UInt32 = 0) throws -> Data
     #expect(throws:StudioError.self) { try Engine.run(["compare","--cell","10"]) }
 }
 
+@Test func savedProjectCommandsRejectConflictingHistoryBeforeReplacingOutput() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: root) }
+    let source = root.appendingPathComponent("Sheet.svoproject")
+    let output = root.appendingPathComponent("Sheet.svo")
+
+    var sheet = Project()
+    sheet.inputName = "Sheet.obj"
+    sheet.input = Data("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".utf8)
+    let plain = try sheet.encoded()
+    #expect(try Project.read(plain) == sheet)
+    var history = try HistoryTimeline(data: plain, tool: Studio.cli)
+    history.enable()
+    sheet["cell"] = 20
+    try history.record(sheet.encoded(), op: "Change cell size")
+    let enrolled = try history.encoded()
+    try enrolled.write(to: source)
+    _ = try Engine.run(["bake", source.path, "--out", output.path])
+    let goodBake = try Data(contentsOf: output)
+    #expect(try Engine.baked(sheet).bytes == goodBake)
+
+    // Only the visible settings change. Both resolutions produce valid but different trees.
+    var document = try #require(JSONSerialization.jsonObject(with: enrolled) as? [String: Any])
+    sheet["cell"] = 10
+    document["values"] = sheet.values
+    let conflict = try JSONSerialization.data(withJSONObject: document)
+    try conflict.write(to: source)
+    #expect(try Engine.baked(sheet).bytes != goodBake)
+    for command in ["bake", "export", "stream"] {
+        #expect(throws: HistoryError.self) {
+            try Engine.run([command, source.path, "--out", output.path])
+        }
+        #expect(try Data(contentsOf: output) == goodBake)
+        #expect(try Data(contentsOf: source) == conflict)
+    }
+}
+
 @Test func demoRequiresNewFilesAndExportPreservesProjectAliases() throws {
     let files = FileManager.default
     let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)

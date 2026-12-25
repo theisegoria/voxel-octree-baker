@@ -14,6 +14,11 @@ swift run -c release svo-bake bake scene.gltf --cell-cm 10 --out scene.svo
 `export project.svoproject --out scene.svo` can replace a separate bake. It rejects an output
 that points back to the input project, including hard links and symbolic links.
 
+When a `.svoproject` contains saved history, the CLI checks it before using the project, just as
+the Mac editor does. A mismatch between the visible settings and the active history step stops
+the command and preserves existing output. Run `svo-bake history verify scene.svoproject` to
+check all retained states. Plain projects without saved history still work.
+
 The app opens the full-resolution octree in a Metal compute viewport. Drag to orbit, zoom with the slider and double-click to reset. You can also import an existing `.svo` file as a read-only view. Exporting that file copies the original validated bytes. To change its voxel size, import the source mesh again.
 
 The ray view shows the live chunk count and the size of a normal snapshot export. **Export** saves the validated preview when its source, settings and edits match the document. Imported streams retain their original generation and empty entries. **Export Streaming Octree** resolves the new generation against the destination file. A changed recipe or a cutaway mesh preview requires a fresh full-resolution bake.
