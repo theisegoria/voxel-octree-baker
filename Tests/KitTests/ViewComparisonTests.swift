@@ -72,6 +72,82 @@ private func viewRows(_ result: [String:Any]) throws -> [[String:Any]] {
     try #require(result["views"] as? [[String:Any]])
 }
 
+/// At 25 cm per cell and 8 × 8 pixels, +Z samples world (x/4, y/4) from z = -0.375.
+/// Two small foreground triangles occupy cells (1,2,0) and (2,1,0) without crossing
+/// either centre ray. Both rays hit the large background triangle instead.
+private func worstDepthScene(backZ: Double) -> Data {
+    Data("""
+    v 0.28125 0.53125 0
+    v 0.34375 0.53125 0
+    v 0.28125 0.59375 0
+    v 0.53125 0.28125 0
+    v 0.59375 0.28125 0
+    v 0.53125 0.34375 0
+    v 0 0 \(backZ)
+    v 1.5 0 \(backZ)
+    v 0 1.5 \(backZ)
+    f 1 2 3
+    f 4 5 6
+    f 7 8 9
+    """.utf8)
+}
+
+@Test(arguments: [false, true])
+func worstDepthReportsTheFirstTiedPixelAndItsRefinedHit(partitioned: Bool) throws {
+    let data = worstDepthScene(backZ: 1)
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".obj")
+    try data.write(to: url, options: .withoutOverwriting)
+    defer { try? FileManager.default.removeItem(at: url) }
+    var project = try Engine.importing(data, named: "depth.obj", into: Project())
+    project["cell"] = 25
+    let tree = try Engine.baked(project)
+    let offset = try #require(tree.attribute(Grid.morton(2,1,0)))
+    let args = ["compare",url.path,"--width","8","--cell-cm","25","--view","+z","--view","+x",
+                "--cpu","--refine","--json"] + (partitioned ? ["--partitioned"] : [])
+    let output = try Engine.run(args)
+    let report = try #require(JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String:Any])
+    #expect(report["surface_path"] as? String == (partitioned ? "cpu-partitioned" : "cpu"))
+    let rows = try viewRows(report)
+    try #require(rows.count == 2)
+    let front = rows[0], edge = rows[1]
+    #expect(front["view"] as? String == "+Z")
+    #expect(front["depth_errors_over_two_cells"] as? Int == 2)
+    #expect(front["max_absolute_depth_m"] as? Double == 1.125)
+    let ray = try #require(front["worst_depth_ray"] as? [String:Any])
+    // Row-major order picks (2,1) before (1,2), regardless of source face order.
+    #expect(ray["pixel_x"] as? Int == 2)
+    #expect(ray["pixel_y"] as? Int == 1)
+    #expect(ray["triangle_index"] as? Int == 2)
+    #expect(ray["voxel_attribute_offset"] as? Int == offset)
+    #expect(ray["triangle_m"] as? Double == 1.375)
+    #expect(ray["voxel_m"] as? Double == 0.25)
+    #expect(ray["signed_error_m"] as? Double == -1.125)
+    #expect(ray["refined_hit"] as? Bool == true)
+    #expect(ray["refined_m"] as? Double == 1.375)
+    #expect(ray["refined_triangle_index"] as? Int == 2)
+
+    // All faces are parallel to +X. Occupancy alone cannot produce a depth error.
+    #expect(edge["view"] as? String == "+X")
+    #expect(edge["matched_hits"] as? Int == 0)
+    #expect((edge["extra_voxel_hits"] as? Int ?? 0) > 0)
+    #expect(edge["depth_errors_over_two_cells"] as? Int == 0)
+    #expect(edge["worst_depth_ray"] == nil)
+}
+
+@Test func worstDepthExactlyTwoCellsDoesNotExceedTheThreshold() throws {
+    var project = try Engine.importing(worstDepthScene(backZ: 0.375), named: "depth.obj", into: Project())
+    project["cell"] = 25
+    let result = try DepthComparison.run(project, width: 8, views: [.axis(2,positive:true)])
+    let row = try #require(viewRows(result).first)
+    #expect(row["depth_errors_over_two_cells"] as? Int == 0)
+    #expect(row["max_absolute_depth_m"] as? Double == 0.5)
+    let ray = try #require(row["worst_depth_ray"] as? [String:Any])
+    #expect(ray["signed_error_m"] as? Double == -0.5)
+    #expect(ray["refined_hit"] == nil)
+    #expect(ray["refined_m"] == nil)
+    #expect(ray["refined_triangle_index"] == nil)
+}
+
 @Test func eyePlaneCrossingsOutsideTheFrustumDoNotScanEveryPixel() throws {
     let camera = try ComparisonCamera(.perspective(eye:.zero,target:[0,0,1],fieldOfView:90),
                                       side:64,gridOrigin:.zero,cell:1,width:512)

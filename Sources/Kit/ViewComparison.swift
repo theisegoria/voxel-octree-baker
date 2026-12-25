@@ -199,7 +199,9 @@ enum ViewComparison {
         for view in views {
             let camera = try ComparisonCamera(view,side:Double(1 << tree.depth),gridOrigin:tree.origin,cell:tree.cell,width:width)
             var reference = [Double](repeating:.infinity,count:width * width)
-            for (a,e1,e2) in faces {
+            var triangle = [Int](repeating: -1, count: reference.count)
+            for (index,face) in faces.enumerated() {
+                let (a,e1,e2) = face
                 try Task.checkCancellation()
                 guard let area = camera.footprint(a,a+e1,a+e2) else { continue }
                 for y in area.y {
@@ -207,27 +209,40 @@ enum ViewComparison {
                         let (o,d) = camera.ray(x,y)
                         if let t = intersect(o,d,a,e1,e2) {
                             let i = y * width + x
-                            reference[i] = min(reference[i],t)
+                            if t < reference[i] {
+                                reference[i] = t
+                                triangle[i] = index
+                            }
                         }
                     }
                 }
             }
-            var counts = ["matched_hits":0,"missed_triangle_hits":0,"extra_voxel_hits":0]
+            var counts = ["matched_hits":0,"missed_triangle_hits":0,"extra_voxel_hits":0,
+                          "depth_errors_over_two_cells":0]
             var refined = ["refined_matched_hits":0,"refined_missed_triangle_hits":0,"refined_extra_hits":0]
             var errors = [Double](), surfaceErrors = [Double]()
+            // Keep the first maximum in raster order. Both representations
+            // may hit a surface without hitting the same surface.
+            var worst: (x: Int, y: Int, offset: Int, voxel: Double, delta: Double, refined: RefinedScene.Hit?)?
             for y in 0..<width {
                 try Task.checkCancellation()
                 for x in 0..<width {
                     let (o,d) = camera.ray(x,y)
                     let depth = reference[y * width + x]
+                    let preciseHit = precise?.trace(o,d)
                     if let hit = tree.cast(from:V3(o),direction:V3(d)) {
                         if depth.isFinite {
                             counts["matched_hits"]! += 1
-                            errors.append(abs(Double(hit.distance) - depth) * Double(tree.cell))
+                            let delta = Double(hit.distance) - depth
+                            errors.append(abs(delta) * Double(tree.cell))
+                            if abs(delta) > 2 { counts["depth_errors_over_two_cells"]! += 1 }
+                            if abs(delta) > (worst.map { abs($0.delta) } ?? -1) {
+                                worst = (x, y, hit.offset, Double(hit.distance), delta, preciseHit)
+                            }
                         } else { counts["extra_voxel_hits"]! += 1 }
                     } else if depth.isFinite { counts["missed_triangle_hits"]! += 1 }
-                    if let precise {
-                        if let hit = precise.trace(o,d) {
+                    if precise != nil {
+                        if let hit = preciseHit {
                             if depth.isFinite {
                                 refined["refined_matched_hits"]! += 1
                                 surfaceErrors.append(abs(hit.distanceMeters - depth * Double(tree.cell)))
@@ -244,6 +259,23 @@ enum ViewComparison {
                 totals[key, default:0] += value
             }
             totals["rays", default:0] += width * width
+            if let worst {
+                let pixel = worst.y * width + worst.x
+                let cell = Double(tree.cell)
+                var ray: [String:Any] = [
+                    "pixel_x":worst.x, "pixel_y":worst.y, "triangle_index":triangle[pixel],
+                    "voxel_attribute_offset":worst.offset, "triangle_m":reference[pixel] * cell,
+                    "voxel_m":worst.voxel * cell, "signed_error_m":worst.delta * cell
+                ]
+                if precise != nil {
+                    ray["refined_hit"] = worst.refined != nil
+                    if let hit = worst.refined {
+                        ray["refined_m"] = hit.distanceMeters
+                        ray["refined_triangle_index"] = hit.triangle
+                    }
+                }
+                row["worst_depth_ray"] = ray
+            }
             if !errors.isEmpty {
                 errors.sort()
                 row["mean_absolute_depth_m"] = errors.reduce(0,+) / Double(errors.count)

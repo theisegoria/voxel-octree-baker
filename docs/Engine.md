@@ -218,6 +218,10 @@ The table counts rays that hit both representations, missed triangle samples and
 
 **Save JSON…** uses the same fields and metre units as the command line. To replay the camera, copy the final `view` string in `views` and pass it as a second `--view` argument after `--view axes`. Use the same source, settings and width. Add `--refine` if the sheet displayed precise hits.
 
+A matched ray hit both representations. Its first occupied cell can still lie far in front of the first triangle. In multi-view JSON, `depth_errors_over_two_cells` counts matched rays whose absolute depth difference exceeds twice the cell size, both per view and across the requested views. The count helps locate large discrepancies. It does not guarantee geometric accuracy.
+
+For each view with a matched ray, inspect `worst_depth_ray`. Ties use the first sample in row order. `pixel_x` and `pixel_y` are zero-based sample indices, with y increasing along camera up. `triangle_index` is the zero-based source face index, and `voxel_attribute_offset` is the byte offset of the occupied cell’s attribute in the compared SVOB. Depths are metres from the ray origin. A negative `signed_error_m` means `voxel_m` is closer than `triangle_m`. With `--refine`, the same sample also reports `refined_hit` and, on a hit, `refined_m` and `refined_triangle_index`. This sample is selected by the original occupancy error even when precise hits are enabled.
+
 Add `--view` to compare from other directions. It accepts `+x`, `-x`, `+y`, `-y`, `+z` and `-z`, `axes` for all six, `ortho:dx,dy,dz` for an orthographic view along any direction, and `persp:eyeX,eyeY,eyeZ,targetX,targetY,targetZ,fov` for a pinhole camera with a vertical field of view of 1–170 degrees. Positions are in scaled world metres. Repeat the option for several views. Without `--view` the original +Z comparison runs and its output is unchanged.
 
 ```sh
