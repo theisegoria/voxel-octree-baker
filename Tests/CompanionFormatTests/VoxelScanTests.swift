@@ -1,4 +1,4 @@
-import CompanionFormat
+@testable import CompanionFormat
 import Foundation
 import ScanCore
 import ScanFixtures
@@ -313,6 +313,57 @@ enum Fixture {
 }
 
 @Suite struct BundleValidationTests {
+    @Test func oversizedNotesLeaveTheDestinationAvailableForAnExactLimitRetry() throws {
+        let scan = try Fixture.prepared.get()
+        let fm = FileManager.default, folder = try Fixture.folder()
+        defer { try? fm.removeItem(at: folder) }
+        func write(_ notes: String, to url: URL) throws {
+            try VoxelScan.write(scan, preview: Data([1, 2, 3]), captureId: Fixture.captureId,
+                                createdAt: Fixture.createdAt, app: Fixture.app, device: Fixture.device, notes: notes, to: url)
+        }
+        let seed = "東の部屋 / 椅子 🪑\n\"quoted\"\t\\shelf\u{001F}e\u{0301}"
+        let control = folder.appendingPathComponent("Control.voxelscan")
+        try write(seed, to: control)
+        let original = try Data(contentsOf: control.appendingPathComponent(CaptureBundle.manifestName))
+        let limit = 1 << 20
+        let exact = seed + String(repeating: "x", count: limit - original.count)
+        let target = folder.appendingPathComponent("Room.voxelscan")
+        for tooLong in [exact + "x", String(repeating: "歩", count: 350_000),
+                        String(repeating: "\u{001F}", count: limit / 6 + 1)] {
+            #expect(throws: CaptureError("The capture manifest is too large.")) { try write(tooLong, to: target) }
+            #expect(try fm.contentsOfDirectory(atPath: folder.path) == [control.lastPathComponent])
+        }
+        try write(exact, to: target)
+        let published = try Data(contentsOf: target.appendingPathComponent(CaptureBundle.manifestName))
+        #expect(published.count == limit)
+        let saved = try VoxelScan.read(target)
+        let notes = try #require(saved.manifest.notes)
+        #expect(notes.utf8.elementsEqual(exact.utf8))
+        #expect(saved.scene == scan.gltf && saved.classes == scan.classes)
+        let out = folder.appendingPathComponent("Room.svoproject")
+        try Engine.importScan(target, to: out)
+        let project = try Project.read(Data(contentsOf: out))
+        #expect(project.input == saved.scene)
+        #expect(try Data(contentsOf: control.appendingPathComponent(CaptureBundle.manifestName)) == original)
+    }
+
+    @Test func bundleBudgetIncludesTheFinalManifestAndEveryPayload() throws {
+        let folder = try Fixture.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appendingPathComponent("Budget.voxelscan")
+        var manifest = try Fixture.write(Fixture.prepared.get(), to: target)
+        let size = try Data(contentsOf: target.appendingPathComponent(CaptureBundle.manifestName)).count
+        let payloads = try manifest.files.map { file in
+            CapturePayload(path: file.path, role: file.role, data: try Data(contentsOf: target.appendingPathComponent(file.path)))
+        }
+        let total = size + payloads.reduce(0) { $0 + $1.data.count }
+        manifest.files = []
+        try VoxelScan.checkWriteSize(manifest, payloads: payloads, maximumBytes: total)
+        #expect(throws: CaptureError("The capture is larger than 1 GiB.")) {
+            try VoxelScan.checkWriteSize(manifest, payloads: payloads, maximumBytes: total - 1)
+        }
+    }
+
     @Test func aWrittenBundleReadsBack() throws {
         let scan = try Fixture.prepared.get()
         let folder = try Fixture.folder()

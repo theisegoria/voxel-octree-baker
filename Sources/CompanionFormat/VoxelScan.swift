@@ -146,6 +146,28 @@ public enum VoxelScan {
                         faceColours: differs ? scene.order.map { retained[$0] } : nil)
     }
 
+    /// The reader counts the encoded file list and manifest towards the bundle
+    /// limit. SHA-256 hex is always 64 unescaped bytes, so size the final JSON
+    /// without hashing the scene twice or copying its embedded buffer.
+    static func checkWriteSize(_ manifest: Manifest, payloads: [CapturePayload],
+                               maximumBytes: Int = CaptureBundle.maximumBytes) throws {
+        if let notes = manifest.notes, notes.utf8.count > CaptureBundle.maximumManifestBytes {
+            throw CaptureError("The capture manifest is too large.")
+        }
+        var sized = manifest
+        let digest = String(repeating: "0", count: 64)
+        sized.files = payloads.map {
+            .init(path: $0.path, role: $0.role, bytes: $0.data.count, sha256: digest)
+        }
+        let bytes = try CaptureBundle.encode(sized).count
+        guard bytes <= CaptureBundle.maximumManifestBytes else { throw CaptureError("The capture manifest is too large.") }
+        var available = maximumBytes
+        for size in [bytes] + sized.files.map(\.bytes) {
+            guard size <= available else { throw CaptureError("The capture is larger than 1 GiB.") }
+            available -= size
+        }
+    }
+
     /// Writes a new bundle. An existing bundle of the same name is never replaced.
     @discardableResult
     public static func write(_ scan: Prepared, preview: Data? = nil, captureId: UUID = UUID(), createdAt: Date = Date(),
@@ -155,6 +177,7 @@ public enum VoxelScan {
         if let preview { payloads.append(CapturePayload(path: previewPath, role: "image", data: preview)) }
         let manifest = Manifest(format: format, formatVersion: formatVersion, captureId: captureId, createdAt: createdAt, app: app, device: device,
                                 clock: .init(source: "ARFrame.timestamp", unit: "s"), notes: notes, studio: scan.studio)
+        try checkWriteSize(manifest, payloads: payloads)
         return try CaptureBundle.write(manifest, payloads: payloads, to: url)
     }
 
