@@ -47,6 +47,30 @@ import simd
         #expect(source.stopCount == 1)
     }
 
+    @Test func liveCoverageFollowsReplacementAndRemovalWithoutMoreFrames() async throws {
+        let source = SourceProbe(), session = ScanSession(source: source)
+        let floor = PreviewTests.quad().mesh
+        var anchor = MeshAnchorSnapshot(id: UUID(), transform: matrix_identity_float4x4,
+                                        vertices: floor.positions, faces: floor.indices)
+        session.start()
+        source.output.yield(.mesh(anchor))
+        for _ in 0..<200 where session.coverage.coveredCells != 400 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(session.coverage.coveredCells == 400)
+        anchor.vertices = floor.positions.map { $0 * 2 }
+        source.output.yield(.mesh(anchor))
+        for _ in 0..<200 where session.coverage.coveredCells != 1600 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(session.coverage.coveredCells == 1600)
+        source.output.yield(.meshRemoved(anchor.id))
+        for _ in 0..<200 where session.coverage.coveredCells != 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(session.triangleCount == 0 && session.coverage == CoverageMap())
+        source.output.yield(.mesh(anchor))
+        source.output.yield(.meshRemoved(anchor.id))
+        source.output.yield(.mesh(anchor))
+        source.output.yield(.finished)
+        for _ in 0..<200 where session.phase != .ended { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(session.phase == .ended && session.coverage.coveredCells == 1600)
+    }
+
     @Test func aCameraFailureEndsCaptureAndDiscardsQueuedEvents() async throws {
         let source = SourceProbe()
         let session = ScanSession(source: source)
@@ -396,6 +420,43 @@ import simd
         // Half the square: the other half stays uncovered.
         let half = CoverageMap(positions: quad.mesh.positions, indices: [0, 1, 2])
         #expect(half.coveredCells > 200 && half.coveredCells < 240)
+    }
+
+    @Test func twoLargeTrianglesCoverTheWholeRoomIncludingTheFarEnd() {
+        let mesh = Self.quad().mesh
+        for side: Float in [20, 40] {
+            let positions = mesh.positions.map { $0 * (side / 2) }
+            let map = CoverageMap(positions: positions, indices: mesh.indices)
+            let n = side == 20 ? 200 : 256
+            #expect(map.columns == n && map.rows == n && map.coveredCells == n * n)
+            #expect(map.spans.count == n && map.spans.allSatisfy { $0.columns == 0..<n })
+            #expect(abs(map.coveredAreaM2 - side * side) < 0.001)
+            #expect(map.cell(x: side / 2 - 0.01, z: 0)?.column == n - 1)
+            #expect(map.cell(x: .infinity, z: 0) == nil)
+            #expect(map.cell(x: 0, z: .nan) == nil)
+        }
+    }
+
+    @Test func coverageIgnoresOrphanVerticesAndRoundsGridLineNoise() {
+        let points: [SIMD3<Float>] = [[0.2,0,0.2], [0.2,0,0.3], [0.3,0,0.3], [0.3,0,0.2],
+                                      [10000,0,-10000], [.nan,0,0]]
+        let map = CoverageMap(positions: points, indices: [0,1,2, 0,2,3])
+        #expect(map.origin == SIMD2<Float>(0.2,0.2))
+        #expect(map.cellM == 0.1 && map.columns == 1 && map.rows == 1 && map.coveredCells == 1)
+        #expect(abs(map.coveredAreaM2 - 0.01) < 1e-6)
+    }
+
+    @Test func disconnectedSlabsKeepTheirGapAndDuplicateFacesCountOnce() {
+        let floor = Self.quad().mesh
+        let positions = floor.positions + floor.positions.map { $0 + SIMD3<Float>(4, 0, 0) }
+        let indices = floor.indices + floor.indices + floor.indices.map { $0 + 4 }
+        let map = CoverageMap(positions: positions, indices: indices)
+        #expect(map.coveredCells == 800 && map.spans.count == 40)
+        #expect(map.spans.allSatisfy { $0.columns == 0..<20 || $0.columns == 40..<60 })
+        let wall = CoverageMap(positions: [[0,0,0], [2,0,0], [0,2,0]], indices: [0,1,2])
+        #expect(wall.rows == 1 && wall.coveredCells == 20)
+        #expect(CoverageMap(positions: positions, indices: [0,1,.max]) == CoverageMap())
+        #expect(CoverageMap(positions: [[.nan,0,0]], indices: [0,0,0]) == CoverageMap())
     }
 
     @Test func classNamesFollowARKit() {

@@ -152,16 +152,16 @@ struct CoverageView: View {
             let cell = min(size.width / CGFloat(map.columns), size.height / CGFloat(map.rows))
             let inset = CGPoint(x: (size.width - cell * CGFloat(map.columns)) / 2, y: (size.height - cell * CGFloat(map.rows)) / 2)
             var covered = Path()
-            for row in 0..<map.rows {
-                for column in 0..<map.columns where map.covered[row * map.columns + column] {
-                    covered.addRect(CGRect(x: inset.x + CGFloat(column) * cell, y: inset.y + CGFloat(row) * cell, width: cell + 0.5, height: cell + 0.5))
-                }
+            for span in map.spans {
+                covered.addRect(CGRect(x: inset.x + CGFloat(span.columns.lowerBound) * cell,
+                                       y: inset.y + CGFloat(span.row) * cell,
+                                       width: CGFloat(span.columns.count) * cell, height: cell))
             }
             context.fill(covered, with: .color(.green.opacity(0.75)))
             var walked = Path()
             for (index, point) in trail.enumerated() {
-                let position = CGPoint(x: inset.x + CGFloat((point.x - map.origin.x) / CoverageMap.cellM) * cell,
-                                       y: inset.y + CGFloat((point.y - map.origin.y) / CoverageMap.cellM) * cell)
+                let position = CGPoint(x: inset.x + CGFloat((point.x - map.origin.x) / map.cellM) * cell,
+                                       y: inset.y + CGFloat((point.y - map.origin.y) / map.cellM) * cell)
                 if index == 0 { walked.move(to: position) } else { walked.addLine(to: position) }
             }
             context.stroke(walked, with: .color(.primary), lineWidth: 1.5)

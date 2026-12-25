@@ -61,7 +61,8 @@ final class ScanSession {
     @ObservationIgnored private var keyframes = KeyframeStore(policy: .init(minimumTranslation: 0, minimumRotation: 0, maximumCount: 240))
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private let conditions = DeviceConditionMonitor()
-    @ObservationIgnored private var meshEvents = 0
+    @ObservationIgnored private var coverageTask: Task<Void, Never>?
+    @ObservationIgnored private var coverageDirty = false
     @ObservationIgnored private var world = ScanMesh()
     @ObservationIgnored private var views: [ScanView] = []
 
@@ -78,6 +79,9 @@ final class ScanSession {
         guard let listener else { return }
         self.listener = nil
         listener.cancel()
+        coverageTask?.cancel()
+        coverageTask = nil
+        coverageDirty = false
         source.stop()
     }
 
@@ -96,6 +100,11 @@ final class ScanSession {
             guard let events = self?.source.events else { return }
             for await event in events {
                 guard !Task.isCancelled, let self else { return }
+                // A replay's final map must include its last replacement or removal.
+                if case .finished = event {
+                    await self.coverageTask?.value
+                    guard !Task.isCancelled else { return }
+                }
                 self.handle(event)
             }
         }
@@ -123,13 +132,12 @@ final class ScanSession {
             if cameraTrail.last.map({ simd_distance($0, point) > 0.05 }) ?? true { cameraTrail.append(point) }
         case .mesh(let snapshot):
             anchors.update(snapshot)
-            meshEvents += 1
             triangleCount = anchors.triangleCount
-            // Rebuilding the map for every anchor update would cost more than the scan itself.
-            if meshEvents % 8 == 1 { refreshCoverage() }
+            scheduleCoverage()
         case .meshRemoved(let id):
             anchors.remove(id)
             triangleCount = anchors.triangleCount
+            scheduleCoverage()
         case .frame(let frame):
             if keyframes.offer(frame) {
                 keyframeCount = keyframes.keyframes.count
@@ -139,7 +147,6 @@ final class ScanSession {
             warning = now.warning
             if now.shouldStop, phase == .scanning { pause() }
         case .finished:
-            refreshCoverage()
             if phase == .scanning || phase == .paused { phase = .ended }
         case .failed(let message):
             stopCapture()
@@ -147,22 +154,47 @@ final class ScanSession {
         }
     }
 
-    private func refreshCoverage() {
+    /// Keep one worker and coalesce bursts. A quiet pause or removal also
+    /// publishes the last change, even when no further camera event arrives.
+    private func scheduleCoverage() {
+        if triangleCount == 0 {
+            coverageDirty = false
+            coverage = CoverageMap()
+            return
+        }
+        coverageDirty = true
+        guard coverageTask == nil else { return }
+        coverageTask = Task { [weak self] in
+            while self?.coverageDirty == true {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, let snapshot = self?.anchors else { return }
+                self?.coverageDirty = false
+                let map = await Self.floorPlan(snapshot)
+                guard !Task.isCancelled else { return }
+                if self?.triangleCount != 0, self?.coverage != map { self?.coverage = map }
+            }
+            self?.coverageTask = nil
+        }
+    }
+
+    @concurrent private static func floorPlan(_ anchors: MeshAnchorStore) async -> CoverageMap {
         let mesh = anchors.worldMesh()
-        coverage = CoverageMap(positions: mesh.positions, indices: mesh.indices)
+        return CoverageMap(positions: mesh.positions, indices: mesh.indices)
+    }
+
+    @concurrent private static func assemble(_ anchors: MeshAnchorStore) async -> (ScanMesh, [UInt8: Int]) {
+        let mesh = anchors.worldMesh()
+        let counts = mesh.classes.reduce(into: [UInt8: Int]()) { $0[$1, default: 0] += 1 }
+        return (ScanMesh(positions: mesh.positions, indices: mesh.indices, classes: mesh.classes), counts)
     }
 
     /// Ends the session and turns what it gathered into a coloured, baker-ready scan.
     func finish() async {
         guard canFinish else { return }
         stopCapture()
-        refreshCoverage()
-        let mesh = anchors.worldMesh()
-        world = ScanMesh(positions: mesh.positions, indices: mesh.indices, classes: mesh.classes)
-        views = keyframes.keyframes.map(ScanView.init)
-        // Count directly so a large room does not allocate a tuple for every triangle.
-        classCounts = world.classes.reduce(into: [:]) { $0[$1, default: 0] += 1 }
         phase = .processing
+        (world, classCounts) = await Self.assemble(anchors)
+        views = keyframes.keyframes.map(ScanView.init)
         await prepare(dropping: [])
     }
 

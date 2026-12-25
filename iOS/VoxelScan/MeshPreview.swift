@@ -101,53 +101,110 @@ enum MeshPreview {
     }
 }
 
-/// A top-down map of what the scan has covered: one cell per 10 cm of floor plan, set where the mesh has a triangle.
+/// The footprint of the projected triangles. Keep 10 cm resolution for rooms and
+/// scale both axes together when a larger floor would overflow the display grid.
 struct CoverageMap: Equatable, Sendable {
-    static let cellM: Float = 0.1
+    struct Span: Equatable, Sendable {
+        let row: Int
+        let columns: Range<Int>
+    }
+
     static let maximumSide = 256
+    private(set) var cellM: Float = 0.1
+    private(set) var columns = 0
+    private(set) var rows = 0
+    private(set) var origin = SIMD2<Float>.zero
+    private(set) var spans = [Span]()
+    private(set) var coveredCells = 0
+    var coveredAreaM2: Float { Float(coveredCells) * cellM * cellM }
 
-    var columns = 0
-    var rows = 0
-    /// World X and Z of the corner of cell (0, 0).
-    var origin = SIMD2<Float>(0, 0)
-    var covered: [Bool] = []
-
-    var coveredCells: Int { covered.reduce(0) { $0 + ($1 ? 1 : 0) } }
-    /// Floor-plan area the mesh covers, in square metres.
-    var coveredAreaM2: Float { Float(coveredCells) * Self.cellM * Self.cellM }
-
-    /// The cell a world point falls in, or nil outside the map.
     func cell(x: Float, z: Float) -> (column: Int, row: Int)? {
-        let column = Int(((x - origin.x) / Self.cellM).rounded(.down)), row = Int(((z - origin.y) / Self.cellM).rounded(.down))
-        return column >= 0 && row >= 0 && column < columns && row < rows ? (column, row) : nil
+        let offset = (SIMD2(x, z) - origin) / cellM
+        guard offset.x >= 0, offset.y >= 0, offset.x < Float(columns), offset.y < Float(rows) else { return nil }
+        return (Int(offset.x), Int(offset.y))
     }
 
     init() {}
 
-    /// Built from triangle corners and centres, which is dense enough for scanner meshes whose triangles are under 10 cm,
-    /// and from points along the edges of larger ones.
     init(positions: [SIMD3<Float>], indices: [UInt32]) {
-        guard !positions.isEmpty, indices.count >= 3 else { return }
+        guard !indices.isEmpty, indices.count.isMultiple(of: 3), !positions.isEmpty else { return }
         var low = SIMD2<Float>(repeating: .infinity), high = -low
-        for position in positions {
-            low = simd_min(low, SIMD2(position.x, position.z))
-            high = simd_max(high, SIMD2(position.x, position.z))
+        // ARKit anchors can retain vertices with no surviving faces. Those
+        // must not move the origin or change the whole room's resolution.
+        for index in indices {
+            guard Int(index) < positions.count else { return }
+            let position = positions[Int(index)]
+            guard position.x.isFinite, position.z.isFinite else { return }
+            let point = SIMD2(position.x, position.z)
+            low = simd_min(low, point)
+            high = simd_max(high, point)
         }
+        let extent = high - low
+        guard extent.x.isFinite, extent.y.isFinite else { return }
         origin = low
-        columns = min(Self.maximumSide, max(1, Int(((high.x - low.x) / Self.cellM).rounded(.up))))
-        rows = min(Self.maximumSide, max(1, Int(((high.y - low.y) / Self.cellM).rounded(.up))))
-        covered = [Bool](repeating: false, count: columns * rows)
-        for triangle in 0..<(indices.count / 3) {
-            let a = positions[Int(indices[triangle * 3])], b = positions[Int(indices[triangle * 3 + 1])], c = positions[Int(indices[triangle * 3 + 2])]
-            let longest = max(simd_distance(a, b), simd_distance(b, c), simd_distance(a, c))
-            let steps = min(32, max(1, Int((longest / (Self.cellM * 0.5)).rounded(.up))))
-            for i in 0...steps {
-                for j in 0...(steps - i) {
-                    let u = Float(i) / Float(steps), v = Float(j) / Float(steps)
-                    let p = a * (1 - u - v) + b * u + c * v
-                    let column = min(columns - 1, max(0, Int(((p.x - low.x) / Self.cellM).rounded(.down))))
-                    let row = min(rows - 1, max(0, Int(((p.z - low.y) / Self.cellM).rounded(.down))))
-                    covered[row * columns + column] = true
+        cellM = max(cellM, max(extent.x, extent.y) / Float(Self.maximumSide))
+        // A translated 10 cm edge can land one Float ULP past its grid line.
+        func snap(_ x: Float) -> Float {
+            let nearest = x.rounded(.toNearestOrEven)
+            return abs(x - nearest) <= 4 * Float.ulpOfOne * max(x, 1) ? nearest : x
+        }
+        columns = min(Self.maximumSide, max(1, Int(ceil(snap(extent.x / cellM)))))
+        rows = min(Self.maximumSide, max(1, Int(ceil(snap(extent.y / cellM)))))
+
+        // Each horizontal strip cuts a convex triangle in a single span. Mark
+        // its endpoints so overlapping anchors cost two writes per row.
+        let stride = columns + 1
+        var changes = [Int](repeating: 0, count: rows * stride)
+        let spacing = cellM
+        let projected = positions.map { position in
+            let p = (SIMD2(position.x, position.z) - low) / spacing
+            return SIMD2(snap(p.x), snap(p.y))
+        }
+        for face in 0..<(indices.count / 3) {
+            if face.isMultiple(of: 1024), Task.isCancelled { self = Self(); return }
+            let i = Int(indices[3 * face]), j = Int(indices[3 * face + 1]), k = Int(indices[3 * face + 2])
+            let a = projected[i], b = projected[j], c = projected[k]
+            let bottom = min(a.y, b.y, c.y), top = max(a.y, b.y, c.y)
+            let first = min(rows - 1, Int(bottom))
+            let last = min(rows - 1, max(first, Int(ceil(top)) - 1))
+            for row in first...last {
+                let start = Float(row), end = start + 1
+                var left = min(a.x, b.x, c.x), right = max(a.x, b.x, c.x)
+                if first != last {
+                    left = .infinity
+                    right = -.infinity
+                    func include(_ x: Float) {
+                        left = min(left, x)
+                        right = max(right, x)
+                    }
+                    func edge(_ p: SIMD2<Float>, _ q: SIMD2<Float>) {
+                        if p.y >= start, p.y <= end { include(p.x) }
+                        let lo = min(p.y, q.y), hi = max(p.y, q.y)
+                        if lo < start, start < hi { include(p.x + (q.x - p.x) * ((start - p.y) / (q.y - p.y))) }
+                        if lo < end, end < hi { include(p.x + (q.x - p.x) * ((end - p.y) / (q.y - p.y))) }
+                    }
+                    edge(a, b)
+                    edge(b, c)
+                    edge(c, a)
+                }
+                // The upper boundary is exclusive. A wall seen edge-on
+                // still occupies one cell, including at the outer boundary.
+                let lo = min(columns - 1, Int(left))
+                let hi = min(columns, max(lo + 1, Int(ceil(right))))
+                changes[row * stride + lo] += 1
+                changes[row * stride + hi] -= 1
+            }
+        }
+        for row in 0..<rows {
+            var layers = 0, start = 0
+            for column in 0...columns {
+                let delta = changes[row * stride + column]
+                if delta == 0 { continue }
+                if layers == 0 { start = column }
+                layers += delta
+                if layers == 0 {
+                    spans.append(Span(row: row, columns: start..<column))
+                    coveredCells += column - start
                 }
             }
         }

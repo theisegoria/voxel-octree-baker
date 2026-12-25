@@ -76,6 +76,8 @@ The native app and standalone Xcode CLI carry a precompiled coverage kernel. Try
 
 Choose **File → Import Capture…**, select [Block.voxelscan](Examples/Block.voxelscan), then save a new project beside the capture. The editor opens the embedded mesh. The [import guide](docs/Engine.md#import-a-voxel-scan) explains the manifest reference, suggested cell size and closed-solid option. The example uses generated geometry and six flat colours.
 
+The live Voxel Scan map projects the mesh onto the floor plan. Each square touched by the projection counts once, including furniture and walls viewed from above. The area is an estimate of coverage. It uses 10 cm squares up to 25.6 m across, then scales both axes together to fit the longest side in 256 cells. This display does not change the exported geometry or voxel size.
+
 New scans keep the sampled colour of each surviving triangle even if the palette has fewer entries. Voxel Scan uses those colours for Review, thumbnails and iPhone bakes. The Mac app and CLI use them when opening the scan. Use `scan-gltf` to give another editor a standard mesh with vertex colours. The exported file contains room geometry, so check it before sharing.
 
 ```sh
