@@ -177,10 +177,15 @@ struct GridFrame {
     let base: V3
     let cell: Float
     let scale: Float
+    let fittedOriginGap: Bool
     var maxCoord: Int { (1 << depth) - 1 }
 
     init(_ source: [Triangle], size requested: Float, limit: Int, scale: Float, fit: Bool) throws {
         guard let first = source.first else { throw StudioError("No triangle geometry in this scene.") }
+        guard requested.isFinite, requested > 0, scale.isFinite, scale > 0,
+              (2...1024).contains(limit), !fit || limit > 2 else {
+            throw StudioError("Invalid grid resolution, cell size or scale.")
+        }
         var low = first.a, high = low
         for tri in source {
             for point in [tri.a,tri.b,tri.c] {
@@ -192,16 +197,51 @@ struct GridFrame {
             }
         }
         let extent = simd_reduce_max(high - low) * scale
-        let cell = fit ? max(requested, extent / Float(limit - 2)) : requested
+        var cell = fit ? max(requested, extent / Float(limit - 2)) : requested
         guard extent / cell <= Float(limit - 1) else {
             throw StudioError("Scene exceeds \(limit) cells per axis. Increase the cell size, reduce the source scale or enable Fit.")
         }
-        base = low * scale - V3(repeating: cell * 0.5)
+        var base = low * scale - V3(repeating: cell * 0.5)
+        guard base.x.isFinite, base.y.isFinite, base.z.isFinite else {
+            throw StudioError("The scaled grid origin is out of range.")
+        }
         var depth = 1
         while Float(1 << depth) < extent / cell + 1 { depth += 1 }
+        // At a distant placement, rounding the stored Float origin can move a
+        // whole face outside the grid. Preserve every axis that already fits.
+        let firstCell = Self.point(low,scale:scale,origin:base,cell:cell)
+        let lastCell = Self.point(high,scale:scale,origin:base,cell:cell)
+        for k in 0..<3 where firstCell[k] < 0 || lastCell[k] > Double(1 << depth) {
+            // The greatest representable origin at or below the true minimum
+            // leaves as much room as possible for the other end of this axis.
+            let lower = Double(low[k]) * Double(scale)
+            let nearest = Float(lower)
+            base[k] = Double(nearest) > lower ? nearest.nextDown : nearest
+        }
+        var end = simd_reduce_max(Self.point(high,scale:scale,origin:base,cell:cell))
+        // A flat panel can sit hundreds of cells from the closest Float
+        // origin even when its own span is tiny. Fit the actual upper edge
+        // only when necessary. A fixed-size bake never changes its step.
+        let fitGap = fit && end > Double(limit)
+        if fitGap {
+            let span = simd_reduce_max(D(high) * Double(scale) - D(base))
+            let step = span / (Double(limit) - 0.5)
+            let rounded = Float(step)
+            cell = Double(rounded) < step ? rounded.nextUp : rounded
+            guard cell.isFinite, cell > 0 else { throw StudioError("The fitted cell size is out of range.") }
+            end = span / Double(cell)
+        }
+        while end > Double(1 << depth) {
+            guard (1 << depth) < limit else {
+                throw StudioError("The grid cannot resolve the source at these coordinates. Move the mesh closer to the origin or increase the cell size.")
+            }
+            depth += 1
+        }
+        self.base = base
         self.depth = depth
         self.cell = cell
         self.scale = scale
+        fittedOriginGap = fitGap
     }
 
     /// Work relative to the actual serialized grid. At the far end of a
@@ -244,6 +284,7 @@ struct Grid {
     let depth: Int
     let origin: V3
     let voxelSize: Float
+    let fittedOriginGap: Bool
     let cells: [Int: Surface]
     let triangles: Int
     let solidStats: SolidStats?
@@ -328,6 +369,7 @@ struct Grid {
         faceLists = retainFaces ? faces : nil
         self.origin = base
         voxelSize = cell
+        fittedOriginGap = frame.fittedOriginGap
         cells = result
         triangles = source.count
     }

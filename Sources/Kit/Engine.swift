@@ -193,16 +193,22 @@ public enum Engine {
         }
         let scene = try grid(project, preview: true)
         let positions = scene.cells.keys.sorted().map { ($0, Grid.position($0)) }
+        // A forced origin gap is empty space, not part of the model. Frame
+        // the occupied range in that case only. Keep the actual Morton keys.
+        var first = SIMD3<Int>(repeating: scene.fittedOriginGap ? (1 << scene.depth) - 1 : 0)
         var extent = SIMD3<Int>(repeating: 0)
         var layers = [Float](repeating: 0, count: 1 << scene.depth)
         for (_, p) in positions {
-            for k in 0..<3 { extent[k] = max(extent[k],p[k]) }
+            for k in 0..<3 {
+                first[k] = min(first[k],p[k])
+                extent[k] = max(extent[k],p[k])
+            }
             layers[p.z] += 1
         }
-        let center = V3(extent) * 0.5
-        let span = Float(max(extent.x,extent.y,extent.z) + 1)
+        let center = (V3(first) + V3(extent)) * 0.5
+        let span = Float(max(extent.x-first.x,extent.y-first.y,extent.z-first.z) + 1)
         let unit = 2.1 / span, separation = Float(project["gap"])
-        let last = Int(Double(extent.z) * project["clip"])
+        let last = first.z + Int(Double(extent.z-first.z) * project["clip"])
         var mesh = Mesh()
         for (key,p) in positions where p.z <= last {
             guard let surface = scene.cells[key] else { continue }
@@ -214,7 +220,7 @@ public enum Engine {
                 let prefix = UInt32(key >> (3 * max(1,scene.depth - 3))) &* 2654435761
                 color = V3(Float(prefix & 255),Float((prefix >> 8) & 255),Float((prefix >> 16) & 255)) / 330 + V3(repeating: 0.19)
             case 3:
-                let d = Float(p.z) / Float(max(1,extent.z))
+                let d = Float(p.z-first.z) / Float(max(1,extent.z-first.z))
                 color = V3(0.16,0.22,0.40) + V3(0.66,0.61,0.29) * d
             default: color = surface.color
             }
@@ -240,7 +246,7 @@ public enum Engine {
             ("Preview cells", "\(scene.cells.count)"),
             ("Preview step", String(format:"%.2f cm",scene.voxelSize * 100)),
             ("Tree depth", "\(scene.depth)")
-        ], curves: [Array(layers.prefix(extent.z + 1))], labels: ["Occupied cells by Z slice"])
+        ], curves: [Array(layers[first.z...extent.z])], labels: ["Occupied cells by Z slice"])
     }
 
     private static func surfacePath(_ project: Project) -> String {

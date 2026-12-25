@@ -45,6 +45,112 @@ private func contacts() -> [Triangle] {
     #expect(report.passed && report.missingCells == 0)
 }
 
+@Test func coverageKeepsBothDistantPanelsInTheStoredGrid() throws {
+    // The old Float origin rounded up to 350000, placing the first panel
+    // 0.596 cells outside the grid and silently baking only the second.
+    var p = Project()
+    p.inputName = "panels.obj"
+    p.input = Data("""
+    v 500000 0 0
+    v 500000 1 0
+    v 500000 0 1
+    v 500001 0 0
+    v 500001 1 0
+    v 500001 0 1
+    f 1 2 3
+    f 4 5 6
+    """.utf8)
+    p["cell"] = 1
+    p["scale"] = 0.7
+    let source = try Triangle.scene(p)
+    let grid = try Grid(source,size:0.01,limit:1024,scale:0.7,retainFaces:true)
+    #expect(grid.origin == V3(Float(350_000).nextDown,-0.005,-0.005))
+    #expect(Set(grid.cells.keys.map { Grid.position($0).x }) == Set([2,72]))
+    let coarse = try Engine.grid(p,preview:true)
+    #expect(!coarse.fittedOriginGap)
+    #expect(Set(coarse.cells.keys.map { Grid.position($0).x }) == Set([1,39]))
+    let bytes = Octree.encode(grid)
+    #expect(try PartitionedBake.data(p).0 == bytes)
+    let report = try SurfaceCoverage.inspect(p).report
+    #expect(report.passed && report.matchedCells > 4_800)
+    // The refinement reader checks that all stored corners are in range.
+    let tree = try Octree(data:bytes)
+    let index = try RefinedScene.encode(tree:tree,grid:grid,faces:source,scale:0.7)
+    let scene = try RefinedScene(snapshot:bytes,refinement:index)
+    let first = try #require(scene.cast(from:[349999,0.1,0.1],direction:[1,0,0]))
+    let last = try #require(scene.cast(from:[350001,0.1,0.1],direction:[-1,0,0]))
+    #expect(first.triangle == 0 && last.triangle == 1)
+    #expect(abs(first.distanceMeters - (500000 * Double(Float(0.7)) - 349999)) < 1e-6)
+}
+
+@Test func coverageGrowsTheGridWhenOnlyTheFarPanelWouldBeClipped() throws {
+    let positions: [Float] = [1_000_000,1_000_000.5]
+    let panels = positions.map { x in
+        Triangle(V3(x,0,0),V3(x,0.125,0),V3(x,0,0.125),V3(repeating:1))
+    }
+    // The span alone takes 30 cells, but the nearest usable origin places
+    // the faces at 2.384 and 32.384. They cannot both fit in a 32-cell cube.
+    let grid = try Grid(panels,size:0.005,limit:1024,scale:0.3)
+    #expect(grid.depth == 6 && grid.voxelSize == 0.005)
+    #expect(Set(grid.cells.keys.map { Grid.position($0).x }) == Set([2,32]))
+    #expect(throws:StudioError.self) { try Grid(panels,size:0.005,limit:32,scale:0.3) }
+}
+
+@Test func coverageFitsPreviewOriginGapWithoutChangingFixedExport() throws {
+    var settings = Project()
+    settings["cell"] = 10
+    settings["scale"] = 0.7
+    settings["clip"] = 0.5
+    // The nearest usable origin is ~52.079 metres before the panel. That
+    // fits the export but used to prevent opening it in the 40-cell preview.
+    for axis in [0,2] {
+        let vertices = axis == 0 ? "v 1000000000 0 0\nv 1000000000 1 0\nv 1000000000 0 1"
+                                 : "v 0 0 1000000000\nv 1 0 1000000000\nv 0 1 1000000000"
+        let p = try Engine.importing(Data((vertices + "\nf 1 2 3\n").utf8),named:"distant.obj",into:settings)
+        #expect(p["cell"] == 10 && p["fit"] == 0)
+        let coarse = try Engine.grid(p,preview:true)
+        #expect(coarse.fittedOriginGap && coarse.voxelSize > 1.3 && coarse.voxelSize < 1.4)
+        #expect(coarse.cells.count == 1 && coarse.depth == 6)
+        #expect(Set(coarse.cells.keys.map { Grid.position($0)[axis] }) == Set([39]))
+        let view = try Engine.preview(p,mode:3,time:0)
+        #expect(view.curves == [[1]] && view.mesh.vertices.count == 36)
+        let positions = view.mesh.vertices.map { $0.position[axis] }
+        #expect(positions.min() == -1.05 && positions.max() == 1.05)
+        let full = try Engine.grid(p,preview:false)
+        #expect(!full.fittedOriginGap && full.voxelSize == 0.1 && full.depth == 10)
+        #expect(Set(full.cells.keys.map { Grid.position($0)[axis] }) == Set([520]))
+        let bytes = Octree.encode(full)
+        #expect(try PartitionedBake.data(p).0 == bytes)
+        var fitted = p
+        fitted["fit"] = 1
+        #expect(try Engine.baked(fitted).bytes == bytes)
+    }
+}
+
+@Test func coverageFitAccountsForAnUnrepresentableOriginAtTheGridLimit() throws {
+    let x: Float = 1_000_000_000
+    let face = Triangle(V3(x,0,0),V3(x,1,0),V3(x,0,1),V3(repeating:1))
+    let grid = try Grid([face],size:0.01,limit:1024,scale:0.7,fit:true)
+    #expect(grid.fittedOriginGap && grid.depth == 10)
+    #expect(grid.voxelSize > 0.05 && grid.voxelSize < 0.051)
+    #expect(Set(grid.cells.keys.map { Grid.position($0).x }) == Set([1023]))
+    #expect(try PartitionedBake.data([face],size:0.01,scale:0.7,fit:true).0 == Octree.encode(grid))
+    for value: Float in [0,-1,.infinity,.nan] {
+        #expect(throws:StudioError.self) { try GridFrame([face],size:value,limit:40,scale:0.7,fit:true) }
+        #expect(throws:StudioError.self) { try GridFrame([face],size:0.1,limit:40,scale:value,fit:true) }
+    }
+}
+
+@Test func coverageRefusesUnrepresentablePlacementBeforeBaking() throws {
+    let x: Float = 1_000_000_000
+    let face = Triangle(V3(x,0,0),V3(x,1,0),V3(x,0,1),V3(repeating:1))
+    // The gap to the preceding Float origin exceeds 52 metres at this scale.
+    #expect(throws:StudioError.self) { try GridFrame([face],size:0.01,limit:1024,scale:0.7,fit:false) }
+    #expect(throws:StudioError.self) { try PartitionedBake.data([face],size:0.01,scale:0.7) }
+    let coarse = try Grid([face],size:1,limit:1024,scale:0.7)
+    #expect(Set(coarse.cells.keys.map { Grid.position($0).x }) == Set([52]))
+}
+
 @Test(.enabled(if:MTLCreateSystemDefaultDevice() != nil,"Requires a Metal device"))
 func coverageMetalRechecksDeepCornersAgainstDoubleIntervals() throws {
     let source = contacts()

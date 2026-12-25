@@ -97,7 +97,7 @@ Enable [solid interiors](SVO_FORMAT.md) to fill closed geometry and edit the res
 
 ## Pipeline
 
-1. Transform static triangles, discard degeneracies and compute a grid around the scene with a half-cell margin. For each candidate cell, test overlap against the triangle normal, nine edge cross products and the three box axes. This produces a conservative surface shell. Overlaps use the last triangle in source order.
+1. Transform static triangles, discard degeneracies and compute a grid around the scene, aiming for a half-cell margin. For each candidate cell, test overlap against the triangle normal, nine edge cross products and the three box axes. This produces a conservative surface shell. Overlaps use the last triangle in source order.
 2. Interleave X, Y and Z bits into Morton keys. Sort them and partition the ranges recursively by successive three-bit prefixes. Allocate siblings consecutively, starting with six resident node levels. Group deeper subtrees by their five-digit parent prefix.
 3. Validate reachability, child ranges, uniform leaf depth, unique ownership of every node and attribute, and section bounds before writing. The app validates the full file. The portable CPU runtime can load subtree ranges on demand.
 
@@ -282,6 +282,8 @@ SVO_EXTENDED_METAL=1 swift test -c release -j 3 --no-parallel --filter MetalBake
 ```
 
 The CPU promotes source coordinates to double precision before applying scale, subtracting the stored origin and dividing by cell size. It computes bounds and separating-axis intervals with a conservative margin of 0.00005 cell widths. Earlier versions could round a triangle past this margin on a 1024³ grid. Rebuilding a mesh near such a boundary can change occupied cells or normal bytes. The file layout is unchanged.
+
+Far from the world origin, rounding the stored Float32 grid corner can put an entire face outside the grid. The baker checks both ends of each axis against the stored corner. If a face would be clipped, the baker adjusts that axis and increases tree depth when needed, keeping the cell size. If the remaining gap exceeds the grid budget, **Fit** increases the step to cover it. The 40-cell mesh preview fits independently and frames the occupied cells in that case. A fixed-size export keeps the requested step and reports a placement error if the mesh still cannot fit. Recenter the source to preserve finer detail. Rebuild affected snapshots and their refinement indices together. Existing files keep their original coordinates.
 
 A Metal threadgroup examines up to 256 candidate centres against single-precision copies of the intervals. Each cell owns one output slot containing a Morton key, a rejection sentinel or a request to recheck a projection close to an interval limit. The CPU resolves those requests with the original double-precision intervals. A batch holds at most 1,048,576 candidates and 8,192 triangle segments. The CPU assigns colours and normals in source order so the last overlapping triangle wins. Solid filling, edits, sorting and encoding still run on the CPU.
 
