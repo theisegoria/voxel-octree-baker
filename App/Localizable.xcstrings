@@ -1124,6 +1124,8 @@
         }
       }
     },
+    "Missing glTF material.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Missing glTF material."}},"ja":{"stringUnit":{"state":"translated","value":"glTF が参照するマテリアルが見つかりません。"}}}},
+    "Use glTF base colour, roughness and metallic factors between 0 and 1.": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Use glTF base colour, roughness and metallic factors between 0 and 1."}},"ja":{"stringUnit":{"state":"translated","value":"glTF のベースカラー、粗さ、金属度の各係数に 0 以上 1 以下の値を指定してください。"}}}},
     "Expected embedded base64 glTF buffers with valid lengths.": {
       "extractionState": "manual",
       "localizations": {

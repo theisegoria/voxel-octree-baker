@@ -24,6 +24,17 @@ private struct Soup {
 
 @Suite(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "Requires a Metal device"))
 struct MetalBakeTests {
+    @Test func scalarMaterialBytesMatchCPUAcrossCoveragePaths() throws {
+        let a = V3.zero, b = V3(1,0,0), c = V3(0,1,0)
+        let faces = [Triangle(a,b,c,[1,0,0]), Triangle(a,c,b,material:.init([0,0,1],roughness:37,metalness:228))]
+        let reference = try Grid(faces,size:1/64,limit:1024)
+        #expect(reference.cells.values.allSatisfy { $0.roughness == 37 && $0.metalness == 228 })
+        let bytes = Octree.encode(reference)
+        let gpu = try Grid(faces,size:1/64,limit:1024,metal:true)
+        #expect(Octree.encode(gpu) == bytes)
+        #expect(try PartitionedBake.data(faces,size:1/64,metal:.automatic).0 == bytes)
+    }
+
     @Test func coverageLibraryAndFreshProfile() throws {
         let actual = try MetalVoxelizer().startup
         #if SWIFT_PACKAGE

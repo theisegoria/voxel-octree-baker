@@ -132,6 +132,90 @@ private func mirroredGLTF(indexType: Int?, lastIndex: UInt32 = 0) throws -> Data
     await #expect(throws:CancellationError.self) { try await task.value }
 }
 
+@Suite struct GLTFMaterialTests {
+    // Repeat one primitive with different materials on two mirrored instances.
+    private func layers(_ factors: [[String:Any]], using ids: [Int]) throws -> Data {
+        let data = try mirroredGLTF(indexType:nil)
+        var scene = try #require(JSONSerialization.jsonObject(with:data) as? [String:Any])
+        scene["materials"] = factors.map { ["pbrMetallicRoughness":$0] }
+        let parts: [[String:Any]] = ids.map { ["attributes":["POSITION":0], "material":$0] }
+        scene["meshes"] = [["primitives":parts]]
+        return try JSONSerialization.data(withJSONObject:scene)
+    }
+
+    @Test func lastSurfaceCarriesTheWholeMaterialAcrossPartitions() throws {
+        #expect(MemoryLayout<Triangle>.stride == 64)
+        #expect(MemoryLayout<Surface>.stride == 48)
+        let data = try layers([
+            ["baseColorFactor":[1,0,0,1], "roughnessFactor":0, "metallicFactor":1],
+            ["baseColorFactor":[0,1,0,1], "roughnessFactor":0.5, "metallicFactor":0.75]
+        ], using:[0,1])
+        let faces = try GLTF.read(data)
+        try #require(faces.count == 4)
+        #expect(faces[0].material.roughness == 0 && faces[0].material.metalness == 255)
+        let grid = try Grid(faces,size:1/64,limit:1024)
+        #expect(grid.depth > 6)
+        #expect(grid.cells.values.allSatisfy { $0.bytes == [0,255,0,128,128,128,191,0] })
+        let (packed, report) = try PartitionedBake.data(faces,size:1/64)
+        #expect(report.partitions > 1 && packed == Octree.encode(grid))
+    }
+
+    @Test func gltfFactorDefaultsAreDistinctFromUnassignedSurfaces() throws {
+        let assigned = try GLTF.read(layers([["roughnessFactor":0], ["metallicFactor":0]], using:[0,1]))
+        try #require(assigned.count == 4)
+        #expect(assigned[0].color == V3(repeating:1))
+        #expect(assigned[0].material.roughness == 0 && assigned[0].material.metalness == 255)
+        #expect(assigned[1].material.roughness == 255 && assigned[1].material.metalness == 0)
+        let plain = try GLTF.read(mirroredGLTF(indexType:nil))
+        #expect(plain.allSatisfy { $0.material.roughness == 184 && $0.material.metalness == 0 })
+        let invalid: [[String:Any]] = [["roughnessFactor":-0.05], ["metallicFactor":1.01],
+                                      ["baseColorFactor":[1,1,1]], ["baseColorFactor":[0,0,2,1]]]
+        for pbr in invalid {
+            let data = try layers([pbr],using:[0])
+            #expect(throws:StudioError.self) { try GLTF.read(data) }
+        }
+        let missing = try layers([[:]],using:[1])
+        #expect(throws:StudioError.self) { try GLTF.read(missing) }
+    }
+
+    @Test func solidStreamsAndLocalPaintRetainImportedFinish() throws {
+        let url = URL(fileURLWithPath:#filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Examples/Block.voxelscan/scene.gltf")
+        var scene = try #require(JSONSerialization.jsonObject(with:Data(contentsOf:url)) as? [String:Any])
+        // A thin box spans multiple stream chunks, with room for interior paint.
+        scene["nodes"] = [["mesh":0, "scale":[1.0,0.125,0.125]] as [String:Any]]
+        let pbr = ["roughnessFactor":0.2, "metallicFactor":0.8]
+        scene["materials"] = Array(repeating:["pbrMetallicRoughness":pbr],count:6)
+        let source = try JSONSerialization.data(withJSONObject:scene)
+        var p = try Engine.importing(source,named:"Plated.gltf",into:Project())
+        p["cell"] = 1.5625
+        p.solid = true
+        let original = try SolidPublication(Project.read(p.encoded()))
+        let center = Grid.morton(32,4,4)
+        func sample(_ version: SolidPublication) throws -> [UInt8] {
+            let tree = version.stream.tree
+            let offset = try #require(tree.attribute(center))
+            return Array(tree.bytes[offset..<(offset + 8)])
+        }
+        let interior: [UInt8] = [158,158,158,51,255,255,204,0]
+        #expect(original.stream.depth > 6 && original.stream.materials == [interior])
+        #expect(try sample(original) == interior)
+        let paint = try VolumeEdit.parse("paint,0,0.0625,0,0.02,slate")
+        let painted = try original.appending([paint])
+        let rgb = try sample(painted)
+        #expect(rgb[0] != interior[0] && rgb[3...] == interior[3...])
+        let finish = try VolumeEdit.parse("roughness,0,0.0625,0,0.02,7")
+        let adjusted = try painted.appending([finish])
+        var expected = rgb
+        expected[3] = 7
+        #expect(try sample(adjusted) == expected)
+        p.edits = [paint,finish]
+        p.partitioned = true
+        let split = try Engine.streamed(p)
+        #expect(split.flattened == adjusted.stream.flattened && split.materials == [interior])
+    }
+}
+
 @Test func fullResolutionRayPreviewReadsBakedFiles() throws {
     let original = try Engine.preview(Project(),mode:4,time:0)
     let bytes = try #require(original.octree)

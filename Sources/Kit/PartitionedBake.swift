@@ -789,7 +789,7 @@ enum PartitionedBake {
                 let tile = place.y * 32 + place.x
                 func fill(_ x: Int, _ y: Int, _ span: ClosedRange<Int>, _ index: Int) {
                     guard let zs = clamp(span, wz) else { return }
-                    let material = Surface(color: source[index].color * 0.62, normal: V3(0, 0, -1))
+                    let material = source[index].material.interior
                     for z in zs {
                         let at = slot(x, y, z)
                         if occupied[at] { continue }

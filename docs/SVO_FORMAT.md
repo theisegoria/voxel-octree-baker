@@ -426,7 +426,7 @@ Each directory entry is 32 bytes. Entry zero is the resident chunk with prefix 0
 | 24 | CRC-32 of the chunk bytes, or 0 for an empty entry |
 | 28 | Reserved, zero |
 
-The material table follows the directory. It holds one 8-byte attribute record per closed source shell, in the order the fill processes shells, which is by lowest source triangle. Each record is 62% of that triangle's base colour with the placeholder negative-Z normal. It is the nominal interior material of the shell. A fill span still takes its colour from its own entry face, so a shell with several base colours can contain interior cells that differ from its record. Surface bakes, terrain and version 1 input have an empty table.
+The material table follows the directory. It holds one 8-byte attribute record per closed source shell in order of lowest source triangle index. Each record uses that triangle’s roughness, metalness, 62% of its base colour and a placeholder negative-Z normal. This is the nominal interior material of the shell. Each fill span takes its material from its own entry face, so interior cells in a multi-material shell can differ from this record. Surface bakes, terrain and version 1 input have an empty table.
 
 Live chunks follow in directory order with no gaps. A chunk is its 8-byte nodes followed by its 8-byte attributes, in version 1 order. Child indices are relative to the chunk.
 

@@ -305,11 +305,11 @@ enum Solid {
     }
 
     /// One nominal interior record per closed shell, in fill order. A span
-    /// still takes 62% of its own entry face, so a shell with several base
-    /// colours can hold interior cells that differ from its record.
+    /// takes the finish and 62% of the colour of its own entry face, so a
+    /// multi-material shell can hold cells that differ from this record.
     static func interiorMaterials(_ source: [Triangle]) throws -> [[UInt8]] {
         try components(source).compactMap { group in
-            group.first.map { Surface(color:source[$0].color * 0.62, normal:V3(0,0,-1)).bytes }
+            group.first.map { source[$0].material.interior.bytes }
         }
     }
 
@@ -345,7 +345,7 @@ enum Solid {
                     let low = scan.clip(hits[j].z), high = scan.clip(hits[j+1].z)
                     budget -= high-low+1
                     guard budget >= 0 else { throw StudioError("Solid volume exceeds budget. Increase cell size.") }
-                    let material = Surface(color:source[hits[j].index].color * 0.62, normal:V3(0,0,-1))
+                    let material = source[hits[j].index].material.interior
                     for z in low...high {
                         let code = Grid.morton(key%side,key/side,z)
                         if cells[code] == nil {

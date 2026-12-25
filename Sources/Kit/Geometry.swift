@@ -4,16 +4,43 @@ import simd
 typealias V3 = SIMD3<Float>
 
 struct Triangle {
+    /// Three scalar channels leave room for both finish bytes in the same
+    /// 16 bytes as the old SIMD3 colour. Meshes can have a million faces.
+    struct Material {
+        private let r, g, b: Float
+        let roughness, metalness: UInt8
+        var color: V3 { V3(r,g,b) }
+
+        init(_ color: V3, roughness: UInt8 = 184, metalness: UInt8 = 0) {
+            (r,g,b) = (color.x,color.y,color.z)
+            self.roughness = roughness
+            self.metalness = metalness
+        }
+
+        func surface(normal: V3) -> Surface {
+            Surface(color:color,normal:normal,roughness:roughness,metalness:metalness)
+        }
+
+        var interior: Surface {
+            Surface(color:color * 0.62,normal:V3(0,0,-1),roughness:roughness,metalness:metalness)
+        }
+    }
+
     let a: V3
     let b: V3
     let c: V3
-    let color: V3
+    let material: Material
+    var color: V3 { material.color }
 
     init(_ a: V3, _ b: V3, _ c: V3, _ color: V3) {
+        self.init(a,b,c,material:Material(color))
+    }
+
+    init(_ a: V3, _ b: V3, _ c: V3, material: Material) {
         self.a = a
         self.b = b
         self.c = c
-        self.color = color
+        self.material = material
     }
 
     static func scene(_ project: Project) throws -> [Triangle] {
@@ -100,6 +127,7 @@ struct Surface {
     var color: V3
     var normal: V3
     var roughness: UInt8 = 184
+    var metalness: UInt8 = 0
     var bytes: [UInt8] {
         withUnsafeBytes(of:packed.littleEndian) { Array($0) }
     }
@@ -110,7 +138,8 @@ struct Surface {
             p = V3((1 - abs(p.y)) * (p.x < 0 ? -1 : 1), (1 - abs(p.x)) * (p.y < 0 ? -1 : 1), p.z)
         }
         let base = byte(color.x) | byte(color.y)<<8 | byte(color.z)<<16 | UInt64(roughness)<<24
-        return base | byte(p.x * 0.5 + 0.5)<<32 | byte(p.y * 0.5 + 0.5)<<40
+        let oct = byte(p.x * 0.5 + 0.5)<<32 | byte(p.y * 0.5 + 0.5)<<40
+        return base | oct | UInt64(metalness)<<48
     }
 }
 
@@ -190,7 +219,7 @@ struct GridFrame {
     func candidate(_ tri: Triangle) -> Candidate? {
         guard let f = footprint(tri) else { return nil }
         return Candidate(xs:f.xs,ys:f.ys,zs:f.zs,test:BoxTest(f.a,f.b,f.c),
-                         sample:Surface(color:tri.color,normal:V3(simd_normalize(f.normal))))
+                         sample:tri.material.surface(normal:V3(simd_normalize(f.normal))))
     }
 }
 

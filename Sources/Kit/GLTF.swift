@@ -32,8 +32,27 @@ struct GLTF: Decodable {
     }
     struct Geometry: Decodable { let primitives: [Primitive] }
     struct Material: Decodable {
-        struct PBR: Decodable { let baseColorFactor: [Float]? }
+        struct PBR: Decodable {
+            let baseColorFactor: [Float]?
+            let roughnessFactor, metallicFactor: Double?
+        }
         let pbrMetallicRoughness: PBR?
+
+        /// The glTF scalar factors are linear. Only the base colour uses
+        /// the baker's display transfer function.
+        func baked() throws -> Triangle.Material {
+            let base = pbrMetallicRoughness?.baseColorFactor ?? [1,1,1,1]
+            let roughness = pbrMetallicRoughness?.roughnessFactor ?? 1
+            let metalness = pbrMetallicRoughness?.metallicFactor ?? 1
+            guard base.count == 4, base.allSatisfy({ (0...1).contains($0) }),
+                  (0...1).contains(roughness), (0...1).contains(metalness) else {
+                throw StudioError("Use glTF base colour, roughness and metallic factors between 0 and 1.")
+            }
+            func channel(_ i: Int) -> Float { pow(base[i],1 / 2.2) }
+            return Triangle.Material(V3(channel(0),channel(1),channel(2)),
+                                     roughness:UInt8((roughness * 255).rounded()),
+                                     metalness:UInt8((metalness * 255).rounded()))
+        }
     }
     struct Buffer: Decodable { let uri: String; let byteLength: Int }
     struct View: Decodable { let buffer, byteLength: Int; let byteOffset, byteStride: Int? }
@@ -137,13 +156,15 @@ struct GLTF: Decodable {
                 }
                 let vertices = try array(pos, positions: true)
                 let ids = try part.indices.map { try array($0, positions: false) }
-                var color = V3(0.67,0.75,0.79)
-                if let k = part.material, let materials, materials.indices.contains(k),
-                   let f = materials[k].pbrMetallicRoughness?.baseColorFactor, f.count == 4 {
-                    func channel(_ i: Int) -> Float { pow(min(1,max(0,f[i])),1 / 2.2) }
-                    color = V3(channel(0),channel(1),channel(2))
+                let material: Triangle.Material
+                if let k = part.material {
+                    guard let materials, materials.indices.contains(k) else { throw StudioError("Missing glTF material.") }
+                    material = try materials[k].baked()
+                } else {
+                    // Keep unassigned primitives identical to earlier bakes.
+                    material = Triangle.Material(V3(0.67,0.75,0.79))
                 }
-                try Self.append(vertices:vertices, ids:ids, matrix:matrix, reflected:reflected, color:color, to:&result)
+                try Self.append(vertices:vertices, ids:ids, matrix:matrix, reflected:reflected, material:material, to:&result)
             }
         }
         for root in scenes[scene ?? 0].nodes { try visit(root, parent: matrix_identity_float4x4, parentReflected: false, depth: 0) }
@@ -151,7 +172,7 @@ struct GLTF: Decodable {
     }
 
     private static func append(vertices: Elements, ids: Elements?, matrix: simd_float4x4, reflected: Bool,
-                               color: V3, to result: inout [Triangle]) throws {
+                               material: Triangle.Material, to result: inout [Triangle]) throws {
         let length = ids?.count ?? vertices.count
         guard length % 3 == 0, result.count + length / 3 <= 1_000_000 else {
             throw StudioError("Expected complete triangles and at most one million primitives.")
@@ -174,7 +195,7 @@ struct GLTF: Decodable {
                 for k in Swift.stride(from: 0, to: length, by: 3) {
                     if k & 4095 == 0 { try Task.checkCancellation() }
                     let a = try point(k), b = try point(k+1), c = try point(k+2)
-                    result.append(reflected ? Triangle(a,c,b,color) : Triangle(a,b,c,color))
+                    result.append(reflected ? Triangle(a,c,b,material:material) : Triangle(a,b,c,material:material))
                 }
             }
         }
