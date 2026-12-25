@@ -12,6 +12,17 @@ struct ScanScreen: View {
                 ProgressView("Colouring the mesh").accessibilityIdentifier("scan.processing")
             case .review:
                 ReviewScreen(session: session)
+            case .partial(let message):
+                ContentUnavailableView {
+                    Label("The camera stopped", systemImage: "camera.fill")
+                } description: {
+                    Text(message)
+                    Text("You can still review the part of the room you scanned. Export it before leaving to keep it.")
+                } actions: {
+                    Button("Review partial scan") { Task { await session.finish() } }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("scan.recover")
+                }
             case .failed(let message):
                 ContentUnavailableView("The scan stopped", systemImage: "exclamationmark.triangle", description: Text(message))
             case .ready, .scanning, .paused, .ended:

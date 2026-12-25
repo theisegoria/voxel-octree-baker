@@ -27,6 +27,8 @@ final class ScanSession {
         case ready, scanning, paused
         /// The source has nothing more to send (a replay reached its end). Finish makes the scan.
         case ended
+        /// The camera cannot resume, but the mesh and keyframes can still be processed.
+        case partial(String)
         case processing
         case review
         case failed(String)
@@ -79,7 +81,12 @@ final class ScanSession {
     }
 
     var overBudget: Bool { triangleCount > Self.triangleBudget }
-    var canFinish: Bool { (phase == .scanning || phase == .paused || phase == .ended) && triangleCount > 0 && keyframeCount > 0 }
+    var canFinish: Bool {
+        switch phase {
+        case .scanning, .paused, .ended, .partial: triangleCount > 0 && keyframeCount > 0
+        case .ready, .processing, .review, .failed: false
+        }
+    }
 
     func start() {
         guard phase == .ready else { return }
@@ -135,7 +142,7 @@ final class ScanSession {
             if phase == .scanning || phase == .paused { phase = .ended }
         case .failed(let message):
             stopCapture()
-            phase = .failed(message)
+            phase = canFinish ? .partial(message) : .failed(message)
         }
     }
 

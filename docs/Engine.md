@@ -409,6 +409,10 @@ The two files in the first row were identical. Most of the 151 MB in the last ro
 
 Use **File → Import Capture…** for the `.voxelscan` package from Voxel Scan. Save a new `.svoproject` beside the capture or in an enclosing folder. The app opens the new document after verification. The Mac app and CLI share the Swift package's capture validator. Xcode builds it as `VoxelOctreeBakerCompanionFormat` so several editors can share a workspace.
 
+If the iPhone camera stops with an error after recording mesh triangles and at least one keyframe, choose **Review partial scan**.
+Check the turntable for gaps or grey surfaces, then choose **Export** before leaving Review. **Send** shares the saved package.
+The camera session ends on failure. Recovery uses only frames still in memory, so closing the scan or quitting the app loses an unsaved room.
+
 ```sh
 svo-bake import-scan Room.voxelscan --out Room.svoproject
 svo-bake bake Room.svoproject --partitioned --out Room.svo

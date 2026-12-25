@@ -55,7 +55,42 @@ import simd
         source.output.yield(.camera(matrix_identity_float4x4))
         for _ in 0..<100 where session.phase == .scanning { try await Task.sleep(for: .milliseconds(5)) }
         #expect(session.phase == .failed("Camera unavailable"))
-        #expect(source.stopCount == 1 && session.cameraTrail.isEmpty)
+        #expect(source.stopCount == 1 && session.cameraTrail.isEmpty && !session.canFinish)
+    }
+
+    @Test func aCameraFailureKeepsTheCapturedRoomForReviewAndExport() async throws {
+        let fixture = try #require(AppLaunch.fixture("Room.scanrec"))
+        var recording = try ScanRecording(Data(contentsOf: fixture))
+        recording.anchors.removeAll { $0.timestamp > 8 }
+        recording.keyframes.removeAll { $0.timestamp > 8 }
+        let control = try await Self.replayed { $0 = recording }
+        await control.finish()
+        let reference = try #require(control.prepared)
+
+        let source = SourceProbe(), session = ScanSession(source: source)
+        session.start()
+        for event in recording.anchors { source.output.yield(.mesh(event.snapshot)) }
+        for frame in recording.keyframes { source.output.yield(.frame(frame)) }
+        source.output.yield(.failed("Camera stopped"))
+        // Late callbacks must not change the recoverable snapshot.
+        let anchor = try #require(recording.anchors.first)
+        source.output.yield(.meshRemoved(anchor.snapshot.id))
+        source.output.yield(.finished)
+        for _ in 0..<400 where source.stopCount == 0 { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(session.phase == .partial("Camera stopped") && session.canFinish)
+        #expect(session.triangleCount == control.triangleCount && session.keyframeCount == recording.keyframes.count)
+        session.resume()
+        #expect(session.phase == .partial("Camera stopped"))
+        await session.finish()
+        #expect(session.phase == .review && source.stopCount == 1 && !session.canFinish)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = CaptureStore(folder: folder)
+        let url = try #require(await session.export(to: store))
+        let saved = try VoxelScan.read(url)
+        #expect(saved.scene == reference.gltf && saved.classes == reference.classes)
+        #expect(saved.manifest.studio == reference.studio)
+        #expect(store.scans.count == 1 && store.scans.first?.problem == nil)
     }
 
     @Test func theReplayFillsTheScanScreen() async throws {

@@ -116,6 +116,19 @@ What it holds:
 `Room.scanrec` is a `ScanRecording` (`Sources/ScanCore/ScanRecording.swift`): little-endian, the bytes `SCNR`, version 1,
 the anchor versions and the keyframes, each with its time. It contains no real camera picture and no real place.
 
+### Recovering a partial room
+
+`RoomReplayTests.aCameraFailureKeepsTheCapturedRoomForReviewAndExport` stops the fixture at eight seconds.
+It sends a terminal camera failure followed by a late mesh removal and end event. Review must retain the
+same geometry, classes and studio metadata as a normal finish at that point. Export must produce a valid
+library entry. A failure before the first usable frames still shows the error without offering recovery.
+
+In a 25 December 2026 Mac host replay, both an active scan and a paused scan retained 2,456 triangles and
+15 keyframes. The Mac CLI imported the recovered package and baked a partitioned surface at 2 cm. Six
+128 × 128 axis views yielded 37,430 matched hits, no missed triangle hits and 170 extra voxel hits.
+This check used synthetic input and host storage. Real camera failures, iPhone file protection and AirDrop
+remain [device checks](DEVICE_CHECKS.md).
+
 ### Checking surface filters in Review
 
 The four final anchors contain 2,456 triangles including the overlapping seams. Turn off Walls, Floor and Ceiling

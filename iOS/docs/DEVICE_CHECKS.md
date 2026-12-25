@@ -47,6 +47,7 @@ end.
 | 21 | Lock the phone, then read the app's Documents over USB | The scan files cannot be read while the phone is locked (complete file protection) | Unverified |
 | 22 | Files app | Scans show under On My iPhone, Voxel Scan, as `.voxelscan` packages | Unverified |
 | 23 | Delete a scan in Library | It asks first, then the bundle is gone from Files as well | Unverified |
+| 23a | A terminal camera error ends a room scan with triangles and keyframes | **Review partial scan** opens the captured surfaces. Export before leaving, transfer the package to the Mac and import it at the suggested cell size. A temporary tracking interruption alone does not end the scan. | Unverified |
 
 ## Voxel View
 
