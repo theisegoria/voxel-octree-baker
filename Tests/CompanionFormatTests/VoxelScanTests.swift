@@ -31,6 +31,79 @@ enum Fixture {
 }
 
 @Suite struct RoomScanTests {
+    @Test(arguments: [false, true])
+    func overlappingAnchorsRemainSurfaces(reversed: Bool) throws {
+        // Two separate patches A and B appear in both anchors. The palette
+        // groups by colour, so the matching faces arrive as A, B, A, B.
+        let points: [SIMD3<Float>] = [.zero, [0.5, 0, 0], [0, 0.5, 0], [1, 0, 0], [1.5, 0, 0], [1, 0.5, 0]]
+        var anchors = MeshAnchorStore()
+        anchors.update(.init(id: Fixture.captureId, transform: matrix_identity_float4x4, vertices: points,
+                             faces: [0, 1, 2, 3, 4, 5], classifications: [1, 1]))
+        var shifted = matrix_identity_float4x4
+        shifted.columns.3.x = 1
+        anchors.update(.init(id: UUID(), transform: shifted, vertices: points.map { $0 - SIMD3(1, 0, 0) },
+                             faces: reversed ? [2, 1, 0, 5, 4, 3] : [1, 2, 0, 3, 4, 5], classifications: [4, 4]))
+        let joined = anchors.worldMesh()
+        let mesh = ScanMesh(positions: joined.positions, indices: joined.indices, classes: joined.classes)
+        let room = try VoxelScan.prepare(mesh, views: [])
+        #expect(!room.studio.closed && room.mesh.triangleCount == 4)
+        let blue = SIMD3<UInt8>(15, 25, 240), red = SIMD3<UInt8>(230, 45, 35)
+        var scan = try VoxelScan.prepare(mesh, colours: mesh.classes.map { $0 == 4 ? blue : red })
+        #expect(!scan.studio.closed && scan.studio.triangleCount == 4)
+        #expect(scan.classes == Data([4, 4, 1, 1]))
+        let faces = try GLTF.read(scan.gltf)
+        try #require(faces.count == 4)
+        for (i, face) in faces.enumerated() {
+            let colour = i < 2 ? blue : red
+            for c in 0..<3 { #expect(Fixture.byte(face.color[c]) == Int(colour[c])) }
+            let normal = simd_cross(face.b - face.a, face.c - face.a)
+            #expect((normal.z < 0) == (i < 2 && reversed))
+        }
+
+        let root = try Fixture.folder()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for legacy in [false, true] {
+            // A v1 scan saved before duplicate detection can record closed=true.
+            scan.studio.closed = legacy
+            let stem = legacy ? "Legacy" : "New"
+            let bundle = root.appendingPathComponent(stem + ".voxelscan")
+            let out = root.appendingPathComponent(stem + ".svoproject")
+            let manifest = try Fixture.write(scan, to: bundle)
+            let capture = try VoxelScan.read(bundle)
+            #expect(capture.manifest == manifest && capture.scene == scan.gltf && capture.classes == scan.classes)
+            for split in [false, true] {
+                for parity in [false, true] {
+                    do {
+                        try Engine.importScan(bundle, to: out, solid: true, partitioned: split, shellParity: parity)
+                        Issue.record("A duplicate sheet was accepted as a solid.")
+                    } catch let error as StudioError {
+                        #expect(error.message.contains(legacy ? "Coincident faces" : "This scan has open edges"))
+                        #expect(error.message.contains("surface"))
+                    }
+                    #expect(!FileManager.default.fileExists(atPath: out.path))
+                }
+            }
+            try Engine.importScan(bundle, to: out)
+            let project = try Project.read(Data(contentsOf: out))
+            #expect(project.input == scan.gltf && project.solid != true)
+            #expect(try Engine.baked(project).leaves > 0)
+        }
+    }
+
+    @Test func interleavedClosedShellsKeepSharedEdges() throws {
+        let first: [SIMD3<Float>] = [.zero, [1, 0, 0], [0, 1, 0], [0, 0, 1]]
+        var mesh = ScanMesh(positions: first + first.map { $0 + SIMD3(2, 0, 0) })
+        let sides: [[UInt32]] = [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]]
+        for side in sides {
+            mesh.indices += side
+            mesh.indices += side.map { $0 + 4 }
+        }
+        let scan = try VoxelScan.prepare(mesh, colours: .init(repeating: SIMD3(30, 60, 90), count: 8))
+        #expect(scan.studio.closed)
+        let faces = try GLTF.read(scan.gltf)
+        #expect(try Solid.roots(faces) == [0, 1, 0, 1, 0, 1, 0, 1])
+    }
+
     @Test func roomImportsAtTwoCentimetresWithNoMissedTriangleSamples() throws {
         let root = try Fixture.folder()
         defer { try? FileManager.default.removeItem(at:root) }

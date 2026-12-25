@@ -92,18 +92,26 @@ public enum ScanGeometry {
         return (moved, transform)
     }
 
-    /// True when every undirected edge has exactly two faces, so a solid bake may work.
+    /// Every edge must join two distinct faces. Test welded indices so overlapping
+    /// anchors cannot make a copy of the same triangle look like a closed shell.
     public static func isClosed(_ mesh: ScanMesh) -> Bool {
         guard mesh.triangleCount > 0 else { return false }
-        var edges = [UInt64: Int]()
-        edges.reserveCapacity(mesh.indices.count)
+        // Store the opposite corner of the first face, or -1 for a paired edge.
+        var opposite = [UInt64: Int]()
+        opposite.reserveCapacity(mesh.indices.count)
         for triangle in 0..<mesh.triangleCount {
             for corner in 0..<3 {
                 let a = mesh.indices[triangle * 3 + corner], b = mesh.indices[triangle * 3 + (corner + 1) % 3]
-                edges[UInt64(min(a, b)) << 32 | UInt64(max(a, b)), default: 0] += 1
+                guard a != b else { return false }
+                let key = UInt64(min(a, b)) << 32 | UInt64(max(a, b))
+                let c = Int(mesh.indices[triangle * 3 + (corner + 2) % 3])
+                if let first = opposite[key] {
+                    guard first >= 0, first != c else { return false }
+                    opposite[key] = -1
+                } else { opposite[key] = c }
             }
         }
-        return edges.values.allSatisfy { $0 == 2 }
+        return opposite.values.allSatisfy { $0 == -1 }
     }
 
     /// Vertices at the same position become one vertex. Scanner anchors overlap and repeat their seams.

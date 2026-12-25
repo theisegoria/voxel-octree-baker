@@ -23,7 +23,7 @@ extension Engine {
         let capture = try VoxelScan.read(bundle)
         let studio = capture.manifest.studio
         guard !(solid || shellParity) || studio.closed else {
-            throw StudioError("This scan has open edges. Import a surface instead of a solid.")
+            throw StudioError("This scan has open edges or duplicate faces. Import a surface instead of a solid.")
         }
         // Recheck the exact bytes being embedded, including when a capture was
         // replaced between the bundle validator's file hash and its scene read.

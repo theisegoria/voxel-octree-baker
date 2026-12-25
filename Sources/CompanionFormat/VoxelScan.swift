@@ -38,7 +38,8 @@ public enum VoxelScan {
         public var suggestedCellCm: Int
         /// `ARMeshClassification` raw values removed before export.
         public var droppedClasses: [Int]
-        /// True when every edge has exactly two faces.
+        /// True when every welded edge has two distinct faces. Older captures
+        /// counted duplicate triangles as neighbours, so solid fill checks again.
         public var closed: Bool
     }
 

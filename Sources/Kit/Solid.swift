@@ -217,9 +217,16 @@ enum Solid {
             guard simd_length_squared(simd_cross(SIMD3<Double>(t.b)-a, SIMD3<Double>(t.c)-a)) > 0 else {
                 throw StudioError("Solid fill requires nondegenerate triangles. Repair the mesh or use surface mode.")
             }
+            // Two triangles that share two edges have the same three corners.
+            // Compare face indices here, before merging their shell roots.
+            var neighbour = -1
             for edge in [Edge(t.a,t.b), Edge(t.b,t.c), Edge(t.c,t.a)] {
                 if let previous = owner[edge] {
                     guard previous >= 0 else { throw StudioError("Non-manifold edge. Repair the mesh or use surface mode.") }
+                    guard previous != neighbour else {
+                        throw StudioError("Coincident faces cannot enclose a solid. Remove duplicate faces or use surface mode.")
+                    }
+                    neighbour = previous
                     let a = root(i), b = root(previous)
                     parent[max(a,b)] = min(a,b)
                     fans?.connect(i,previous,along:edge,in:source)
