@@ -60,6 +60,9 @@ end.
 | 25 | Open CubeLive.gen2 | Generation 2 and 8,532 cells; the cube has a box cut from one corner | Unverified |
 | 26 | AirDrop an `.svo` baked on the Mac to the phone, or use Add | It opens in Voxel View and appears under On this iPhone | Unverified |
 | 27 | Add a file that is not an octree renamed to `.svo` | A message says why it was not added; nothing is added | Unverified |
+| 27a | Replace a selected octree in Files before confirming deletion. Repeat with a folder of the same name. | The replacement and all files in the folder survive. Review the updated list before deleting. | Unverified |
+| 27b | Open a large octree from a Files provider and edit the original after opening. | The Add screen stays responsive. The open view continues using the checked revision. A second import keeps both copies. | Unverified |
+| 27c | Pause the CPU replay, wait, toggle Wall and change scale, then resume. | Idle frame count stays fixed. Each edit updates the held pose. The walk resumes from the next pose. | Unverified |
 | 28 | Render scale menu | The picture gets sharper or coarser and the Size figure changes | Unverified |
 
 ## Voxel Scan photo reconstruction and on-device baking

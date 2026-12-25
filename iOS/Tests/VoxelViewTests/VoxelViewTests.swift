@@ -102,6 +102,35 @@ import simd
         #expect(image.width == 72 && image.height == 96)
     }
 
+    @Test func pausingStopsIdleWorkButStillRedrawsEditsAndResumesInPlace() async throws {
+        let file = try Self.aqueduct()
+        let path = CameraPath.walk(aroundMinimum: file.occupiedBoundsMinimum, maximum: file.occupiedBoundsMaximum)
+        let replay = ReplayPoseSource(path: path, speed: 0.5)
+        let model = ViewerModel(file: file, name: "Aqueduct", source: replay)
+        model.paused = true
+        model.start()
+        defer { model.stop() }
+        for _ in 0..<300 where model.stats.frames == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        let held = try #require(model.pose)
+        let first = model.stats.frames
+        #expect(first == 1)
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(model.stats.frames == first)
+        model.showWall = true
+        for _ in 0..<300 where model.stats.frames == first { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.stats.frames == first + 1)
+        model.renderScale = 0.75
+        for _ in 0..<300 where model.stats.frames < first + 2 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.stats.width == 108)
+        model.placement.fitToTable()
+        for _ in 0..<300 where model.stats.frames < first + 3 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.stats.frames == first + 3)
+        #expect(model.pose?.index == held.index)
+        model.paused = false
+        for _ in 0..<300 where model.pose?.index == held.index { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.pose?.index == held.index + 1)
+    }
+
     @Test func theCPUCompositorHonoursDepthWithoutChangingTheOtherHalf() throws {
         let file = try Self.aqueduct()
         let path = CameraPath.walk(aroundMinimum: file.occupiedBoundsMinimum, maximum: file.occupiedBoundsMaximum)
@@ -117,13 +146,15 @@ import simd
         }
     }
 
-    @Test func importingKeepsGoodFilesAndRefusesBadOnes() throws {
+    @Test func importingKeepsGoodFilesAndRefusesBadOnes() async throws {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("viewer-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: scratch) }
         let library = ViewerLibrary(folder: scratch.appendingPathComponent("Octrees"))
         let source = try #require(AppLaunch.fixture("CubeLive.gen2.svo"))
-        let first = try #require(library.importFile(from: source))
-        let second = try #require(library.importFile(from: source))
+        let firstImport = await library.importFile(from: source)
+        let first = try #require(firstImport)
+        let secondImport = await library.importFile(from: source)
+        let second = try #require(secondImport)
         #expect(first.name == "CubeLive.gen2" && second.name == "CubeLive.gen2 2")
         #expect(library.files.count == 2 && library.message == nil)
         #expect(first.detail == "Version 2, depth 5, 8,532 cells")
@@ -131,10 +162,99 @@ import simd
         #expect(protection == .complete || protection == nil)
         let bad = scratch.appendingPathComponent("Broken.svo")
         try Data("not an octree".utf8).write(to: bad)
-        #expect(library.importFile(from: bad) == nil)
+        let damaged = await library.importFile(from: bad)
+        #expect(damaged == nil && !library.adding)
         #expect(library.message?.hasPrefix("Broken.svo was not added.") == true)
         #expect(library.files.count == 2)
         library.delete(first)
         #expect(library.files.map(\.name) == ["CubeLive.gen2 2"])
+    }
+
+    @Test func librarySkipsFoldersAndLinksAndNeverDeletesReplacements() async throws {
+        let fm = FileManager.default
+        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: scratch) }
+        let library = ViewerLibrary(folder: scratch.appendingPathComponent("Octrees"))
+        try fm.createDirectory(at: library.folder, withIntermediateDirectories: true)
+        let url = library.folder.appendingPathComponent("Room.svo")
+        let source = try #require(AppLaunch.fixture("Aqueduct.svo"))
+        let data = try Data(contentsOf: source)
+        try data.write(to: url)
+        let alias = scratch.appendingPathComponent("Alias.svo")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: url)
+        let inLibrary = library.folder.appendingPathComponent("Link.svo")
+        try fm.createSymbolicLink(at: inLibrary, withDestinationURL: url)
+        library.refresh()
+        #expect(library.files.count == 1)
+        let original = try #require(library.files.first)
+        let refused = await library.importFile(from: alias)
+        #expect(refused == nil)
+        var changed = data
+        changed[changed.count - 1] ^= 1
+        try changed.write(to: url, options: .atomic)
+        library.delete(original)
+        #expect(try Data(contentsOf: url) == changed)
+        #expect(throws: OctreeError.self) { try original.open() }
+        let replacement = try #require(library.files.first)
+        try fm.removeItem(at: url)
+        try fm.createDirectory(at: url, withIntermediateDirectories: false)
+        let note = url.appendingPathComponent("notes.txt")
+        try Data("keep me".utf8).write(to: note)
+        library.delete(replacement)
+        library.deleteAll()
+        #expect(try String(contentsOf: note, encoding: .utf8) == "keep me")
+        #expect(try fm.destinationOfSymbolicLink(atPath: inLibrary.path) == url.path)
+        #expect(library.files.isEmpty)
+    }
+
+    @Test func openKeepsPrivateMappingWhenTheFileIsEditedInPlace() async throws {
+        let fm = FileManager.default
+        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: scratch) }
+        let library = ViewerLibrary(folder: scratch.appendingPathComponent("Octrees"))
+        let source = try #require(AppLaunch.fixture("Aqueduct.svo"))
+        let result = await library.importFile(from: source)
+        let item = try #require(result)
+        let opened = try item.open()
+        let original = try Data(contentsOf: source)
+        let handle = try FileHandle(forWritingTo: item.url)
+        try handle.write(contentsOf: Data(repeating: 0, count: original.count))
+        try handle.close()
+        library.delete(item)
+        #expect(fm.fileExists(atPath: item.url.path))
+        #expect(opened.canonicalData == original)
+        #expect(library.files.first?.readable == false)
+        if let damaged = library.files.first { library.delete(damaged) }
+        #expect(library.files.isEmpty)
+    }
+
+    @Test func inFlightEditsRequestOneFinalDrawWhilePaused() {
+        var draw = DrawFlight()
+        let waiting = draw.deferIfBusy()
+        #expect(!waiting)
+        draw.begin()
+        let first = draw.deferIfBusy()
+        let second = draw.deferIfBusy()
+        let needsRedraw = draw.complete()
+        #expect(first && second && needsRedraw)
+        let stillBusy = draw.deferIfBusy()
+        #expect(!stillBusy)
+        draw.begin()
+        let idle = draw.complete()
+        #expect(!idle)
+    }
+
+    @Test func cancellationLeavesNoPublishedOctree() async throws {
+        let fm = FileManager.default
+        let scratch = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: scratch) }
+        let source = try #require(AppLaunch.fixture("CubeShell.svo"))
+        let folder = scratch.appendingPathComponent("Octrees")
+        let task = Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try ViewerCopy().install(source, in: folder)
+        }
+        await #expect(throws: CancellationError.self) { try await task.value }
+        #expect(!fm.fileExists(atPath: folder.path))
     }
 }

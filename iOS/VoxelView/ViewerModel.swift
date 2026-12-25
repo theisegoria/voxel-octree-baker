@@ -24,10 +24,20 @@ final class ViewerModel {
     private(set) var stats = Stats()
     private(set) var renderer: ReplayMetal?
     private(set) var pose: PoseFrame?
-    var placement: OctreePlacement
-    var showWall = false
-    var paused = false
-    var renderScale: Double
+    var placement: OctreePlacement {
+        didSet { if oldValue != placement { refreshPausedImage() } }
+    }
+    var showWall = false {
+        didSet { if oldValue != showWall { refreshPausedImage() } }
+    }
+    var paused = false {
+        didSet {
+            if oldValue != paused, task != nil { source.hold(at: paused ? pose : nil) }
+        }
+    }
+    var renderScale: Double {
+        didSet { if oldValue != renderScale { refreshPausedImage() } }
+    }
     private(set) var hint: String?
 
     @ObservationIgnored private let source: any PoseSource
@@ -72,6 +82,10 @@ final class ViewerModel {
         hint = placement.place(camera: camera, u: u, v: v, aspect: 0.75) ? nil : "Tap the tiled floor below the horizon."
     }
 
+    private func refreshPausedImage() {
+        if paused && task != nil && renderer == nil { source.requestRedraw() }
+    }
+
     func start() {
         guard task == nil else { return }
         source.start()
@@ -79,7 +93,13 @@ final class ViewerModel {
             guard let frames = self?.source.frames else { return }
             for await frame in frames {
                 guard let self, !Task.isCancelled else { return }
-                if !self.paused || self.pose == nil { self.pose = frame }
+                if self.paused, let pose = self.pose {
+                    // A newer frame may already have been buffered at Pause.
+                    guard frame.index == pose.index else { continue }
+                } else {
+                    self.pose = frame
+                    if self.paused { self.source.hold(at: frame) }
+                }
                 guard self.renderer == nil, let scene = self.scene else { continue }
                 let width = max(16, Int((Double(Self.baseWidth) * self.renderScale).rounded()))
                 let height = max(16, Int((Double(Self.baseHeight) * self.renderScale).rounded()))
@@ -116,6 +136,7 @@ final class ViewerModel {
     func fallback() {
         hint = "Metal could not render this scene. Using CPU replay."
         renderer = nil
+        refreshPausedImage()
         times.removeAll()
     }
 

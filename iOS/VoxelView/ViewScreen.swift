@@ -44,22 +44,27 @@ struct ViewScreen: View {
             }
         }
         .onChange(of: renderScale) { _, scale in model?.renderScale = scale }
-        .task(id: item.url) { await open() }
+        .task(id: item) { await open() }
         .onDisappear { model?.stop() }
     }
 
     private func open() async {
         model?.stop()
-        let url = item.url
+        model = nil
+        failure = nil
+        let reader = ViewerCopy()
+        let job = Task.detached(priority: .userInitiated) { [item] in try item.open(using: reader) }
         do {
-            let file = try await Task.detached(priority: .userInitiated) { try OctreeFile(contentsOf: url) }.value
+            let file = try await withTaskCancellationHandler {
+                try await job.value
+            } onCancel: { job.cancel(); reader.cancel() }
             try Task.checkCancellation()
             let speed = Double(AppLaunch.value(after: "--replay-speed") ?? "") ?? 1
             let model = ViewerModel(file: file, name: item.name, speed: speed, renderScale: renderScale)
             self.model = model
             model.start()
         } catch {
-            failure = error.localizedDescription
+            if !Task.isCancelled { failure = error.localizedDescription }
         }
     }
 }

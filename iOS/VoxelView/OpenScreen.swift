@@ -12,11 +12,14 @@ struct OpenScreen: View {
     @State private var importing = false
     @State private var path: [ViewerItem] = []
     @State private var deleting: ViewerItem?
+    @State private var selection: URL?
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         @Bindable var library = library
         NavigationStack(path: $path) {
             List {
+                if library.adding { ProgressView("Checking octree…") }
                 Section("Demos") {
                     ForEach(library.demos) { row($0) }
                 }
@@ -34,15 +37,22 @@ struct OpenScreen: View {
                     Text("On this iPhone")
                 }
             }
+            .disabled(library.adding)
             .navigationTitle("Voxel View")
             .navigationDestination(for: ViewerItem.self) { ViewScreen(item: $0) }
             .toolbar {
-                Button("Add", systemImage: "plus") { importing = true }.accessibilityIdentifier("open.add")
+                if library.adding {
+                    Button("Cancel", role: .cancel) { selection = nil }
+                        .accessibilityIdentifier("open.cancel")
+                } else {
+                    Button("Add", systemImage: "plus") { importing = true }
+                        .accessibilityIdentifier("open.add")
+                }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.voxelOctree]) { result in
                 switch result {
                 case .success(let url):
-                    if let item = library.importFile(from: url) { path = [item] }
+                    selection = url
                 case .failure(let error):
                     library.message = error.localizedDescription
                 }
@@ -60,7 +70,19 @@ struct OpenScreen: View {
             }
         }
         .onOpenURL { url in
-            if let item = library.importFile(from: url) { path = [item] }
+            if library.adding {
+                library.message = "An octree is being checked. Open the next file when it finishes."
+            } else { selection = url }
+        }
+        .onChange(of: phase) { _, phase in
+            if phase == .active { library.refresh() }
+        }
+        .task(id: selection) {
+            guard let url = selection else { return }
+            let item = await library.importFile(from: url)
+            guard !Task.isCancelled else { return }
+            selection = nil
+            if let item { path = [item] }
         }
     }
 

@@ -33,12 +33,13 @@ struct MetalSurface: UIViewRepresentable {
 
     @MainActor final class Presenter: NSObject, MTKViewDelegate {
         var content: MetalSurface?
-        private var busy = false
+        private var flight = DrawFlight()
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
         func draw(in view: MTKView) {
-            guard !busy, let content, view.bounds.width > 0, view.bounds.height > 0 else { return }
+            guard let content, view.bounds.width > 0, view.bounds.height > 0 else { return }
+            if flight.deferIfBusy() { return }
             let width = max(16, Int((view.bounds.width * view.contentScaleFactor * content.scale).rounded()))
             let height = max(16, Int((view.bounds.height * view.contentScaleFactor * content.scale).rounded()))
             let size = CGSize(width: width, height: height)
@@ -49,17 +50,38 @@ struct MetalSurface: UIViewRepresentable {
                 content.model.fallback()
                 return
             }
-            busy = true
+            flight.begin()
             command.present(drawable)
-            command.addCompletedHandler { [weak self, weak model = content.model] result in
+            command.addCompletedHandler { [weak self, weak view, weak model = content.model] result in
                 let success = result.status == .completed
                 Task { @MainActor in
-                    self?.busy = false
-                    if success { model?.didRender(started: start, width: width, height: height) }
-                    else { model?.fallback() }
+                    let redraw = self?.flight.complete() == true
+                    if success {
+                        model?.didRender(started: start, width: width, height: height)
+                        if redraw { view?.setNeedsDisplay() }
+                    } else { model?.fallback() }
                 }
             }
             command.commit()
         }
+    }
+}
+
+/// Coalesce edits made while the drawable is busy. A paused camera has
+/// no subsequent frame to trigger a retry.
+struct DrawFlight {
+    private var busy = false
+    private var pending = false
+
+    mutating func deferIfBusy() -> Bool {
+        if busy { pending = true }
+        return busy
+    }
+
+    mutating func begin() { busy = true }
+
+    mutating func complete() -> Bool {
+        defer { busy = false; pending = false }
+        return pending
     }
 }
