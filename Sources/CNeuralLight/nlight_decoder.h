@@ -1,6 +1,7 @@
 /* Voxel Octree Baker modification of Neural Light Studio's Apache-2.0 decoder.
    Keep the base field reproducible in Debug and Release on Apple silicon.
-   Disable contraction locally and always reduce the feature angles in pairs. */
+   Disable contraction locally, reduce the feature angles in pairs and allow
+   sampling at normalized positions without a Float world-space round trip. */
 #ifndef NLIGHT_DECODER_H
 #define NLIGHT_DECODER_H
 #include <stdint.h>
@@ -108,15 +109,14 @@ static inline void nl_dense(const float *w,int a,int b,const float *x,float *y,i
         y[j]=relu && v<0 ? v*0.05f:v;
     }
 }
-/* Call nl_validate once before using the field. A null gains array enables all lights. */
-static inline void nl_logits(const void *data,const float *position,const float *normal,float *out) {
+/* Call nl_validate once before using the field. p is already in field coordinates. */
+static inline void nl_logits_unit(const void *data,const float *p,const float *normal,float *out) {
 #if defined(__clang__)
     #pragma clang fp contract(off)
 #endif
     NLHeader h; memcpy(&h,data,64);
     const unsigned char *g=(const unsigned char*)data+64;
-    float p[3],x[39]={0},a[32],b[32];
-    for(int i=0;i<3;i++) p[i]=(position[i]-h.origin[i])/h.extent;
+    float x[39]={0},a[32],b[32];
     for(unsigned l=0;l<3;l++) {
         unsigned r=h.side>>l, id[8]; float wt[8];
         nl_corners(r,p,id,wt);
@@ -127,6 +127,13 @@ static inline void nl_logits(const void *data,const float *position,const float 
     const float *w=(const float*)g;
     nl_dense(w,39,32,x,a,1);nl_dense(w+1280,32,32,a,b,1);nl_dense(w+2336,32,h.layers*3,b,out,0);
 }
+static inline void nl_logits(const void *data,const float *position,const float *normal,float *out) {
+    NLHeader h; memcpy(&h,data,64);
+    float p[3];
+    for(int i=0;i<3;i++) p[i]=(position[i]-h.origin[i])/h.extent;
+    nl_logits_unit(data,p,normal,out);
+}
+/* A null gains array enables all lights. */
 static inline void nl_decode(const void *data,const float *position,const float *normal,const float *gains,float *rgb) {
     NLHeader h; memcpy(&h,data,64);
     float out[96]; nl_logits(data,position,normal,out);

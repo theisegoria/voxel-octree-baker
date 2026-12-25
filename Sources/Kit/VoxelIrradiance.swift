@@ -37,14 +37,14 @@ public struct VoxelLightField: Sendable {
         self.data = aligned
     }
 
-    static func decode(_ model: UnsafeRawBufferPointer, at position: V3, normal n: V3,
+    static func decode(_ model: UnsafeRawBufferPointer, atUnitPosition position: V3, normal n: V3,
                        gains: [Float], logits: inout [Float]) throws -> V3 {
         let bad = StudioError("The field produced non-finite irradiance. Check the light weights and scene coordinates.")
         // Check logits before the non-negative clamp can hide NaNs.
         withUnsafeBytes(of: position) { xyz in
             withUnsafeBytes(of: n) { normal in
-                nl_logits(model.baseAddress, xyz.bindMemory(to: Float.self).baseAddress,
-                          normal.bindMemory(to: Float.self).baseAddress, &logits)
+                nl_logits_unit(model.baseAddress, xyz.bindMemory(to: Float.self).baseAddress,
+                               normal.bindMemory(to: Float.self).baseAddress, &logits)
             }
         }
         var rgb = V3.zero
@@ -103,20 +103,25 @@ public struct VoxelIrradiance: Sendable {
         var count = 0, visited = 0, peak: Float = 0
         var total = SIMD3<Double>.zero
         var logits = [Float](repeating: 0, count: 3 * field.layers)
-        let bad = StudioError("The field produced non-finite irradiance. Check the light weights and scene coordinates.")
+        // Subtract the stored origins before adding a sub-cell displacement.
+        // A Float world position can round several cells away from the centre.
+        let origin = SIMD3<Double>(tree.origin) - SIMD3<Double>(field.origin)
+        let cell = Double(tree.cell), extent = Double(field.extent)
         try field.data.withUnsafeBytes { model in
             try result.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
                 try tree.visitLeaves { key, index in
                     if visited % 1024 == 0 { try Task.checkCancellation() }
                     visited += 1
-                    let centre = V3(Grid.position(key)) + V3(repeating: 0.5)
-                    let position = tree.origin + centre * tree.cell
-                    let p = (position - field.origin) / field.extent
-                    guard p.x.isFinite, p.y.isFinite, p.z.isFinite else { throw bad }
-                    guard simd_reduce_min(p) >= 0 && simd_reduce_max(p) <= 1 else { return }
+                    let centre = SIMD3<Double>(Grid.position(key)) + SIMD3<Double>(repeating: 0.5)
+                    let local = origin + centre * cell
+                    // Keep closed field faces at the decoder's Float precision.
+                    // Check the low face before narrowing a tiny negative to -0.
+                    guard simd_reduce_min(local) >= 0 else { return }
+                    let p = V3(local / extent)
+                    guard simd_reduce_max(p) <= 1 else { return }
                     let a = tree.attributeStart + 8 * index
                     let n = VoxelLightField.normal(tree.bytes[a + 4], tree.bytes[a + 5])
-                    let rgb = try VoxelLightField.decode(model, at: position, normal: n, gains: gains, logits: &logits)
+                    let rgb = try VoxelLightField.decode(model, atUnitPosition: p, normal: n, gains: gains, logits: &logits)
                     let offset = 64 + index * 16
                     for channel in 0..<3 {
                         buffer.storeBytes(of: rgb[channel].bitPattern.littleEndian,

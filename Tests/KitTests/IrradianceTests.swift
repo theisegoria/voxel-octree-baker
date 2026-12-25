@@ -4,16 +4,23 @@ import simd
 @testable import StudioKit
 
 @Suite struct IrradianceTests {
-    // A tiny, analytically checkable NLGT field with constant or normal-sensitive RGB.
-    private func field(_ layers: Int = 2, origin: Float = -1, extent: Float = 3, directional: Bool = false) -> Data {
+    // A tiny NLGT field with constant, spatial or normal-sensitive RGB.
+    private func field(_ layers: Int = 2, origin: Float = -1, extent: Float = 3, directional: Bool = false,
+                       waveOriginX: Float? = nil) -> Data {
         let grid = 8 * (125 + 27 + 8), count = 2336 + 99 * layers
         let words: [UInt32] = [0x54474c4e, layers <= 8 ? 1 : 2, 4, UInt32(layers),
-                               origin.bitPattern,origin.bitPattern,origin.bitPattern,extent.bitPattern,
+                               (waveOriginX ?? origin).bitPattern,origin.bitPattern,origin.bitPattern,extent.bitPattern,
                                UInt32(grid),UInt32(count),0,0,0,0,0,0]
         var data = words.withUnsafeBytes { Data($0) }
         data.append(Data(repeating: 128, count: grid))
         var weights = [Float](repeating: 0, count: count)
-        if directional {
+        if waveOriginX != nil {
+            // R = exp(1 + 0.5 sin(2πx)) - 1 in normalised field coordinates.
+            weights[33] = 0.5
+            weights[39] = 1
+            weights[1280] = 1
+            weights[2336] = 1
+        } else if directional {
             // x0 = nx + 1, x1 = ny + 1, x2 = nz + 1.
             for i in 0..<3 {
                 weights[40 * i + 25 + i] = 1
@@ -195,6 +202,74 @@ import simd
 }
 
 extension IrradianceTests {
+    private func distantPanels() -> Project {
+        var p = Project()
+        p["cell"] = 1
+        p["scale"] = 0.7
+        p.inputName = "Panels.obj"
+        p.input = Data("""
+        v 500000 0 0
+        v 500000 1 0
+        v 500000 0 1
+        v 500001 0 0
+        v 500001 1 0
+        v 500001 0 1
+        f 1 2 3
+        f 4 5 6
+        """.utf8)
+        return p
+    }
+
+    private func wave(_ x: Float) -> Float { expm1f(1 + 0.5 * sinf(2 * .pi * x)) }
+
+    @Test func distantLightingChecksBothFieldFacesBeforeRoundingWorldPositions() throws {
+        let p = distantPanels()
+        // The first centre is 6.25 mm below 350000 and the second is
+        // 5 mm above the upper face of the second field. Float world
+        // addition previously rounded both back inside.
+        let faces: [(Float,Float,Int)] = [(350000,1,72), (Float(350000).nextDown,0.72,2)]
+        for (origin,extent,visible) in faces {
+            let model = try VoxelLightField(data: field(1,origin:0,extent:extent,waveOriginX:origin))
+            let lit = try VoxelIrradiance(project:p,field:model)
+            #expect(lit.report.sampled == lit.report.outside && lit.report.sampled > 0)
+            var wrong = 0
+            lit.tree.visitLeaves { key,index in
+                let x = Grid.position(key).x
+                let (rgb,flag) = sample(lit,index)
+                if x == visible {
+                    let local = (Double(lit.tree.origin.x) - Double(origin)) + (Double(x) + 0.5) * Double(lit.tree.cell)
+                    let expected = wave(Float(local / Double(extent)))
+                    if flag != 1 || abs(rgb.x - expected) > 0.00001 || rgb.y != 0 || rgb.z != 0 { wrong += 1 }
+                } else if flag != 0 || rgb != .zero { wrong += 1 }
+            }
+            #expect(wrong == 0)
+        }
+    }
+
+    @Test func distantReferenceUsesOriginalRowsAndHalfOpenCells() throws {
+        var p = distantPanels()
+        let model = try VoxelLightField(data: field(1,origin:0,extent:1,waveOriginX:Float(350000).nextDown))
+        let lit = try VoxelIrradiance(project:p,field:model)
+        #expect(lit.tree.origin.x == model.origin.x && lit.report.sampled == lit.tree.leaves)
+        // Both panels can round into empty neighbours through Float world
+        // coordinates. The upper boundary of slab 2 must land in slab 3.
+        func row(_ x: Float) -> [Float] { [x,0.1,0.1, 1,0,0, wave(x),0,0] }
+        var records = Array(repeating: row(0.025),count:25)
+        records[10] = row(0.725)
+        let boundary = 3 * lit.tree.cell
+        records[17] = row(boundary.nextDown)
+        records[24] = row(boundary)
+        let checked = try lit.comparing(samples:rows(records))
+        let report = try #require(checked.report.comparison)
+        #expect(report.heldOut == 4 && report.matched == 3 && report.emptyCells == 1 && report.outsideField == 0)
+        #expect(report.field.peakRGBDistance < 0.00001)
+        #expect(report.voxel.peakRGBDistance > 0.03 && report.voxel.peakRGBDistance < 0.06)
+        #expect(abs(report.meanCentreDistanceMetres - 0.005 / 3) < 0.000001)
+        p.partitioned = true
+        let split = try VoxelIrradiance(project:p,field:model).comparing(samples:rows(records))
+        #expect(split.bytes == lit.bytes && split.report == checked.report)
+    }
+
     private func rows(_ records: [[Float]]) -> Data {
         records.flatMap { $0 }.withUnsafeBytes { Data($0) }
     }

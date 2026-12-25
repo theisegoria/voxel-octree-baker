@@ -48,7 +48,9 @@ extension VoxelIrradiance {
         var energy = 0.0, distance = 0.0
         var logits = [Float](repeating: 0, count: 3 * field.layers)
         let gains = report.gains
-        let side = Float(1 << tree.depth)
+        let side = Double(1 << tree.depth)
+        let origin = SIMD3<Double>(field.origin) - SIMD3<Double>(tree.origin)
+        let extent = Double(field.extent), cell = Double(tree.cell)
         try field.data.withUnsafeBytes { model in
             try bytes.withUnsafeBytes { (export: UnsafeRawBufferPointer) in
                 try samples.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
@@ -67,8 +69,9 @@ extension VoxelIrradiance {
                         }
                         // Match the training exclusion by original row ID, before checking coverage.
                         guard row % 7 == 3 else { continue }
-                        let world = field.origin + p * field.extent
-                        let q = (world - tree.origin) / tree.cell
+                        // Keep the original receiver for inference and resolve
+                        // half-open cell boundaries without a Float world point.
+                        let q = (origin + SIMD3<Double>(p) * extent) / cell
                         guard q.x >= 0, q.y >= 0, q.z >= 0, q.x < side, q.y < side, q.z < side,
                               let a = tree.attribute(Grid.morton(Int(q.x), Int(q.y), Int(q.z))) else {
                             missing += 1
@@ -76,11 +79,11 @@ extension VoxelIrradiance {
                         }
                         let record = 64 + ((a - tree.attributeStart) / 8) * 16
                         guard export[record + 12] == 1 else { outside += 1; continue }
-                        let surface = try VoxelLightField.decode(model, at: world, normal: n, gains: gains, logits: &logits)
+                        let surface = try VoxelLightField.decode(model, atUnitPosition: p, normal: n, gains: gains, logits: &logits)
                         direct.add(surface, target)
                         transferred.add(export.triplet(record), target)
                         energy += simd_length_squared(target)
-                        distance += Double(simd_length(q - floor(q) - V3(repeating: 0.5)) * tree.cell)
+                        distance += simd_length(q - floor(q) - SIMD3<Double>(repeating: 0.5)) * cell
                         let cellNormal = VoxelLightField.normal(tree.bytes[a + 4], tree.bytes[a + 5])
                         if simd_dot(n, cellNormal) < 0.95 { disagreements += 1 }
                         matched += 1

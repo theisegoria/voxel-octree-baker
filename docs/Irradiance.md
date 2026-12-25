@@ -4,6 +4,10 @@ A lit export combines a tree with an independent light sample for each covered c
 
 Use a scene in metres with the same origin, axes and scale in both tools. The sampler queries the centre of every occupied cell with its stored surface normal. A field inside a two-metre room does not automatically scale to a larger level. If no centre is inside the field, check the units and placement.
 
+The sampler subtracts the two stored origins in double precision before adding each cell offset. It rounds the normalised result once for the Float32 decoder. The field includes both faces at that precision. A negative local offset is rejected before narrowing. This matters for small cells far from the origin. At 350,000 metres, adjacent Float32 world positions are 3.125 cm apart, enough to move a 1 cm cell across a field boundary.
+
+This calculation preserves the coordinate detail still present in the files. It cannot recover detail already lost in a source mesh, either stored origin or a trained field. For the finest detail, use the same nearby origin in both authoring tools. Regenerating lighting can change coverage flags, RGB values and checksums. The snapshot and lighting formats are unchanged.
+
 ## In the Mac app
 
 1. Open a mesh, terrain project or baked octree. In **Inspector**, choose **Sample Light Field…**.
@@ -92,7 +96,7 @@ svo-bake irradiance "$work/Gallery.svo" --field "$work/Gallery.nlight" \
 
 Each raw little-endian Float32 row contains normalised XYZ, a unit normal and one linear RGB triplet per lamp. Use all rows in the original order. The file has no scene ID. The reader checks the shape and numerical ranges and records a CRC-32 for reproducibility. It cannot identify a different scene with the same layout. The limit is 65,536 rows. This comparison supports static NLGT v1 and v2 fields. Geometry-state fields train on stationary surfaces with different row numbering.
 
-The test selects zero-based indices 3, 10, 17 and so on, matching the training exclusion. Each receiver maps to the half-open grid cell containing its world position. Missing or empty cells and occupied cells outside the field are counted separately. Neither contributes a black sample. A comparison with no matches fails before export.
+The test selects zero-based indices 3, 10, 17 and so on, matching the training exclusion. It decodes each receiver directly at the original normalised position. To find its half-open grid cell, the test adds the receiver offset to the difference between the field and grid origins in double precision. A receiver on an internal boundary belongs to the cell on the positive side. Missing or empty cells and occupied cells outside the field are counted separately. Neither contributes a black sample. A comparison with no matches fails before export.
 
 Both methods use the same matched receivers and lamp gains. **Field** decodes at the original surface position and normal. **Voxel** looks up the actual stored RGB for that leaf. The report includes peak and RMS Euclidean RGB distances, plus total squared residual divided by total squared reference energy when that energy exceeds 10⁻¹². It also measures distance to cell centres and counts normals with dot product below 0.95. Errors combine position, normal and shading effects. Subtracting the two errors does not isolate a single cause.
 

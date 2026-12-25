@@ -91,12 +91,11 @@ void compare(const svo::tree& tree, const svo::irradiance& lighting, const bytes
         ++held;
         float row[6 + 3 * 32], rgb[3];
         std::memcpy(row, rows.data() + i * 4 * stride, 4 * stride);
-        svo::point position;
         svo::coord cell;
         bool inside = true;
         for (unsigned k = 0; k < 3; ++k) {
-            position[k] = h.origin[k] + row[k] * h.extent;
-            const float q = (position[k] - tree.origin()[k]) / tree.cell();
+            const double delta = double(h.origin[k]) - tree.origin()[k];
+            const double q = (delta + double(row[k]) * h.extent) / tree.cell();
             if (!(q >= 0 && q < tree.side())) { inside = false; break; }
             cell[k] = int(std::floor(q));
         }
@@ -108,7 +107,7 @@ void compare(const svo::tree& tree, const svo::irradiance& lighting, const bytes
         ++matched;
         const auto n = normal(tree.attribute(*id));
         if (n[0]*row[3] + n[1]*row[4] + n[2]*row[5] < 0.95f) ++disagreements;
-        nl_decode(field.data(), position.data(), row+3, gains.data(), rgb);
+        nl_decode(field.data(), row, row+3, gains.data(), rgb);
         for (unsigned c = 0; c < 3; ++c) {
             double target = 0;
             for (unsigned j = 0; j < h.layers; ++j) target += double(gains[j]) * row[6+3*j+c];
@@ -127,13 +126,21 @@ void compare(const svo::tree& tree, const svo::irradiance& lighting, const bytes
 int main(int argc, char** argv) try {
     if (argc < 3) throw std::invalid_argument("expected an export folder, NLGT field and optional gains");
     const std::filesystem::path dir = argv[1];
-    const auto scene = read(dir/"Scene.svo"), side = read(dir/"Scene.svolight"), field = read(argv[2]);
+    const auto scene = read(dir/"Scene.svo"), side = read(dir/"Scene.svolight");
+    auto field = read(argv[2]);
     const svo::tree tree(scene);
     const svo::irradiance lighting(scene,side);
     require(nl_validate(field.data(),field.size()) && lighting.field_crc32() == svo::chunk_stream::crc32(field));
     NLHeader h;
     std::memcpy(&h,field.data(),sizeof h);
     require(lighting.field_version() == h.version && lighting.layers() == h.layers);
+    // After validating the original bytes, use the host's world decoder in
+    // a unit frame like the Neural Light training check. Keep the original
+    // transform in h for mapping the grid and the held-out rows.
+    NLHeader unit = h;
+    unit.origin[0] = unit.origin[1] = unit.origin[2] = 0;
+    unit.extent = 1;
+    std::memcpy(field.data(),&unit,sizeof unit);
     std::vector<float> gains(h.layers,1.f);
     const bool reference = argc >= 5 && std::string(argv[3]) == "--reference";
     const int first = reference ? 5 : 3;
@@ -162,10 +169,10 @@ int main(int argc, char** argv) try {
         svo::point centre;
         bool inside = true;
         for (unsigned k=0;k<3;k++) {
-            const float offset = (float(cell[k])+0.5f)*tree.cell();
-            centre[k] = origin[k]+offset;
-            const float p = (centre[k]-h.origin[k])/h.extent;
-            inside &= p >= 0 && p <= 1;
+            const double offset = (double(cell[k])+0.5)*tree.cell();
+            const double local = (double(origin[k])-h.origin[k])+offset;
+            centre[k] = static_cast<float>(local/h.extent);
+            inside &= local >= 0 && centre[k] <= 1;
         }
         const auto sample = lighting.lookup(*id);
         require(sample.has_value() == inside);
