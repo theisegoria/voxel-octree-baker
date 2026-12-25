@@ -28,9 +28,21 @@ final class VoxelViewUITests: XCTestCase {
         // The picture keeps changing: the frame count goes up.
         let frames = app.descendants(matching: .any)["view.stats.frames"].firstMatch
         let first = Int(frames.value as? String ?? "") ?? 0
-        let moved = expectation(for: NSPredicate { _, _ in (Int(frames.value as? String ?? "") ?? 0) >= first + 5 }, evaluatedWith: nil)
+        let moved = expectation(for: NSPredicate { _, _ in (Int(frames.value as? String ?? "") ?? 0) >= first + 12 }, evaluatedWith: nil)
         wait(for: [moved], timeout: 60)
 
+        // A changing frame count alone can hide a drawable that shrinks
+        // to the 16-pixel minimum after a few passes at half resolution.
+        let size = app.descendants(matching: .any)["view.stats.size"].firstMatch
+        let text = try XCTUnwrap(size.value as? String)
+        let dimensions = text.components(separatedBy: " × ").compactMap { Double($0) }
+        XCTAssertEqual(dimensions.count, 2)
+        if dimensions.count == 2 {
+            let metal = app.staticTexts["Replay · Metal"].exists
+            let minimum = metal ? Double(app.images["view.image"].frame.width) : 72
+            XCTAssertGreaterThanOrEqual(dimensions[0], minimum - 1, text)
+            XCTAssertEqual(dimensions[0] / dimensions[1], 0.75, accuracy: 0.01, text)
+        }
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Aqueduct on the replay path"
         shot.lifetime = .keepAlways

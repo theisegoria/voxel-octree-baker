@@ -35,8 +35,15 @@ final class ViewerModel {
             if oldValue != paused, task != nil { source.hold(at: paused ? pose : nil) }
         }
     }
+    private var scaleSetting: Double
     var renderScale: Double {
-        didSet { if oldValue != renderScale { refreshPausedImage() } }
+        get { scaleSetting }
+        set {
+            let scale = Self.validScale(newValue)
+            guard scale != scaleSetting else { return }
+            scaleSetting = scale
+            refreshPausedImage()
+        }
     }
     private(set) var hint: String?
 
@@ -46,13 +53,16 @@ final class ViewerModel {
 
     static let baseWidth = 144, baseHeight = 192
     static let renderScales = [0.5, 0.75, 1.0, 1.5]
+    private static func validScale(_ scale: Double) -> Double {
+        renderScales.contains(scale) ? scale : 0.5
+    }
 
     init(file: OctreeFile, name: String, source: any PoseSource, renderScale: Double = 0.5, renderer: ReplayMetal? = nil) {
         self.file = file
         self.name = name
         self.source = source
         self.isReplay = source.isReplay
-        self.renderScale = renderScale
+        self.scaleSetting = Self.validScale(renderScale)
         self.placement = OctreePlacement(file)
         self.renderer = renderer
     }

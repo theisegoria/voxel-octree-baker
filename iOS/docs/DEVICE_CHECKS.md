@@ -63,7 +63,7 @@ end.
 | 27a | Replace a selected octree in Files before confirming deletion. Repeat with a folder of the same name. | The replacement and all files in the folder survive. Review the updated list before deleting. | Unverified |
 | 27b | Open a large octree from a Files provider and edit the original after opening. | The Add screen stays responsive. The open view continues using the checked revision. A second import keeps both copies. | Unverified |
 | 27c | Pause the CPU replay, wait, toggle Wall and change scale, then resume. | Idle frame count stays fixed. Each edit updates the held pose. The walk resumes from the next pose. | Unverified |
-| 28 | Render scale menu | The picture gets sharper or coarser and the Size figure changes | Unverified |
+| 28 | Play the Aqueduct in Metal for 10 seconds at each render scale, then pause and change scale | The image stays sharp at the chosen resolution. Size remains 3∶4 and stable over time. Changing from 50% to 100% doubles both pixel dimensions, allowing for rounding. | Unverified |
 
 ## Voxel Scan photo reconstruction and on-device baking
 

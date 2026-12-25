@@ -7,7 +7,16 @@ struct MetalSurface: UIViewRepresentable {
     let model: ViewerModel
     let renderer: ReplayMetal
     let scene: ReplayScene
+    let displayScale: CGFloat
     let scale: Double
+
+    // The drawable can change the view's own content scale. Always start
+    // from the display's backing scale, independent of the previous frame.
+    static func resolution(bounds: CGSize, displayScale: CGFloat, scale: Double) -> CGSize {
+        let pixels = displayScale * scale
+        return CGSize(width: max(16, (bounds.width * pixels).rounded()),
+                      height: max(16, (bounds.height * pixels).rounded()))
+    }
 
     func makeCoordinator() -> Presenter { Presenter() }
 
@@ -40,11 +49,11 @@ struct MetalSurface: UIViewRepresentable {
         func draw(in view: MTKView) {
             guard let content, view.bounds.width > 0, view.bounds.height > 0 else { return }
             if flight.deferIfBusy() { return }
-            let width = max(16, Int((view.bounds.width * view.contentScaleFactor * content.scale).rounded()))
-            let height = max(16, Int((view.bounds.height * view.contentScaleFactor * content.scale).rounded()))
-            let size = CGSize(width: width, height: height)
+            let size = MetalSurface.resolution(bounds: view.bounds.size, displayScale: content.displayScale,
+                                               scale: content.scale)
             if view.drawableSize != size { view.drawableSize = size }
             guard let drawable = view.currentDrawable else { return }
+            let width = drawable.texture.width, height = drawable.texture.height
             let start = ContinuousClock.now
             guard let command = content.renderer.encode(content.scene, into: drawable.texture) else {
                 content.model.fallback()

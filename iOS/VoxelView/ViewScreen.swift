@@ -71,6 +71,7 @@ struct ViewScreen: View {
 
 private struct ReplayViewport: View {
     let model: ViewerModel
+    @Environment(\.displayScale) private var displayScale
     @State private var previousMagnification = 1.0
     @State private var previousRotation = 0.0
 
@@ -79,7 +80,8 @@ private struct ReplayViewport: View {
             ZStack {
                 Color.black
                 if let renderer = model.renderer, let scene = model.scene {
-                    MetalSurface(model: model, renderer: renderer, scene: scene, scale: model.renderScale)
+                    MetalSurface(model: model, renderer: renderer, scene: scene,
+                                 displayScale: displayScale, scale: model.renderScale)
                 } else if let image = model.image {
                     Image(decorative: image, scale: 1)
                         .resizable()

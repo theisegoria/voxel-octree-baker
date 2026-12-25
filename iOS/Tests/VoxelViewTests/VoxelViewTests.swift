@@ -54,6 +54,21 @@ import simd
         try OctreeFile(contentsOf: try #require(AppLaunch.fixture("Aqueduct.svo")))
     }
 
+    @Test func drawableScaleUsesDisplayPixelsAndRejectsInvalidPreferences() throws {
+        let bounds = CGSize(width: 402, height: 536)
+        for scale in ViewerModel.renderScales {
+            let result = MetalSurface.resolution(bounds: bounds, displayScale: 3, scale: scale)
+            #expect(result == CGSize(width: (1206 * scale).rounded(), height: (1608 * scale).rounded()))
+        }
+        let model = ViewerModel(file: try Self.aqueduct(), name: "Aqueduct", renderScale: .nan)
+        #expect(model.renderScale == 0.5)
+        for invalid: Double in [0, -1, .infinity, 100] {
+            model.renderScale = 1
+            model.renderScale = invalid
+            #expect(model.renderScale == 0.5)
+        }
+    }
+
     @Test func theBundleHoldsEveryDemo() throws {
         let library = ViewerLibrary(folder: FileManager.default.temporaryDirectory.appendingPathComponent("viewer-\(UUID().uuidString)"))
         library.refresh()
