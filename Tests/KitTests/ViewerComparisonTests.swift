@@ -64,3 +64,34 @@ import Testing
         await #expect(throws:StudioError.self) { try await ViewerComparison.run(Project(),width:513,precise:false,camera:nil) }
     }
 }
+
+extension ViewerComparisonTests {
+    @Test func cameraMapFollowsTheMetalViewportAndPreservesCLIIndices() async throws {
+        // The right edge in the viewport points toward (cos yaw, 0, sin yaw)
+        // even at the steepest pitch allowed by the editor.
+        for pitch in [-1.55, 0.0, 1.55] {
+            let yaw = 0.71
+            let d = SIMD3(sin(yaw)*cos(pitch), -sin(pitch), -cos(yaw)*cos(pitch))
+            for view in [ComparisonView.orthographic(d), .perspective(eye:.zero,target:d,fieldOfView:45)] {
+                let camera = try ComparisonCamera(view, side:8, gridOrigin:.zero, cell:0.25, width:128)
+                #expect(abs(camera.right.x + cos(yaw)) < 1e-9)
+                #expect(abs(camera.right.z + sin(yaw)) < 1e-9)
+                #expect(camera.up.y > 0)
+            }
+        }
+        let report = try await ViewerComparison.run(Project(), width: 128, precise:false,
+                                                      camera: .orbit(forward:[0,0,-1]))
+        let axis = try #require(report.rows.first { $0.id == "-Z" }?.map)
+        let map = try #require(report.rows.last?.map)
+        #expect(axis.index(u: 0, v: 1) == 0)
+        #expect(map.index(u: 0, v: 1) == 127)
+        #expect(map.index(u: 1, v: 0) == 127 * 128)
+        for i in [0, 127, 2500, 8175, 16383] {
+            let crop = map.crop(around: i, magnified: true)
+            let u = (Double(127 - i % 128 - crop.left) + 0.5) / Double(crop.size)
+            let v = (Double(127 - i / 128 - crop.top) + 0.5) / Double(crop.size)
+            #expect(crop.size == 59 && map.index(u: u, v: v, crop: crop) == i)
+            #expect(axis.samples[i].triangleIndex == map.samples[i].triangleIndex)
+        }
+    }
+}

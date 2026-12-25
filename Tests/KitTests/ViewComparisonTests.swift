@@ -329,3 +329,50 @@ func worstDepthReportsTheFirstTiedPixelAndItsRefinedHit(partitioned: Bool) throw
     #expect(log.targetCRC == EditLog.checksum(resident.0))
     #expect(log.targetBytes == UInt64(resident.0.count))
 }
+
+@Test(arguments: [false, true])
+func viewerDepthMapAlignsBothSurfacesWithJSON(partitioned: Bool) async throws {
+    var project = try Engine.importing(worstDepthScene(backZ: 1), named: "depth.obj", into: Project())
+    project["cell"] = 25
+    project.partitioned = partitioned
+    let report = try await ViewerComparison.run(project, width: 8, precise: true, camera: nil)
+    let front = try #require(report.rows.first { $0.id == "+Z" })
+    let map = front.map
+    #expect(map.precise)
+    #expect(map.samples.count == 64)
+    #expect(map.worst == 10 && map.initialIndex == 10)
+    #expect(map.index(u: 2.5 / 8, v: 6.5 / 8) == 10)
+    #expect(map.index(u: 0, v: 0) == 56 && map.index(u: 1, v: 1) == 7)
+    #expect(map.index(u: .nan, v: 1) == nil && map.index(u: 0.1, v: -1) == nil)
+    let hit = map.samples[10]
+    #expect(hit.triangleIndex == 2 && hit.sourceMetres == 1.375)
+    #expect(hit.distance(precise: false) == 0.25 && hit.signedError(precise: false) == -1.125)
+    #expect(hit.distance(precise: true) == 1.375 && hit.signedError(precise: true) == 0)
+    #expect(hit.voxelMatch == .overTwoCells && hit.preciseMatch == .withinOneCell)
+    #expect(map.samples[17].voxelMatch == .overTwoCells)
+    #expect(front.voxelOutliers == 2)
+    for row in report.rows {
+        let samples = row.map.samples
+        #expect(samples.count { $0.preciseMatch == .extra } == row.extra)
+        #expect(samples.count { $0.preciseMatch == .missed } == row.missed)
+        #expect(samples.count { $0.signedError(precise: true) != nil } == row.matched)
+        #expect(samples.count { $0.voxelMatch == .overTwoCells } == row.voxelOutliers)
+    }
+    let edge = try #require(report.rows.first { $0.id == "+X" }?.map)
+    #expect(edge.worst == nil)
+    let extra = edge.samples[edge.initialIndex]
+    #expect(extra.voxelMatch == .extra && extra.preciseMatch == .empty)
+    #expect(extra.triangleIndex == nil && extra.sourceMetres == nil)
+    #expect(extra.distance(precise: false) != nil && extra.signedError(precise: false) == nil)
+}
+
+@Test func viewerDepthMapKeepsExactBandsAndMissingDepths() {
+    let edge = ViewerComparison.Sample(triangle: 0, depth: 4, voxel: 2, refined: 1.25, cell: 0.25)
+    #expect(edge.voxelMatch == .withinTwoCells && edge.preciseMatch == .withinOneCell)
+    let near = ViewerComparison.Sample(triangle: 0, depth: 1_000_000.0001, voxel: 999_998, refined: nil, cell: 0.25)
+    #expect(near.voxelMatch == .overTwoCells && near.preciseMatch == .missed)
+    #expect(near.distance(precise: true) == nil && near.signedError(precise: true) == nil)
+    let zero = ViewerComparison.Sample(triangle: 1, depth: 0, voxel: nil, refined: 0, cell: 0.25)
+    #expect(zero.voxelMatch == .missed && zero.distance(precise: false) == nil)
+    #expect(zero.preciseMatch == .withinOneCell && zero.signedError(precise: true) == 0)
+}

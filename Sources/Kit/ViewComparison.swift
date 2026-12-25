@@ -80,7 +80,9 @@ struct ComparisonCamera {
             throw StudioError("The comparison camera needs distinct eye and target positions.")
         }
         let f = simd_normalize(direction)
-        let hint: D3 = abs(f.y) > 0.999 ? D3(0,0,1) : D3(0,1,0)
+        // Preserve camera roll near the poles. The Mac flight/orbit controls
+        // still have a well-defined horizontal direction at ±1.55 radians.
+        let hint: D3 = hypot(f.x, f.z) < 1e-12 ? D3(0,0,1) : D3(0,1,0)
         let r = simd_normalize(simd_cross(hint,f))
         (forward, right, up) = (f, r, simd_cross(f,r))
         if case .perspective(let eye, _, let fov) = view {
@@ -187,7 +189,7 @@ enum ViewComparison {
     static func p95(_ sorted: [Double]) -> Double { sorted[Int(Double(sorted.count - 1) * 0.95)] }
 
     static func run(tree: Octree, source: [Triangle], scale: Float, width: Int, views: [ComparisonView],
-                    precise: RefinedScene?) throws -> [String:Any] {
+                    precise: RefinedScene?, onMap: ((ViewerComparison.DepthMap) -> Void)? = nil) throws -> [String:Any] {
         // Grid coordinates use the same Float arithmetic as the original comparison.
         let faces = source.map { face -> (D3, D3, D3) in
             func grid(_ p: V3) -> D3 { GridFrame.point(p,scale:scale,origin:tree.origin,cell:tree.cell) }
@@ -221,6 +223,10 @@ enum ViewComparison {
                           "depth_errors_over_two_cells":0]
             var refined = ["refined_matched_hits":0,"refined_missed_triangle_hits":0,"refined_extra_hits":0]
             var errors = [Double](), surfaceErrors = [Double]()
+            // Only the viewer requests pixels. Capture the exact comparison rays
+            // in this pass, without tracing the scene again or enlarging CLI JSON.
+            var samples = [ViewerComparison.Sample]()
+            if onMap != nil { samples.reserveCapacity(reference.count) }
             // Keep the first maximum in raster order. Both representations
             // may hit a surface without hitting the same surface.
             var worst: (x: Int, y: Int, offset: Int, voxel: Double, delta: Double, refined: RefinedScene.Hit?)?
@@ -230,7 +236,13 @@ enum ViewComparison {
                     let (o,d) = camera.ray(x,y)
                     let depth = reference[y * width + x]
                     let preciseHit = precise?.trace(o,d)
-                    if let hit = tree.cast(from:V3(o),direction:V3(d)) {
+                    let voxelHit = tree.cast(from:V3(o),direction:V3(d))
+                    if onMap != nil {
+                        samples.append(.init(triangle:triangle[y * width + x], depth:depth,
+                                             voxel:voxelHit?.distance, refined:preciseHit?.distanceMeters,
+                                             cell:Double(tree.cell)))
+                    }
+                    if let hit = voxelHit {
                         if depth.isFinite {
                             counts["matched_hits"]! += 1
                             let delta = Double(hit.distance) - depth
@@ -288,6 +300,8 @@ enum ViewComparison {
                 row["refined_p95_absolute_depth_m"] = p95(surfaceErrors)
                 row["refined_max_absolute_depth_m"] = surfaceErrors.last
             }
+            onMap?(.init(width:width, samples:samples, precise:precise != nil, camera:view.name.contains(":"),
+                         worst:worst.map { $0.y * width + $0.x }))
             rows.append(row)
         }
         var result: [String:Any] = totals

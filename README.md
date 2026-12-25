@@ -24,7 +24,7 @@ You can import a UTF-8 OBJ with concave outlines directly. A single U-shaped fac
 
 For accurate mesh picking, choose **Inspector → Export Precise Ray Pair…**. This writes the same conservative octree and a separate triangle index. Try the [grazing-ray example](docs/Engine.md#precise-ray-hits) with the CLI or the portable C++23 reader.
 
-Choose **Inspector → Compare Views…** to [compare triangle and voxel hits](docs/Engine.md#other-views) from all six axes and the current camera. Switch to **Precise hits** on a CPU surface bake and use **Save JSON…** to retain the results. The camera entry can be replayed with `svo-bake compare --view`.
+Choose **Inspector → Compare Views…** to [compare triangle and voxel hits](docs/Engine.md#other-views) from all six axes and the current camera. Click a view name or choose **Depth map** to inspect the largest voxel error and select individual rays. On a CPU surface bake, turn on **Precise hits** to compare both maps at the same pixel. **Save JSON…** retains per-view measurements. The camera entry can be replayed with `svo-bake compare --view`.
 
 Choose **Inspector → Inspect Surface Coverage…** to find missing or stray cells, including hidden surfaces. Check the current bake or a saved `.svo`, step between defects and save a report. The [coverage guide](docs/Engine.md#surface-coverage) includes a command-line check for automated builds.
 

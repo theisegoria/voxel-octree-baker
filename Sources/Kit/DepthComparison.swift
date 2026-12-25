@@ -4,7 +4,8 @@ import Foundation
 struct DepthComparison {
     /// With no `views`, the original positive-Z comparison and its output.
     static func run(_ project: Project, width: Int, refine: Bool = false, views: [ComparisonView] = [],
-                    camera: ViewerComparisonCamera? = nil) throws -> [String:Any] {
+                    camera: ViewerComparisonCamera? = nil,
+                    onMap: ((ViewerComparison.DepthMap) -> Void)? = nil) throws -> [String:Any] {
         guard (8...512).contains(width) else { throw StudioError("Choose a comparison width of 8–512 pixels.") }
         guard !project.isOctree else { throw StudioError("Compare requires the original triangle scene or project.") }
         guard !project.isTerrain else { throw StudioError("Views apply to triangle meshes. Terrain comparison walks the whole tree.") }
@@ -28,7 +29,7 @@ struct DepthComparison {
         if let camera { selected.append(try camera.view(in:tree)) }
         var result = selected.isEmpty
             ? try positiveZ(tree:tree,source:source,scale:scale,width:width,precise:precise)
-            : try ViewComparison.run(tree:tree,source:source,scale:scale,width:width,views:selected,precise:precise)
+            : try ViewComparison.run(tree:tree,source:source,scale:scale,width:width,views:selected,precise:precise,onMap:onMap)
         result["cell_m"] = tree.cell
         if project.shellParity == true { result["shell_parity"] = true }
         let rechecks = partitioned?.1.gpuRechecks ?? grid?.gpuRechecks
