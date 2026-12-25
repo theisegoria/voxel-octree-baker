@@ -20,7 +20,7 @@ Choose **Measure** (⇧⌘M) to [inspect a baked cell or measure between two sur
 
 Drag to orbit, use the zoom slider to inspect details, and double-click to reset the camera. Save the project to preserve the inputs. Export creates a separate runtime artifact.
 
-You can import a UTF-8 OBJ with concave outlines directly. A single U-shaped face keeps its notch open. Split polygons with holes or nonplanar faces into triangles in your modelling tool first.
+You can import a UTF-8 OBJ with concave outlines and [per-vertex RGB](docs/Engine.md#wavefront-obj). Use `v x y z r g b` to keep colour gradients through baking and solid cuts. A single U-shaped face keeps its notch open. Split polygons with holes or nonplanar faces into triangles in your modelling tool first.
 
 For accurate mesh picking, choose **Inspector → Export Precise Ray Pair…**. This writes the same conservative octree and a separate triangle index. Try the [grazing-ray example](docs/Engine.md#precise-ray-hits) with the CLI or the portable C++23 reader.
 

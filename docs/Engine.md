@@ -44,7 +44,13 @@ For example, the three materials in [Weave.gltf](../Examples/Weave.gltf) specify
 
 Rebake the source to include these factors in a new snapshot or stream. Old baked files keep their original bytes. If the unedited snapshot changes, keep the original base with any existing edit log and export a new log from the edited project for use with the new base.
 
-OBJ faces may use absolute or relative position indices, with optional texture and normal indices. The baker uses positions, assigns a common material and computes surface normals. Strictly convex faces retain their original triangle fan order. For a simple concave outline, the reader projects onto the dominant face plane and clips triangles inside the boundary. Shared collinear vertices stay on the boundary so neighbouring solid faces can still meet edge to edge. Crossing, repeated or collapsed polygon edges produce a line-numbered diagnostic. Triangulate nonplanar faces and polygons with interior holes before import. The limit is one million triangles after triangulation.
+### Wavefront OBJ
+
+To keep vertex colours, write six values per painted vertex as `v x y z r g b`. Use display RGB from 0 to 1 throughout the file. You can also use whole bytes from 0 to 255. If any channel exceeds 1, the reader treats **all** RGB values as bytes, including earlier faces. A file containing only zeros and ones uses the 0–1 range.
+
+The baker converts display RGB to linear values with exponent 2.2, interpolates at the closest surface point and applies the inverse transfer when storing the colour. Separate indices at the same position can have different colours. Unpainted vertices keep the teal default, including on mixed faces. Roughness stays at 184 and metalness at 0. A fourth coordinate alone or longer records with seven or more values do not supply RGB. For mapped textures, use embedded glTF.
+
+OBJ faces may use absolute or relative position indices, with optional texture and normal indices. The baker computes surface normals. Strictly convex faces retain their original triangle fan order. For a simple concave outline, the reader projects onto the dominant face plane and clips triangles inside the boundary. Shared collinear vertices stay on the boundary so neighbouring solid faces can still meet edge to edge. Crossing, repeated or collapsed polygon edges produce a line-numbered diagnostic. Triangulate nonplanar faces and polygons with interior holes before import. The limit is one million triangles after triangulation.
 
 ### Inspecting a bake
 

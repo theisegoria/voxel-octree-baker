@@ -7,13 +7,12 @@ import simd
 enum OBJPolygon {
     typealias Point = SIMD2<Double>
 
-    static func emit(_ vertices: [V3], line: Int, color: V3, into output: inout [Triangle]) throws {
+    /// Emit original face-corner indices so the caller can preserve attributes
+    /// even when neighbouring faces use different colours at the same position.
+    static func emit(_ vertices: [V3], line: Int, add: (Int, Int, Int) -> Void) throws {
         let n = vertices.count
         func invalid() -> StudioError {
             StudioError("OBJ face at line \(line) has crossing, repeated or collapsed edges. Supply a simple outline or triangulate it before import.")
-        }
-        func add(_ a: Int, _ b: Int, _ c: Int) {
-            output.append(Triangle(vertices[a],vertices[b],vertices[c],color))
         }
         // Translate before summing the signed area. Small faces can sit far
         // from the world origin. Every Float input is exact in Double.
