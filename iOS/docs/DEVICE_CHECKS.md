@@ -48,6 +48,9 @@ end.
 | 22 | Files app | Scans show under On My iPhone, Voxel Scan, as `.voxelscan` packages | Unverified |
 | 23 | Delete a scan in Library | It asks first, then the bundle is gone from Files as well | Unverified |
 | 23a | A terminal camera error ends a room scan with triangles and keyframes | **Review partial scan** opens the captured surfaces. Export before leaving, transfer the package to the Mac and import it at the suggested cell size. A temporary tracking interruption alone does not end the scan. | Unverified |
+| 23b | While Review is open, replace the saved folder with another valid scan of the same name in Files | Send reports a change and keeps the replacement. Reopen Library and check the new entry before sending it | Unverified |
+| 23c | Add a private file to a scan in Files while a delete confirmation is open | Confirmation keeps the whole folder and reports the change. Refreshing Library flags the folder and disables Send and Delete until the extra file is moved out | Unverified |
+| 23d | Send from Library, change the source while the share sheet is open, then transfer to the Mac. Repeat and cancel | The Mac gets the reviewed copy with its original manifest and payloads. The private staging folder goes away after completion or cancellation | Unverified |
 
 ## Voxel View
 

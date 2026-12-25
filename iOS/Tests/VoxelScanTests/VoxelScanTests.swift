@@ -148,10 +148,106 @@ import simd
         bytes[bytes.count / 2] ^= 1
         try bytes.write(to: sceneURL)
         #expect(throws: CaptureError("scene.gltf does not match its SHA-256 in the manifest.")) { try VoxelScan.read(url) }
-        store.refresh()
+        let original = try #require(session.savedScan)
+        await store.delete(original)
+        #expect(store.message != nil && FileManager.default.fileExists(atPath: sceneURL.path))
+        let damaged = try #require(store.scans.first)
+        #expect(damaged.canDelete)
+        bytes[bytes.count / 2] ^= 2
+        try bytes.write(to: sceneURL)
+        await store.delete(damaged)
+        #expect(store.message != nil && FileManager.default.fileExists(atPath: sceneURL.path))
         #expect(store.scans[0].problem == "scene.gltf does not match its SHA-256 in the manifest.")
-        store.delete(store.scans[0])
+        await store.delete(store.scans[0])
         #expect(store.scans.isEmpty)
+    }
+
+    @Test func largerPaletteSceneChecksCountsBeyondTheMetadataPrefix() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = CaptureStore(folder: folder)
+        var mesh = ScanMesh()
+        for triangle in 0..<5000 {
+            let x = Float(triangle % 100), z = Float(triangle / 100)
+            let base = UInt32(mesh.positions.count)
+            mesh.positions += [SIMD3(x, 0, z), SIMD3(x + 1, 0, z), SIMD3(x, 0, z + 1)]
+            mesh.indices += [base, base + 1, base + 2]
+        }
+        let prepared = try VoxelScan.prepare(mesh, colours: Array(repeating: SIMD3(20, 30, 40), count: mesh.triangleCount))
+        #expect(prepared.gltf.count > 256 * 1024)
+        let saved = try CaptureStore.write(prepared, preview: nil, capabilities: [], systemVersion: "test", into: folder)
+        await store.refresh()
+        let reviewed = try #require(store.scans.first)
+        #expect(reviewed.problem == nil && reviewed.triangleCount == mesh.triangleCount)
+        let manifestURL = saved.url.appendingPathComponent(CaptureBundle.manifestName)
+        var manifest = try JSONDecoder().decode(VoxelScan.Manifest.self, from: Data(contentsOf: manifestURL))
+        manifest.studio.triangleCount -= 1
+        try JSONEncoder().encode(manifest).write(to: manifestURL)
+        await store.refresh()
+        let changed = try #require(store.scans.first)
+        #expect(changed.problem != nil && changed.canDelete)
+        await #expect(throws: (any Error).self) { try await CaptureStore.prepareTransfer(changed, in: folder) }
+    }
+
+    @Test func replacementCannotBeSentOrDeletedFromThePreviousReview() async throws {
+        let session = try await Self.replayed()
+        await session.finish()
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: folder) }
+        let store = CaptureStore(folder: folder)
+        let url = try #require(await session.export(to: store))
+        let reviewed = try #require(session.savedScan)
+        let original = try VoxelScan.read(url)
+        let copy = try await CaptureStore.prepareTransfer(reviewed, in: folder)
+        #expect(copy.url.lastPathComponent == url.lastPathComponent && !copy.url.path.hasPrefix(folder.path))
+
+        // A second valid scan takes the same name in Files, even with the same mesh.
+        let replacement = try #require(await session.export(to: store))
+        try fm.removeItem(at: url)
+        try fm.moveItem(at: replacement, to: url)
+        let changed = try VoxelScan.read(url)
+        #expect(changed.manifest.captureId != original.manifest.captureId)
+        await #expect(throws: (any Error).self) { try await CaptureStore.prepareTransfer(reviewed, in: folder) }
+        await store.delete(reviewed)
+        #expect(store.message != nil)
+        #expect(try VoxelScan.read(url) == changed)
+
+        let current = try #require(store.scans.first)
+        await store.delete(current)
+        #expect(store.message == nil && store.scans.isEmpty)
+        #expect(try VoxelScan.read(copy.url) == original)
+    }
+
+    @Test func unrelatedFilesAndLinksAreNeitherSharedNorDeleted() async throws {
+        let session = try await Self.replayed()
+        await session.finish()
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: folder) }
+        let store = CaptureStore(folder: folder)
+        let url = try #require(await session.export(to: store))
+        let reviewed = try #require(session.savedScan)
+        let note = url.appendingPathComponent(".private")
+        let bytes = Data("private".utf8)
+        try bytes.write(to: note)
+        await #expect(throws: (any Error).self) { try await CaptureStore.prepareTransfer(reviewed, in: folder) }
+        await store.delete(reviewed)
+        #expect(try Data(contentsOf: note) == bytes)
+        let flagged = try #require(store.scans.first)
+        #expect(flagged.problem != nil && !flagged.canDelete)
+        await store.delete(flagged)
+        #expect(try Data(contentsOf: note) == bytes)
+
+        try fm.removeItem(at: note)
+        let scene = url.appendingPathComponent(VoxelScan.scenePath)
+        let sibling = folder.appendingPathComponent("unrelated.gltf")
+        try fm.moveItem(at: scene, to: sibling)
+        try fm.createSymbolicLink(at: scene, withDestinationURL: sibling)
+        await #expect(throws: (any Error).self) { try await CaptureStore.prepareTransfer(reviewed, in: folder) }
+        await store.delete(reviewed)
+        #expect(fm.fileExists(atPath: sibling.path) && fm.fileExists(atPath: scene.path))
+        #expect(store.scans.first?.canDelete == false)
     }
 
     @Test func lastSurfaceStaysAvailableForExportAndCanBeReplaced() async throws {

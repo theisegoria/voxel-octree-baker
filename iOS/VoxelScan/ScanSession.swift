@@ -49,7 +49,8 @@ final class ScanSession {
     private(set) var filtering = false
     private(set) var filterError: String?
     private var exporting = false
-    private(set) var exported: URL?
+    private(set) var savedScan: StoredScan?
+    var exported: URL? { savedScan?.url }
 
     let isReplay: Bool
     let capability: ScanCapability
@@ -193,7 +194,7 @@ final class ScanSession {
         case .success(let scan):
             prepared = scan
             droppedClasses = dropped
-            exported = nil
+            savedScan = nil
             phase = .review
         case .failure(let error):
             if prepared == nil {
@@ -210,11 +211,11 @@ final class ScanSession {
         guard phase == .review, !filtering, !exporting, let scan = prepared else { return nil }
         exporting = true
         defer { exporting = false }
-        exported = await Self.export(scan, capabilities: capability.names, to: store)
+        savedScan = await Self.export(scan, capabilities: capability.names, to: store)
         return exported
     }
 
-    static func export(_ scan: VoxelScan.Prepared, capabilities: [String], to store: CaptureStore) async -> URL? {
+    static func export(_ scan: VoxelScan.Prepared, capabilities: [String], to store: CaptureStore) async -> StoredScan? {
         let folder = store.folder, system = UIDevice.current.systemVersion
         let result = await Task.detached(priority: .userInitiated) {
             Result {
@@ -224,9 +225,9 @@ final class ScanSession {
             }
         }.value
         switch result {
-        case .success(let url):
-            store.refresh()
-            return url
+        case .success(let stored):
+            store.record(stored)
+            return stored
         case .failure(let error):
             store.message = "The scan was not saved. \(error.localizedDescription)"
             return nil

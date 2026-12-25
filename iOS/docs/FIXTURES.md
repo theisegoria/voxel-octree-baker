@@ -129,6 +129,14 @@ In a 25 December 2026 Mac host replay, both an active scan and a paused scan ret
 This check used synthetic input and host storage. Real camera failures, iPhone file protection and AirDrop
 remain [device checks](DEVICE_CHECKS.md).
 
+### Library changes during review
+
+`RoomReplayTests` exports the synthetic room twice, puts the second scan under the first name and attempts
+to send and delete the old selection. Both actions must leave the replacement intact. The first transfer,
+prepared before that swap, must still pass `VoxelScan.read` after deleting the replacement. Other checks
+insert a hidden note and a linked payload, then change a damaged payload a second time without changing its
+size. Only the freshly reviewed damage can be removed. Use disposable copies for [device checks](DEVICE_CHECKS.md).
+
 ### Checking surface filters in Review
 
 The four final anchors contain 2,456 triangles including the overlapping seams. Turn off Walls, Floor and Ceiling

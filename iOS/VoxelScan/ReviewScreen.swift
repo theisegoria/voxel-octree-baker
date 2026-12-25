@@ -8,7 +8,7 @@ struct ReviewScreen: View {
     @Environment(CaptureStore.self) private var store
     @State private var yaw = 0.6
     @State private var exporting = false
-    @State private var savedObject: URL?
+    @State private var savedObject: StoredScan?
 
     init(session: ScanSession) {
         self.session = session
@@ -81,10 +81,10 @@ struct ReviewScreen: View {
                     }
                 }
                 Section {
-                    if let url = session?.exported ?? savedObject {
-                        Label("Saved as \(url.deletingPathExtension().lastPathComponent)", systemImage: "checkmark.circle")
+                    if let item = session?.savedScan ?? savedObject {
+                        Label("Saved as \(item.name)", systemImage: "checkmark.circle")
                             .accessibilityIdentifier("review.saved")
-                        ShareLink("Send", item: url).accessibilityIdentifier("review.send")
+                        ScanShareButton(scan: item).accessibilityIdentifier("review.send")
                     } else {
                         Button {
                             exporting = true
