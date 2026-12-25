@@ -422,6 +422,30 @@ import simd
         #expect(half.coveredCells > 200 && half.coveredCells < 240)
     }
 
+    @Test func diagonalCoverageDoesNotSpillAcrossGridCornersWhenWindingChanges() {
+        // Each strip below the diagonal gains exactly one cell. A rounded
+        // intersection just past a grid corner used to fill a second cell.
+        let triangle: [SIMD3<Float>] = [[0,0,0], [3.9,0,3.9], [0,0,3.9]]
+        let map = CoverageMap(positions: triangle, indices: [0,1,2])
+        #expect(map == CoverageMap(positions: triangle, indices: [2,1,0]))
+        #expect(map.coveredCells == 39 * 40 / 2)
+        #expect(map.spans.count == 39)
+        for span in map.spans {
+            #expect(span.columns == 0..<(span.row + 1))
+        }
+
+        let oblique: [SIMD3<Float>] = [[4.9,0,3.5], [2.6,0,8.6], [0,0,0]]
+        let other = CoverageMap(positions: oblique, indices: [0,1,2])
+        #expect(other == CoverageMap(positions: oblique, indices: [0,2,1]))
+        #expect(other.spans.first { $0.row == 4 }?.columns == 1..<7)
+
+        // Fractional heights must not push a vertical edge into the cell to its left.
+        let pieces: [SIMD3<Float>] = [[0,0,0], [0.1,0,0], [0,0,0.1],
+                                      [0.7,0,0], [0.7,0,0.61], [1.3,0,0]]
+        let vertical = CoverageMap(positions: pieces, indices: [0,1,2, 3,4,5])
+        #expect(vertical.spans.first { $0.row == 1 }?.columns.lowerBound == 7)
+    }
+
     @Test func twoLargeTrianglesCoverTheWholeRoomIncludingTheFarEnd() {
         let mesh = Self.quad().mesh
         for side: Float in [20, 40] {

@@ -179,9 +179,15 @@ struct CoverageMap: Equatable, Sendable {
                     }
                     func edge(_ p: SIMD2<Float>, _ q: SIMD2<Float>) {
                         if p.y >= start, p.y <= end { include(p.x) }
-                        let lo = min(p.y, q.y), hi = max(p.y, q.y)
-                        if lo < start, start < hi { include(p.x + (q.x - p.x) * ((start - p.y) / (q.y - p.y))) }
-                        if lo < end, end < hi { include(p.x + (q.x - p.x) * ((end - p.y) / (q.y - p.y))) }
+                        let (lo, hi) = p.y < q.y ? (p, q) : (q, p)
+                        // Use the same direction for shared edges. Divide last so a
+                        // grid-aligned diagonal crosses an exact corner in either winding.
+                        func crossing(_ y: Float) -> Float {
+                            if lo.x == hi.x { return lo.x }
+                            return (lo.x * (hi.y - y) + hi.x * (y - lo.y)) / (hi.y - lo.y)
+                        }
+                        if lo.y < start, start < hi.y { include(crossing(start)) }
+                        if lo.y < end, end < hi.y { include(crossing(end)) }
                     }
                     edge(a, b)
                     edge(b, c)
