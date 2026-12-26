@@ -50,7 +50,10 @@ counts in the tests.
 Voxel View has no recorded file for its camera. `CameraPath.walk` in `iOS/VoxelView/CameraPath.swift` makes the path from
 the octree's occupied bounds: one walk around the model in 12 seconds at 30 poses a second, at eye height above the model,
 with a slight bob at each step, always looking at the middle. `CameraPath` is `Codable`, so a path recorded on a phone can
-replace it later.
+replace it later. The 360th sample is at 11.9667 seconds and the next loop begins at exactly 12 seconds.
+The final interval follows the previous sample spacing. Playback uses elapsed time to select the newest
+pose after a delay. Pause and scene inactivity freeze the replay clock. Returning to the viewer keeps
+a manual pause in effect.
 
 The picture behind the octree is also made up. `SyntheticBackground.frame` draws a tiled floor at the model's base and a
 plain wall above the horizon from the camera pose alone, so the background moves with the camera as a real room would.
@@ -66,6 +69,7 @@ and unknown depth on the right. Zero, negative or nonfinite depth samples leave 
 The viewer starts at half render scale and honours a saved scale. Metal draws directly to a display texture.
 The statistics report the backend, raster size and the median and 95th percentile of the last 120 frame times.
 Use the launch argument `--cpu` for a reference replay. CPU rendering uses a fixed 144 × 192 base size.
+The CPU walk retains each cell crossing and skips redundant tree searches inside known empty octants.
 Metal uses the viewport in pixels. Compare timings only when the displayed raster sizes agree.
 No replay requests camera access or writes a device result.
 

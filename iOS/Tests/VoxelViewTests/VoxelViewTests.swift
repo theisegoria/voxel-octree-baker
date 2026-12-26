@@ -35,6 +35,28 @@ import simd
         #expect(!CameraPath(poses: []).isValid)
     }
 
+    @Test func replayCadenceIncludesTheLastSampleAndFindsTheLatestPoseAfterAStall() {
+        let walk = CameraPath.walk(aroundMinimum: .zero, maximum: SIMD3(repeating: 1))
+        #expect(abs(walk.loopPeriod - 12) < 1e-12)
+        #expect(abs(walk.offset(of: 360) - walk.offset(of: 359) - 1.0 / 30) < 1e-12)
+        func path(_ times: [Double]) -> CameraPath {
+            CameraPath(poses: times.map { .init(time: $0, eye: [0, 1, 3], forward: [0, 0, -1], up: [0, 1, 0]) })
+        }
+        let irregular = path([100, 100.125, 100.375])
+        #expect(irregular.loopPeriod == 0.625)
+        #expect(irregular.latestIndex(at: 0.36) == 1)
+        #expect(irregular.latestIndex(at: 62.88) == 302)
+        for p in [path([0, 0.35]), path([0, 0.05]), path([5]), irregular, walk] {
+            for i in [1, 6, 34, 359, 360, 361, 1_000_000] {
+                let exact = p.offset(of: i)
+                #expect(p.latestIndex(at: exact) == i)
+                #expect(p.latestIndex(at: exact.nextDown) == i - 1)
+            }
+            #expect(p.latestIndex(at: .infinity) == nil)
+            #expect(p.latestIndex(at: -1) == nil)
+        }
+    }
+
     @Test func theBackgroundHasAFloorBelowTheHorizonAndAWallAbove() {
         let camera = CameraPath.Pose(time: 0, eye: [0, 1, 3], forward: [0, 0, -1], up: [0, 1, 0]).camera
         let pixels = SyntheticBackground.frame(camera: camera, floorY: 0, tile: 0.25, width: 32, height: 48)
@@ -52,6 +74,45 @@ import simd
 @MainActor @Suite struct ViewerTests {
     static func aqueduct() throws -> OctreeFile {
         try OctreeFile(contentsOf: try #require(AppLaunch.fixture("Aqueduct.svo")))
+    }
+
+    @Test func finiteReplayEndsOnTheCorrectTimestampAcrossWraps() async throws {
+        let path = CameraPath.walk(aroundMinimum: .zero, maximum: SIMD3(repeating: 1), seconds: 1, framesPerSecond: 6)
+        let replay = ReplayPoseSource(path: path, speed: 12, loops: 3)
+        replay.start()
+        defer { replay.stop() }
+        var last: PoseFrame?
+        for await frame in replay.frames {
+            if let prior = last { #expect(frame.time > prior.time) }
+            #expect(abs(frame.time - Double(frame.index) / 6) < 1e-10)
+            last = frame
+        }
+        let end = try #require(last)
+        #expect(end.index == 17)
+        #expect(abs(end.time - 17.0 / 6) < 1e-10)
+    }
+
+    @Test func sceneSuspensionDoesNotAdvanceReplayOrOverridePause() async throws {
+        let file = try Self.aqueduct()
+        let path = CameraPath.walk(aroundMinimum: file.occupiedBoundsMinimum, maximum: file.occupiedBoundsMaximum)
+        let model = ViewerModel(file: file, name: "Aqueduct", source: ReplayPoseSource(path: path, speed: 0.2))
+        model.suspended = true
+        model.start()
+        defer { model.stop() }
+        for _ in 0..<300 where model.pose == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let first = try #require(model.pose)
+        #expect(model.stats.frames == 0)
+        model.paused = true
+        model.suspended = false
+        for _ in 0..<300 where model.image == nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.image != nil && model.paused)
+        model.suspended = true
+        model.paused = false
+        try await Task.sleep(for: .milliseconds(380))
+        #expect(model.pose?.index == first.index)
+        model.suspended = false
+        for _ in 0..<300 where model.pose?.index == first.index { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(model.pose?.index == first.index + 1)
     }
 
     @Test func drawableScaleUsesDisplayPixelsAndRejectsInvalidPreferences() throws {

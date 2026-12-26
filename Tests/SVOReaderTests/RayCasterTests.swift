@@ -30,6 +30,32 @@ import Testing
         }
     }
 
+    @Test func uniformWalkLeavesLargeEmptyOctantsAtTiedCorners() throws {
+        // The ray moves along all three axes at a corner. A face neighbour
+        // touched only at that corner must not be reported as the first cell.
+        for sign: Int32 in [-1, 1] {
+            let near: Int32 = sign > 0 ? 511 : 512
+            let far: Int32 = 1023 - near
+            let target = SIMD3<Int32>(repeating: far)
+            let decoy = SIMD3(far, near, near)
+            let cells = [target: [UInt8](repeating: 24, count: 8), decoy: [UInt8](repeating: 75, count: 8)]
+            let file = try OctreeFile(data: Synthetic.encode(cells, depth: 10))
+            let caster = OctreeRayCaster(file)
+            let p = SIMD3<Float>(repeating: sign > 0 ? 0.5 : 1023.5)
+            let d = SIMD3<Float>(repeating: Float(sign))
+            let hit = try #require(caster.cast(origin: p, direction: d, traversal: .uniform))
+            #expect(hit.distance == 511.5)
+            #expect(hit.attribute == file.leafIndex(x: Int(far), y: Int(far), z: Int(far)))
+            for slope in [Float(1).nextDown, Float(1), Float(1).nextUp] {
+                let direction = SIMD3(d.x, d.y * slope, d.z)
+                let actual = caster.cast(origin: p, direction: direction, traversal: .uniform)
+                let expected = file.cast(origin: p, direction: direction)
+                #expect(actual == expected)
+                #expect(actual?.distance.bitPattern == expected?.distance.bitPattern)
+            }
+        }
+    }
+
     /// The skipping walk computes face crossings directly, so distances differ in the last bits and a ray
     /// through a cell corner may pick a neighbour. The test bounds both.
     @Test func skippingWalkAgreesWithThePortableReader() throws {

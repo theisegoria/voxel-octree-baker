@@ -87,15 +87,28 @@ public struct OctreeRayCaster: Sendable {
         }
         switch traversal {
         case .uniform:
-            for _ in 0...(3 * Int(side)) {
-                if let index = descend(position).index { return OctreeHit(attribute: index, distance: enter) }
-                enter = min(next.x, min(next.y, next.z))
-                if enter >= leave { break }
-                for k in 0..<3 where next[k] <= enter {
-                    position[k] += step[k]
-                    if position[k] < 0 || position[k] >= side { return nil }
-                    next[k] += delta[k]
-                }
+            // An empty octant stays empty until one of its high coordinate bits
+            // changes. Keep every cell crossing in the portable reader's order
+            // (including ties), but descend only when entering a different cube.
+            // Jumping directly to the far face would change Float rounding.
+            var remaining = 3 * Int(side) + 1
+            var x = position.x, y = position.y, z = position.z
+            var tx = next.x, ty = next.y, tz = next.z
+            while remaining > 0 {
+                let found = descend(SIMD3(x, y, z))
+                if let index = found.index { return OctreeHit(attribute: index, distance: enter) }
+                let size = Int32(1) << found.level
+                let bx = x, by = y, bz = z
+                repeat {
+                    enter = min(tx, min(ty, tz))
+                    if enter >= leave { return nil }
+                    if tx <= enter { x &+= step.x; tx += delta.x }
+                    if ty <= enter { y &+= step.y; ty += delta.y }
+                    if tz <= enter { z &+= step.z; tz += delta.z }
+                    remaining -= 1
+                } while remaining > 0 && UInt32(bitPattern: (x ^ bx) | (y ^ by) | (z ^ bz)) < UInt32(size)
+                // Both the empty cube and the root have power-of-two sides.
+                if UInt32(bitPattern: x | y | z) >= UInt32(side) { return nil }
             }
             return nil
         case .skipping:

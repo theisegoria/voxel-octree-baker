@@ -8,6 +8,7 @@ struct ViewScreen: View {
     @State private var failure: String?
     @AppStorage("renderScale") private var renderScale = 0.5
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -44,6 +45,7 @@ struct ViewScreen: View {
             }
         }
         .onChange(of: renderScale) { _, scale in model?.renderScale = scale }
+        .onChange(of: scenePhase) { _, phase in model?.suspended = phase != .active }
         .task(id: item) { await open() }
         .onDisappear { model?.stop() }
     }
@@ -61,6 +63,7 @@ struct ViewScreen: View {
             try Task.checkCancellation()
             let speed = Double(AppLaunch.value(after: "--replay-speed") ?? "") ?? 1
             let model = ViewerModel(file: file, name: item.name, speed: speed, renderScale: renderScale)
+            model.suspended = scenePhase != .active
             self.model = model
             model.start()
         } catch {

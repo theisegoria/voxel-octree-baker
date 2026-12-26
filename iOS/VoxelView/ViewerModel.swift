@@ -32,7 +32,16 @@ final class ViewerModel {
     }
     var paused = false {
         didSet {
-            if oldValue != paused, task != nil { source.hold(at: paused ? pose : nil) }
+            if oldValue != paused, task != nil, !suspended { source.hold(at: paused ? pose : nil) }
+        }
+    }
+    /// Backgrounding should freeze the replay clock without changing the
+    /// user's pause setting or catching up to a different camera on return.
+    var suspended = false {
+        didSet {
+            guard oldValue != suspended, task != nil else { return }
+            if !paused { source.hold(at: suspended ? pose : nil) }
+            if !suspended { refreshPausedImage() }
         }
     }
     private var scaleSetting: Double
@@ -93,7 +102,7 @@ final class ViewerModel {
     }
 
     private func refreshPausedImage() {
-        if paused && task != nil && renderer == nil { source.requestRedraw() }
+        if paused && !suspended && task != nil && renderer == nil { source.requestRedraw() }
     }
 
     func start() {
@@ -103,14 +112,14 @@ final class ViewerModel {
             guard let frames = self?.source.frames else { return }
             for await frame in frames {
                 guard let self, !Task.isCancelled else { return }
-                if self.paused, let pose = self.pose {
+                if self.paused || self.suspended, let pose = self.pose {
                     // A newer frame may already have been buffered at Pause.
                     guard frame.index == pose.index else { continue }
                 } else {
                     self.pose = frame
-                    if self.paused { self.source.hold(at: frame) }
+                    if self.paused || self.suspended { self.source.hold(at: frame) }
                 }
-                guard self.renderer == nil, let scene = self.scene else { continue }
+                guard !self.suspended, self.renderer == nil, let scene = self.scene else { continue }
                 let width = max(16, Int((Double(Self.baseWidth) * self.renderScale).rounded()))
                 let height = max(16, Int((Double(Self.baseHeight) * self.renderScale).rounded()))
                 let file = self.file
