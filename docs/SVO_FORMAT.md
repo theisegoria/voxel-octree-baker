@@ -169,7 +169,7 @@ On the 1 m cube at 1.25 cm (531,441 cells, 9,262 chunks), adding the knob with a
 
 ## Portable scene recipes
 
-A `.svobake` is a small, external-scene recipe for the CLI. Keep it alongside its OBJ or embedded glTF 2.0 scene, or put the scene in a subfolder and move the full tree together. The [sample recipe](../Examples/Cube.svobake) uses [Cube.obj](../Examples/Cube.obj) at 5 cm, cuts a sphere, adds a slate box and paints a chalk inset. It produces 8,475 occupied cells.
+A `.svobake` is a small, external-scene recipe for the CLI. Keep it alongside its OBJ or self-contained glTF 2.0 scene (`.gltf` or `.glb`), or put the scene in a subfolder and move the full tree together. The [sample recipe](../Examples/Cube.svobake) uses [Cube.obj](../Examples/Cube.obj) at 5 cm, cuts a sphere, adds a slate box and paints a chalk inset. It produces 8,475 occupied cells.
 
 Use `resolve` to make a self-contained `.svoproject` for the native editor. The recipe keeps a stable UUID and the SHA-256 of exactly one scene. Its own format version is independent of SVOB and SVOE. The recipe has no undo journal. Resolution creates a new editor document, without the recipe envelope. Existing `.svoproject` files can still be baked directly.
 
@@ -225,7 +225,7 @@ The optional `partitioned` flag preserves a large mesh's bake path through packi
 | --- | --- |
 | `format`, `version` | `io.github.theisegoria.voxeloctreebaker.recipe`, integer 1 for surface or union, 2 for even–odd |
 | `suite` | `studio.project` schema 1, UUID `projectId`, tool `svo-bake`, `toolFormatVersion` matching the recipe version, `createdWith` version and one reference |
-| `suite.references[0]` | Role `scene`, kind `obj` or `gltf`, relative path and lowercase SHA-256 of the source bytes |
+| `suite.references[0]` | Role `scene`, kind `obj`, `gltf` or `glb`, relative path and lowercase SHA-256 of the source bytes |
 | `options` | `cellCM` in 0.5–100, `sourceScale` in 0.001–4, Boolean `fit` and `solid`, required `shellParity: true` in version 2 only, optional Boolean `partitioned`, `surface` set to `cpu` or `metal` and up to 128 ordered `edits` with the editor's operation and material semantics |
 
 Recipes are limited to 512 KiB and scenes to 256 MiB. Use local regular files. Absolute stored paths, parent traversal, links, hidden files and credential paths are rejected. Only the selected mesh is referenced. Embedded glTF buffers are required. OBJ sidecars, terrain folders, procedural demos and baked SVOB files cannot act as portable scene sources. Viewer settings are omitted. Choosing a Metal surface still leaves solid filling and edits on the CPU.

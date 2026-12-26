@@ -12,11 +12,13 @@ public enum Engine {
         Control("gap", "Cell separation", 0...0.4, 0, 0.01)
     ]
     public static let modes = ["Shaded", "Normals", "Morton", "Depth", "Raycast"]
-    public static let inputExtensions = ["obj", "gltf", "svo", "terrain"]
+    static let meshExtensions = ["obj", "gltf", "glb"]
+    public static let inputExtensions = meshExtensions + ["svo", "terrain"]
     public static let outputExtension = "svo"
     public static let help = """
       svo-bake demo [--solid] --out new.svo
       Demo outputs require a new path. Export can replace a separate baked file.
+      Static .gltf and .glb inputs use the base mesh. Animation and morph weights are ignored.
       svo-bake import-scan <room.voxelscan> [--cell-cm N] [--partitioned] [--solid] --out <new.svoproject>
       Keep the capture inside the project folder. Only closed scans can request solid fill.
       svo-bake scan-gltf <room.voxelscan> --out <new.gltf>
@@ -47,14 +49,14 @@ public enum Engine {
       surface coverage of each block. Refinement requires CPU surface coverage.
       svo-bake profile-surface [--source] [--samples 9] [--json]
       Mesh scale: --scale 0.001...4 (default 1).
-      svo-bake pack <scene.obj|scene.gltf> [--cell-cm 5] [--partitioned] [--solid] [--edit op,x,y,z,r] --out <new.svobake>
-      svo-bake pack <source.svoproject> --scene <matching.obj|matching.gltf> --out <new.svobake>
+      svo-bake pack <scene.obj|scene.gltf|scene.glb> [--cell-cm 5] [--partitioned] [--solid] [--edit op,x,y,z,r] --out <new.svobake>
+      svo-bake pack <source.svoproject> --scene <matching.obj|matching.gltf|matching.glb> --out <new.svobake>
       svo-bake inspect <recipe.svobake> [--json]
       svo-bake resolve <recipe.svobake> --out <new.svoproject>
-      svo-bake relink <recipe.svobake> --scene <replacement.obj|replacement.gltf> --out <new.svobake>
+      svo-bake relink <recipe.svobake> --scene <replacement.obj|replacement.gltf|replacement.glb> --out <new.svobake>
       svo-bake bake <recipe.svobake> --out <new.svo>
       Portable recipes also work with compare, edit-log, append and replay.
-      svo-bake recipe <scene.obj|scene.gltf|source.svoproject> --solid [--edit cut,x,y,z,r] --out edited.svoproject
+      svo-bake recipe <scene.obj|scene.gltf|scene.glb|source.svoproject> --solid [--edit cut,x,y,z,r] --out edited.svoproject
       Solid options for bake, demo, compare and recipe: --solid, repeatable --edit op,x,y,z,r in metres.
       --shell-parity leaves nested cavities open and cancels overlaps. --shell-union restores the default.
       Either option enables solid fill. Exporting a parity recipe requires a reader that supports project v2.
@@ -71,16 +73,16 @@ public enum Engine {
       svo-bake append <solid.svoproject> <log.svoedits> --edit op,x,y,z,r [--expect-count N]
       svo-bake replay <solid.svoproject> <log.svoedits> [--expect-count N] --out <new.svo|new.svoproject>
       svo-bake inspect <log.svoedits> [--json]
-      svo-bake bake <scene.gltf|scene.obj|source.svoproject> [--cell-cm 2] [--fit] --out file.svo
+      svo-bake bake <scene.gltf|scene.glb|scene.obj|source.svoproject> [--cell-cm 2] [--fit] --out file.svo
       svo-bake inspect <file.svo> [--json]
-      svo-bake coverage <scene.obj|scene.gltf|source.svoproject> [--cell-cm 2] [--scale N] [--fit]
+      svo-bake coverage <scene.obj|scene.gltf|scene.glb|source.svoproject> [--cell-cm 2] [--scale N] [--fit]
                         [--against file.svo | --partitioned --cpu|--gpu] [--json] [--require-pass]
       svo-bake irradiance <file.svo|source.svoproject> --field <file.nlight> [--gains 1,0.5,...] [--reference samples.f32] --out <new-folder> [--json]
-      svo-bake compare [scene.obj|scene.gltf|sample.svoproject] [--cell-cm 2] [--fit] [--width 128] [--refine] [--json]
+      svo-bake compare [scene.obj|scene.gltf|scene.glb|sample.svoproject] [--cell-cm 2] [--fit] [--width 128] [--refine] [--json]
       Compare views: repeat --view +x, -x, +y, -y, +z, -z, axes (all six), ortho:dx,dy,dz or
       persp:eyeX,eyeY,eyeZ,targetX,targetY,targetZ,fovDegrees in scaled world metres. Without --view,
       the original +Z comparison and its output are unchanged.
-      svo-bake refine <scene.obj|scene.gltf|source.svoproject|folder.terrain> [--cell-cm 2] [--fit] [--partitioned] --out <new-folder>
+      svo-bake refine <scene.obj|scene.gltf|scene.glb|source.svoproject|folder.terrain> [--cell-cm 2] [--fit] [--partitioned] --out <new-folder>
       svo-bake cast <refined-folder> --ray x,y,z,dx,dy,dz [--json]
       Refinement uses CPU triangle surfaces only. Ray origins and distances are in scaled world metres.
       svo-bake render <file.svo> [--width 256] --out view.ppm

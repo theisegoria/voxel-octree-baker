@@ -25,7 +25,15 @@ The ray view shows the live chunk count and the size of a normal snapshot export
 
 Each window finishes or cancels the previous bake before starting another. While the next preview is pending, the previous image can still be orbited. Measurement and export wait for the current result. Choose **Cancel** in the status bar to stop a long preview. **Resume Preview** starts it again, as does changing the recipe. **Retry Preview** also recreates the viewport after a rendering failure.
 
-Use a self-contained glTF 2.0 file or a UTF-8 Wavefront OBJ. The glTF reader applies scene hierarchy transforms and reads indexed or unindexed triangle primitives, dense float positions and material factors. Supply embedded base64 buffers. Skins, required extensions, external resources and GLB containers are outside this importer.
+Use a self-contained glTF 2.0 file (`.gltf` or `.glb`) or a UTF-8 Wavefront OBJ. The glTF reader applies scene hierarchy transforms and reads indexed or unindexed triangle lists, strips and fans, dense float positions and material factors. Use embedded base64 buffers or the [GLB binary buffer](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#glb-file-format-specification). The importer rejects skinned nodes, required extensions and external resources.
+
+The baker uses the **static base mesh**. A morph animation exported by Neural Skin Studio opens at its base positions, even when its first key applies a correction. Animation tracks and morph weights are ignored. To voxelize a particular pose, export that pose as a static mesh first. The editor and CLI accept GLB directly. A saved `.svoproject` embeds the original bytes, while a portable `.svobake` recipe links to the matching GLB.
+
+You can mix [triangle modes](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes) within a mesh.
+Strips and fans keep the source winding, vertex colours and texture coordinates. Use repeated indices to join
+strips. The baker skips those connector faces, but counts every candidate toward the one-million-triangle
+limit for each placement. Primitive restart markers and strips or fans made entirely of repeated indices
+are rejected. Voxel Scan's per-face colour table still requires triangle lists.
 
 For mirrored glTF instances the baker uses the full node transform to determine winding, including any reflections
 in parent nodes. Two reflections cancel. This keeps the computed surface normals facing the intended side of a

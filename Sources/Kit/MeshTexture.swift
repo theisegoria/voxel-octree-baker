@@ -187,7 +187,8 @@ extension GLTF {
             let v = bufferViews[view], start = v.byteOffset ?? 0
             guard bytes.indices.contains(v.buffer), v.byteStride == nil, start >= 0, start <= bytes[v.buffer].count,
                   v.byteLength > 0, v.byteLength <= bytes[v.buffer].count - start else { throw invalid }
-            data = bytes[v.buffer].subdata(in:start..<(start+v.byteLength))
+            // GLB buffers can be slices with a nonzero start index.
+            data = bytes[v.buffer].dropFirst(start).prefix(v.byteLength)
             mime = type
         }
         let raster = try MeshTexture.Raster(data:data, mime:mime, remaining:&cache.remaining)

@@ -11,7 +11,7 @@ extension Engine {
         guard !project.isTerrain, !project.isOctree, project.input != nil,
               let name = project.inputName else { return nil }
         let kind = (name as NSString).pathExtension.lowercased()
-        return ["obj","gltf"].contains(kind) ? kind : nil
+        return meshExtensions.contains(kind) ? kind : nil
     }
 
     public static func exportRecipe(_ project: Project, matching scene: URL, to output: URL) throws {
@@ -165,7 +165,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
               (1...32).contains(suite.createdWith.utf8.count),
               suite.createdWith.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }),
               suite.references.count == 1, let ref = suite.references.first, ref.role == "scene",
-              ["obj","gltf"].contains(ref.kind), (ref.path as NSString).pathExtension.lowercased() == ref.kind else {
+              Engine.meshExtensions.contains(ref.kind), (ref.path as NSString).pathExtension.lowercased() == ref.kind else {
             throw StudioError("Wrong recipe version, tool, mesh kind or scene reference.")
         }
         try ref.validate()
@@ -214,7 +214,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
 
     static func pack(scene: URL, settings: Project, matchingEmbedded: Bool, to output: URL) throws {
         let kind = scene.pathExtension.lowercased()
-        guard ["obj","gltf"].contains(kind), !settings.isOctree, !settings.isTerrain else {
+        guard Engine.meshExtensions.contains(kind), !settings.isOctree, !settings.isTerrain else {
             throw StudioError("Portable recipes require an OBJ or embedded glTF scene.")
         }
         let sceneRef = try HistoryReference.make(file:scene,relativeTo:output,kind:kind,role:"scene")

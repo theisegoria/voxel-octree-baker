@@ -2,6 +2,27 @@ import Foundation
 import Testing
 @testable import StudioKit
 
+/// Encode fixture chunks independently of the reader. Keep declared buffer
+/// lengths in the JSON so tests can also exercise malformed containers.
+func voxelGLBFixture(_ object: [String:Any], bin: Data?, extra: [(UInt32,Data)] = []) throws -> Data {
+    var result = Data("glTF".utf8)
+    func word(_ n: UInt32) -> Data { withUnsafeBytes(of:n.littleEndian) { Data($0) } }
+    func chunk(_ type: UInt32, _ data: Data, pad: UInt8 = 0) {
+        var bytes = data
+        while !bytes.count.isMultiple(of:4) { bytes.append(pad) }
+        result.append(word(UInt32(bytes.count)))
+        result.append(word(type))
+        result.append(bytes)
+    }
+    result.append(word(2))
+    result.append(word(0))
+    chunk(0x4E4F534A,try JSONSerialization.data(withJSONObject:object),pad:0x20)
+    if let bin { chunk(0x004E4942,bin) }
+    for (type,bytes) in extra { chunk(type,bytes) }
+    result.replaceSubrange(8..<12,with:word(UInt32(result.count)))
+    return result
+}
+
 @Suite struct GLTFColorTests {
     /// The panel's vertices are stored blue, red, green and indexed red, green, blue.
     /// Integer VEC3s share a padded POSITION record. Integer VEC4s are tightly packed.
@@ -131,6 +152,204 @@ import Testing
         let reference = try Octree.encode(Grid(expanded,size:0.25,limit:1024))
         #expect(try Octree.encode(Grid(faces,size:0.25,limit:1024)) == reference)
         #expect(try PartitionedBake.data(faces,size:0.25).0 == reference)
+    }
+
+    /// Two placements of the same painted cube, with independent topology per face.
+    private func surfaces(_ parts: [(Int,[UInt8]?)]) throws -> Data {
+        let base = try scene(5121,4,cube:true,material:true)
+        var root = try #require(JSONSerialization.jsonObject(with:base) as? [String:Any])
+        var buffers = try #require(root["buffers"] as? [[String:Any]])
+        var views = try #require(root["bufferViews"] as? [[String:Any]])
+        var accessors = try #require(root["accessors"] as? [[String:Any]])
+        var primitives = [[String:Any]]()
+        for (mode,rows) in parts {
+            var part: [String:Any] = ["attributes":["POSITION":0,"COLOR_0":1],"material":0,"mode":mode]
+            if let rows {
+                part["indices"] = accessors.count
+                accessors.append(["componentType":5121,"type":"SCALAR","bufferView":views.count,"count":rows.count])
+                views.append(["buffer":buffers.count,"byteLength":rows.count])
+                buffers.append(["byteLength":rows.count,"uri":"data:application/octet-stream;base64,"+Data(rows).base64EncodedString()])
+            }
+            primitives.append(part)
+        }
+        root["meshes"] = [["primitives":primitives]]
+        root["buffers"] = buffers
+        root["bufferViews"] = views
+        root["accessors"] = accessors
+        root["nodes"] = [["mesh":0],["mesh":0,"scale":[-1,1,1],"translation":[3,0,0]]] as [[String:Any]]
+        root["scenes"] = [["nodes":[0,1]]]
+        return try JSONSerialization.data(withJSONObject:root)
+    }
+
+    @Test func stripAndFanAgreeWithMirroredPaintedSolidsAndProjectReload() throws {
+        // Repeated indices join two strips. Odd triangles must use source
+        // parity even when three preceding candidates have been skipped.
+        let compact = try surfaces([(5,[0,2,3,3,0,3,1]), (6,[4,5,7,6]),
+                                    (6,[0,1,5,4]),(6,[2,6,7,3]),(6,[0,4,6,2]),(4,[1,3,7,1,7,5])])
+        let list = try surfaces([(4,[0,2,3, 0,3,1, 4,5,7, 4,7,6, 0,1,5, 0,5,4,
+                                     2,6,7, 2,7,3, 0,4,6, 0,6,2, 1,3,7, 1,7,5])])
+        let imported = try Engine.importing(compact,named:"Fold.gltf",into:Project())
+        let faces = try Triangle.scene(Project.read(imported.encoded()))
+        try #require(faces.count == 24)
+        let expected = try GLTF.read(list)
+        for solid in [false,true] {
+            let reference = try Octree.encode(Grid(expected,size:1/16,limit:1024,solid:solid))
+            #expect(try Octree.encode(Grid(faces,size:1/16,limit:1024,solid:solid)) == reference)
+            #expect(try PartitionedBake.data(faces,size:1/16,solid:solid).0 == reference)
+        }
+    }
+
+    @Test func unindexedStripAndFanKeepCornerOrder() throws {
+        for (mode,rows) in [(5,[0,1,2,2,1,3,2,3,4,4,3,5,4,5,6,6,5,7]),
+                            (6,[0,1,2,0,2,3,0,3,4,0,4,5,0,5,6,0,6,7])] {
+            let expanded = try GLTF.read(surfaces([(mode,nil)]))
+            let explicit = try GLTF.read(surfaces([(4,rows.map { UInt8($0) })]))
+            try #require(expanded.count == 12 && explicit.count == 12)
+            for (a,b) in zip(expanded,explicit) {
+                #expect(a.a == b.a && a.b == b.b && a.c == b.c)
+            }
+        }
+    }
+
+    @Test func surfaceExpansionChargesConnectorsAndInstancesBeforeAllocating() throws {
+        for (mode,rows) in [(5,[0,1]),(6,[1,1,1]),(5,[8,8,0,1,2]),(6,[0,1,2,255]),(3,[0,1,2])] {
+            let data = try surfaces([(mode,rows.map { UInt8($0) })])
+            #expect(throws:StudioError.self) { try GLTF.read(data) }
+        }
+        // Two instances, one visible triangle per strip, 500,001 candidates each.
+        let input = try surfaces([(5,Array(repeating:0,count:500_001)+[1,2])])
+        #expect(throws:StudioError.self) { try GLTF.read(input) }
+    }
+
+    @Test func restartMarkerCannotHideInAListOrSkippedConnector() throws {
+        // All 256 positions are addressable. Only the UInt8 primitive-restart
+        // value makes the second stream invalid, even in skipped triangles.
+        func stream(_ connector: UInt8, mode: Int) throws -> Data {
+            var data = Data(count:256 * 12)
+            data[15] = 0x3f
+            data[31] = 0x3f
+            data.append(contentsOf:[connector,connector,0,0,1,2])
+            let root: [String:Any] = [
+                "asset":["version":"2.0"], "scenes":[["nodes":[0]]], "nodes":[["mesh":0]],
+                "meshes":[["primitives":[["attributes":["POSITION":0],"indices":1,"mode":mode]]]],
+                "buffers":[["byteLength":data.count]],
+                "bufferViews":[["buffer":0,"byteLength":3072],["buffer":0,"byteOffset":3072,"byteLength":6]],
+                "accessors":[["bufferView":0,"componentType":5126,"count":256,"type":"VEC3",
+                              "min":[0,0,0],"max":[0.5,0.5,0]],
+                             ["bufferView":1,"componentType":5121,"count":6,"type":"SCALAR"]]]
+            return try voxelGLBFixture(root,bin:data)
+        }
+        for mode in [4,5,6] {
+            #expect(try GLTF.read(stream(254,mode:mode)).count == (mode == 5 ? 1 : 2))
+            let invalid = try stream(255,mode:mode)
+            #expect(throws:StudioError.self) { try GLTF.read(invalid) }
+        }
+    }
+
+    private func binaryScene() throws -> (json: [String:Any], bytes: Data, original: Data) {
+        let original = try scene(5121,4,material:true)
+        var json = try #require(JSONSerialization.jsonObject(with:original) as? [String:Any])
+        let buffers = try #require(json["buffers"] as? [[String:Any]])
+        let uri = try #require(buffers[0]["uri"] as? String)
+        let bytes = try #require(Data(base64Encoded:String(uri.split(separator:",")[1])))
+        json["buffers"] = [["byteLength":bytes.count]]
+        return (json,bytes,original)
+    }
+
+    @Test func binaryGLBMatchesEmbeddedSceneInEditorCLIAndPortableRecipes() throws {
+        let input = try binaryScene()
+        let binary = try voxelGLBFixture(input.json,bin:input.bytes,extra:[(0x12345678,Data([1,2,3,4]))])
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let source = root.appendingPathComponent("Panel.GLB")
+        let recipe = root.appendingPathComponent("Panel.svobake")
+        let output = root.appendingPathComponent("Panel.svo")
+        try binary.write(to:source)
+        var project = Project()
+        project["cell"] = 10
+        let expected = try Engine.importing(input.original,named:"Panel.gltf",into:project)
+        let reference = try Engine.baked(expected).bytes
+        let imported = try Engine.importing(binary,named:source.lastPathComponent,into:project)
+        let reopened = try Project.read(imported.encoded())
+        #expect(Engine.inputExtensions.contains("glb") && Engine.recipeMeshExtension(reopened) == "glb")
+        #expect(reopened.input == binary)
+        #expect(try Engine.baked(reopened).bytes == reference)
+        try Engine.exportRecipe(reopened,matching:source,to:recipe)
+        let resolved = try PortableRecipe.load(recipe).resolve(at:recipe)
+        #expect(resolved.input == binary)
+        #expect(try Engine.baked(resolved).bytes == reference)
+        _ = try Engine.run(["bake",source.path,"--cell-cm","10","--out",output.path])
+        #expect(try Data(contentsOf:output) == reference)
+    }
+
+    @Test func binaryGLBIgnoresSparseMorphButStillRequiresDenseBasePositions() throws {
+        let input = try binaryScene()
+        var json = input.json, bytes = input.bytes
+        var views = try #require(json["bufferViews"] as? [[String:Int]])
+        var accessors = try #require(json["accessors"] as? [[String:Any]])
+        // Move one vertex along Y. The other two deltas are implicitly zero.
+        while !bytes.count.isMultiple(of:4) { bytes.append(0) }
+        views.append(["buffer":0,"byteOffset":bytes.count,"byteLength":1])
+        bytes.append(contentsOf:[1,0,0,0])
+        views.append(["buffer":0,"byteOffset":bytes.count,"byteLength":12])
+        bytes.append(contentsOf:[0,0,0,0, 0,0,128,63, 0,0,0,0])
+        let sparse: [String:Any] = ["count":1,"indices":["bufferView":3,"componentType":5121],
+                                    "values":["bufferView":4]]
+        accessors.append(["componentType":5126,"count":3,"type":"VEC3",
+                          "min":[0,0,0],"max":[0,1,0],"sparse":sparse])
+        json["buffers"] = [["byteLength":bytes.count]]
+        json["bufferViews"] = views
+        json["accessors"] = accessors
+        var part: [String:Any] = ["attributes":["POSITION":0,"COLOR_0":1],
+                                  "indices":2,"material":0,"targets":[["POSITION":3]]]
+        json["meshes"] = [["primitives":[part],"weights":[1.0]]]
+        let base = try GLTF.read(input.original)
+        let decoded = try GLTF.read(voxelGLBFixture(json,bin:bytes))
+        let expected = try Octree.encode(Grid(base,size:1/16,limit:1024))
+        #expect(try Octree.encode(Grid(decoded,size:1/16,limit:1024)) == expected)
+        part["attributes"] = ["POSITION":3,"COLOR_0":1]
+        json["meshes"] = [["primitives":[part]]]
+        let invalid = try voxelGLBFixture(json,bin:bytes)
+        #expect(throws:StudioError.self) { try GLTF.read(invalid) }
+    }
+
+    @Test func binaryGLBRejectsMalformedContainersAndInaccessibleBufferBytes() throws {
+        let input = try binaryScene()
+        let json = input.json, bytes = input.bytes
+        let file = try voxelGLBFixture(json,bin:bytes)
+        try #require(bytes.count % 4 == 3)
+        for offset in [4,8,12,16,file.count-1] {
+            var bad = file
+            bad[offset] ^= 1
+            #expect(throws:StudioError.self) { try GLTF.read(bad) }
+        }
+        let repeated = try voxelGLBFixture(json,bin:bytes,extra:[(0x004E4942,Data([0]))])
+        let misplaced = try voxelGLBFixture(json,bin:nil,extra:[(123,Data([0])),(0x004E4942,bytes)])
+        let duplicate = try voxelGLBFixture(json,bin:bytes,extra:[(0x4E4F534A,Data("{}".utf8))])
+        for bad in [Data(file.prefix(12)), repeated, misplaced, duplicate, try voxelGLBFixture(json,bin:nil)] {
+            #expect(throws:StudioError.self) { try GLTF.read(bad) }
+        }
+        var edit = json
+        for length in [-1,0,bytes.count-3,bytes.count+2,Int.max] {
+            edit["buffers"] = [["byteLength":length]]
+            let bad = try voxelGLBFixture(edit,bin:bytes)
+            #expect(throws:StudioError.self) { try GLTF.read(bad) }
+        }
+        edit = json
+        var views = try #require(json["bufferViews"] as? [[String:Int]])
+        // A valid-looking third index lies in the single zero alignment byte.
+        views[2]["byteOffset"] = bytes.count - 2
+        edit["bufferViews"] = views
+        let overrun = try voxelGLBFixture(edit,bin:bytes)
+        #expect(throws:StudioError.self) { try GLTF.read(overrun) }
+        let embedded = try #require(JSONSerialization.jsonObject(with:input.original) as? [String:Any])
+        let ambiguous = try voxelGLBFixture(embedded,bin:bytes)
+        #expect(throws:StudioError.self) { try GLTF.read(ambiguous) }
+        #expect(try GLTF.read(voxelGLBFixture(embedded,bin:nil)).count == 2)
+        edit = json
+        edit["buffers"] = [["uri":"../source.bin","byteLength":bytes.count]]
+        #expect(throws:StudioError.self) { try GLTF.read(voxelGLBFixture(edit,bin:nil)) }
     }
 
     @Test func solidGradientSurvivesCutsAndFinishEdits() throws {

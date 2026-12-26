@@ -59,11 +59,12 @@ struct GLTF: Decodable {
                                      metalness:UInt8((metalness * 255).rounded()))
         }
     }
-    struct Buffer: Decodable { let uri: String; let byteLength: Int }
+    struct Buffer: Decodable { let uri: String?; let byteLength: Int }
     typealias View = PaletteGLTF.BufferView
     struct Accessor: Decodable {
-        let bufferView, componentType, count: Int
-        let byteOffset: Int?
+        let componentType, count: Int
+        // Unused morph targets can be sparse with an implicit zero base.
+        let bufferView, byteOffset: Int?
         let type: String
         let normalized: Bool?
         let sparse: Sparse?
@@ -123,39 +124,131 @@ struct GLTF: Decodable {
             }
         }
 
-        func index(_ i: Int, in bytes: UnsafeRawBufferPointer) -> Int {
+        func index(_ i: Int, in bytes: UnsafeRawBufferPointer, vertexCount: Int) throws -> Int {
             let at = base + stride * i
+            let value: Int
             switch size {
-            case 1: return Int(bytes[at])
-            case 2: return Int(UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: at, as: UInt16.self)))
-            default: return Int(UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: at, as: UInt32.self)))
+            case 1: value = Int(bytes[at])
+            case 2: value = Int(UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: at, as: UInt16.self)))
+            default: value = Int(UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: at, as: UInt32.self)))
             }
+            // The maximum value is reserved even if POSITION is large enough.
+            guard value != (1 << (size * 8)) - 1 else {
+                throw StudioError("Use valid glTF vertex indices without primitive restart markers.")
+            }
+            guard value < vertexCount else { throw StudioError("glTF index exceeds the POSITION count.") }
+            return value
         }
     }
 
     static func read(_ data: Data) throws -> [Triangle] {
         try Task.checkCancellation()
-        let gltf = try JSONDecoder().decode(Self.self, from: data)
-        return try gltf.triangles()
+        let json: Data, binary: Data?
+        if data.starts(with: "glTF".utf8) {
+            (json, binary) = try chunks(data)
+        } else {
+            json = data
+            binary = nil
+        }
+        let gltf: Self
+        do { gltf = try JSONDecoder().decode(Self.self, from: json) }
+        catch is DecodingError { throw StudioError("Invalid or unsupported glTF 2.0 scene.") }
+        try Task.checkCancellation()
+        return try gltf.triangles(binary: binary)
     }
 
-    private func triangles() throws -> [Triangle] {
+    /// GLB 2.0 has a JSON chunk first, an optional BIN chunk second and
+    /// potentially extension chunks. Keep bounded slices of the original file.
+    private static func chunks(_ data: Data) throws -> (Data, Data?) {
+        let invalid = StudioError("Check the GLB version, file length and aligned JSON and BIN chunks.")
+        return try data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+            func word(_ offset: Int) -> Int {
+                Int(UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+            }
+            guard bytes.count >= 20, word(4) == 2, word(8) == bytes.count else { throw invalid }
+            var offset = 12, ordinal = 0, json: Data?, binary: Data?
+            while offset < bytes.count {
+                try Task.checkCancellation()
+                guard bytes.count - offset >= 8 else { throw invalid }
+                let length = word(offset), type = word(offset + 4)
+                offset += 8
+                guard length.isMultiple(of: 4), length <= bytes.count - offset else { throw invalid }
+                if ordinal == 0 {
+                    guard type == 0x4E4F534A, length > 0 else { throw invalid }
+                    json = data.dropFirst(offset).prefix(length)
+                } else if type == 0x004E4942 {
+                    guard ordinal == 1, length > 0 else { throw invalid }
+                    binary = data.dropFirst(offset).prefix(length)
+                } else if type == 0x4E4F534A {
+                    throw invalid
+                }
+                offset += length
+                ordinal += 1
+            }
+            guard let json else { throw invalid }
+            return (json, binary)
+        }
+    }
+
+    /// Resolve a strip or fan once for both geometry and corner attributes.
+    /// The caller has charged all candidate faces against the scene limit.
+    private static func expand(mode: Int, ids: Elements?, vertexCount: Int) throws -> Elements {
+        try Task.checkCancellation()
+        let count = ids?.count ?? vertexCount
+        var data = Data(count: (count - 2) * 12)
+        var written = 0
+        try (ids?.data ?? Data()).withUnsafeBytes { (source: UnsafeRawBufferPointer) in
+            try data.withUnsafeMutableBytes { (target: UnsafeMutableRawBufferPointer) in
+                var a = 0, b = 0
+                for i in 0..<count {
+                    if i & 4095 == 0 { try Task.checkCancellation() }
+                    let c = try ids?.index(i, in:source, vertexCount:vertexCount) ?? i
+                    if i >= 2, a != b, b != c, a != c {
+                        // Parity follows the source even across skipped connectors.
+                        let flip = mode == 5 && !i.isMultiple(of:2)
+                        target.storeBytes(of:UInt32(flip ? b : a).littleEndian, toByteOffset:written, as:UInt32.self)
+                        target.storeBytes(of:UInt32(flip ? a : b).littleEndian, toByteOffset:written+4, as:UInt32.self)
+                        target.storeBytes(of:UInt32(c).littleEndian, toByteOffset:written+8, as:UInt32.self)
+                        written += 12
+                    }
+                    if mode == 5 { a = b }
+                    else if i == 0 { a = c }
+                    b = c
+                }
+            }
+        }
+        guard written != 0 else { throw StudioError("The glTF strip or fan contains only repeated indices.") }
+        return Elements(data:data, base:0, stride:4, count:written/4, size:4, scalarSize:4)
+    }
+
+    private func triangles(binary: Data?) throws -> [Triangle] {
         guard asset.version == "2.0", scenes.indices.contains(scene ?? 0),
               (extensionsRequired ?? []).isEmpty else {
             throw StudioError("Use static glTF 2.0 with a default scene and no required extensions.")
         }
-        let bytes = try buffers.map { b -> Data in
+        guard !buffers.isEmpty else { throw StudioError("The glTF scene has no buffers.") }
+        let bytes = try buffers.enumerated().map { index, b -> Data in
             try Task.checkCancellation()
-            guard let comma = b.uri.firstIndex(of: ","), b.uri.hasPrefix("data:"),
-                  b.uri[..<comma].hasSuffix(";base64"),
-                  let raw = Data(base64Encoded: String(b.uri[b.uri.index(after: comma)...])),
+            if index == 0, let binary {
+                // Accessors and images cannot address GLB's trailing alignment bytes.
+                guard b.uri == nil, b.byteLength > 0, b.byteLength <= binary.count,
+                      binary.count - b.byteLength <= 3,
+                      binary.dropFirst(b.byteLength).allSatisfy({ $0 == 0 }) else {
+                    throw StudioError("Check the GLB buffer length, padding and missing or duplicate buffer data.")
+                }
+                return binary.prefix(b.byteLength)
+            }
+            guard let uri = b.uri, let comma = uri.firstIndex(of: ","), uri.hasPrefix("data:"),
+                  uri[..<comma].hasSuffix(";base64"),
+                  let raw = Data(base64Encoded: String(uri[uri.index(after: comma)...])),
                   raw.count == b.byteLength else { throw StudioError("Expected embedded base64 glTF buffers with valid lengths.") }
             return raw
         }
         func array(_ index: Int, _ usage: Attribute) throws -> Elements {
             guard accessors.indices.contains(index) else { throw StudioError("Invalid glTF accessor.") }
             let a = accessors[index]
-            guard bufferViews.indices.contains(a.bufferView), a.sparse == nil, (1...3_000_000).contains(a.count) else {
+            guard let view = a.bufferView, bufferViews.indices.contains(view),
+                  a.sparse == nil, (1...3_000_000).contains(a.count) else {
                 throw StudioError("Expected dense Float32 positions and unsigned triangle indices.")
             }
             let normalized = a.normalized ?? false
@@ -175,7 +268,7 @@ struct GLTF: Decodable {
                 }
                 elementSize = scalarSize * (a.type == "VEC4" ? 4 : (a.type == "VEC3" ? 3 : 2))
             }
-            let v = bufferViews[a.bufferView]
+            let v = bufferViews[view]
             let start = v.byteOffset ?? 0, local = a.byteOffset ?? 0
             let stride = v.byteStride ?? elementSize
             guard bytes.indices.contains(v.buffer), start >= 0, start <= bytes[v.buffer].count,
@@ -206,13 +299,15 @@ struct GLTF: Decodable {
             try (ids?.data ?? Data()).withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
                 for i in 0..<length {
                     if i & 4095 == 0 { try Task.checkCancellation() }
-                    let j = ids?.index(i, in:raw) ?? i
-                    guard j < vertices.count else { throw StudioError("glTF index exceeds the POSITION count.") }
+                    let j = try ids?.index(i, in:raw, vertexCount:vertices.count) ?? i
                     indices.append(j)
                 }
             }
             if key.reflected {
-                for i in stride(from:0, to:length, by:3) { indices.swapAt(i+1,i+2) }
+                for i in stride(from:0, to:length, by:3) {
+                    if i & 4095 == 0 { try Task.checkCancellation() }
+                    indices.swapAt(i+1,i+2)
+                }
             }
             func attribute(_ index: Int, _ kind: Attribute) throws -> Elements {
                 let view = try array(index, kind)
@@ -245,6 +340,7 @@ struct GLTF: Decodable {
             return paint
         }
         var result = [Triangle]()
+        var remaining = 1_000_000
         var seen = Set<Int>()
         func visit(_ index: Int, parent: simd_float4x4, parentReflected: Bool, depth: Int) throws {
             try Task.checkCancellation()
@@ -274,19 +370,26 @@ struct GLTF: Decodable {
             if let ref = meshes[m].extras?.faceColours {
                 guard bytes.count == 1, meshes.count == 1 else { throw PaletteGLTF.FaceColours.invalid }
                 let range = try ref.byteRange(in:bufferViews, bufferLength:bytes[0].count)
-                colours = Array(bytes[0][range])
+                colours = Array(bytes[0].dropFirst(range.lowerBound).prefix(range.count))
             } else { colours = nil }
             var colourOffset = 0
             for (ordinal, part) in meshes[m].primitives.enumerated() {
-                guard (part.mode ?? 4) == 4, let pos = part.attributes["POSITION"] else {
-                    throw StudioError("Use glTF TRIANGLES primitives with POSITION attributes.")
+                let mode = part.mode ?? 4
+                guard (4...6).contains(mode), let pos = part.attributes["POSITION"] else {
+                    throw StudioError("Use glTF triangle lists, strips or fans with POSITION attributes.")
                 }
                 let vertices = try array(pos, .position)
-                let ids = try part.indices.map { try array($0, .index) }
-                let length = ids?.count ?? vertices.count
-                guard length % 3 == 0, result.count + length / 3 <= 1_000_000 else {
+                let source = try part.indices.map { try array($0, .index) }
+                let count = source?.count ?? vertices.count
+                let candidates = mode == 4 ? count / 3 : count - 2
+                guard count >= 3, mode != 4 || count.isMultiple(of:3), candidates <= remaining else {
                     throw StudioError("Expected complete triangles and at most one million primitives.")
                 }
+                remaining -= candidates
+                // The Voxel Scan side table is defined over original index triples.
+                guard mode == 4 || colours == nil else { throw PaletteGLTF.FaceColours.invalid }
+                let ids = mode == 4 ? source : try Self.expand(mode:mode, ids:source, vertexCount:vertices.count)
+                let length = ids?.count ?? vertices.count
                 let pbr: Material.PBR?
                 let material: Triangle.Material
                 if let k = part.material {
@@ -324,8 +427,7 @@ struct GLTF: Decodable {
         try vertices.data.withUnsafeBytes { (points: UnsafeRawBufferPointer) in
             try (ids?.data ?? Data()).withUnsafeBytes { (indices: UnsafeRawBufferPointer) in
                 func point(_ i: Int) throws -> V3 {
-                    let j = ids?.index(i, in: indices) ?? i
-                    guard j < vertices.count else { throw StudioError("glTF index exceeds the POSITION count.") }
+                    let j = try ids?.index(i, in:indices, vertexCount:vertices.count) ?? i
                     let start = vertices.base + j * vertices.stride
                     func value(_ offset: Int) -> Float {
                         let bits = points.loadUnaligned(fromByteOffset: start + offset, as: UInt32.self)

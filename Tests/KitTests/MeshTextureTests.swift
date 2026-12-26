@@ -118,6 +118,18 @@ func paintTestRaster() throws -> MeshTexture.Raster {
         #expect(sample.metalness == 96)
         let partitioned = try PartitionedBake.data(faces,size:1/64).0
         #expect(Octree.encode(grid) == partitioned)
+        // Buffer-view offsets are relative to BIN, even when the GLB itself
+        // is borrowed from another container with a nonzero start index.
+        var glb = json
+        glb["buffers"] = [["byteLength":bytes.count]]
+        let container = try voxelGLBFixture(glb,bin:bytes)
+        let slice = (Data([9,8,7]) + container).dropFirst(3)
+        let textured = try GLTF.read(slice)
+        #expect(try Octree.encode(Grid(textured,size:1/64,limit:1024)) == partitioned)
+        glb["images"] = [["bufferView":2,"mimeType":"image/jpeg"]]
+        #expect(throws:StudioError.self) { try GLTF.read(voxelGLBFixture(glb,bin:bytes)) }
+        glb["images"] = [["uri":"../external.png"]]
+        #expect(throws:StudioError.self) { try GLTF.read(voxelGLBFixture(glb,bin:bytes)) }
         json["images"] = [["uri":"data:image/png;base64," + imageBytes]]
         #expect(try Octree.encode(Grid(read(json),size:1/64,limit:1024)) == Octree.encode(grid))
 
