@@ -276,6 +276,10 @@ private func relinked(_ bytes: Data, from first: Int = 0) -> Data {
     #expect(list["dense_bricks"] as? Int == 15)
     #expect((list["brushes"] as? [[String:Any]])?.count == 12)
     let terrain = examples.appendingPathComponent("Hollow.terrain").path
+    try FileManager.default.copyItem(atPath:terrain,toPath:path("Copy.terrain"))
+    let inside = path("Copy.terrain/knob.i16")
+    #expect(throws:StudioError.self) { try Engine.run(["brick",path("Copy.terrain"),"--at","2,1,1","--out",inside]) }
+    #expect(!FileManager.default.fileExists(atPath:inside))
     _ = try Engine.run(["brick",terrain,"--at","2,1,1","--out",path("knob.i16")])
     #expect(try bytes("knob.i16") == Data(contentsOf:knobURL))
     #expect(throws:StudioError.self) { try Engine.run(["brick",terrain,"--at","2,1,1","--out",path("knob.i16")]) }

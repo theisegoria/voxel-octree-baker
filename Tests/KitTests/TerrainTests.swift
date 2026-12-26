@@ -41,6 +41,38 @@ private let manifestHash = "eb61c78353fb2ae50f99dcd87b3ca42ef1eb123664507aaa5458
     #expect(try Project.read(p.encoded()) == p)
 }
 
+@Test func terrainOutputStaysOutsideTheSourceBundleIncludingAliasedFolders() throws {
+    let files = FileManager.default
+    let root = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at:root,withIntermediateDirectories:false)
+    defer { try? files.removeItem(at:root) }
+    let bundle = root.appendingPathComponent("Ground.terrain")
+    try files.copyItem(at:crater,to:bundle)
+    let nested = bundle.appendingPathComponent("Extras")
+    try files.createDirectory(at:nested,withIntermediateDirectories:false)
+    let link = root.appendingPathComponent("Linked")
+    try files.createSymbolicLink(at:link,withDestinationURL:nested)
+    var destinations = [bundle,nested,link]
+    let mixed = root.appendingPathComponent("ground.TERRAIN")
+    if files.fileExists(atPath:mixed.path) { destinations.append(mixed) }
+    let manifest = bundle.appendingPathComponent("manifest.json")
+    let original = try Data(contentsOf:manifest)
+    for command in ["bake","recipe","stream"] {
+        let name = command == "recipe" ? "test.svoproject" : "test.svo"
+        for directory in destinations {
+            let target = directory.appendingPathComponent(name)
+            #expect(throws:StudioError.self) { try Engine.run([command,bundle.path,"--out",target.path]) }
+            #expect(!files.fileExists(atPath:target.path))
+        }
+    }
+    let sibling = root.appendingPathComponent("Ground.terrain-output")
+    try files.createDirectory(at:sibling,withIntermediateDirectories:false)
+    let stream = sibling.appendingPathComponent("stream.svo")
+    _ = try Engine.run(["stream",bundle.path,"--cell-cm","20","--out",stream.path])
+    #expect(try StreamedOctree(data:Data(contentsOf:stream)).generation == 1)
+    #expect(try Data(contentsOf:manifest) == original)
+}
+
 @Test func terrainRecipeAndStandaloneSnapshots() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at:root,withIntermediateDirectories:false)

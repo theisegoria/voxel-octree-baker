@@ -200,6 +200,37 @@ private func payload(_ stream: StreamedOctree, _ entry: StreamedOctree.Entry) ->
     #expect(throws:StudioError.self) { try StreamedOctree(data:resealed(escaped,live)) }
 }
 
+@Test func streamRejectsAliasesOfItsPrimaryInputButCanUpdateThePreviousStream() throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at:folder,withIntermediateDirectories:false)
+    defer { try? files.removeItem(at:folder) }
+    let source = folder.appendingPathComponent("Original.svo")
+    let original = try Engine.baked(cube(cell:20)).bytes
+    try original.write(to:source)
+    let hard = folder.appendingPathComponent("Hard.svo")
+    let link = folder.appendingPathComponent("Link.svo")
+    let alias = folder.appendingPathComponent("Alias")
+    try files.linkItem(at:source,to:hard)
+    try files.createSymbolicLink(at:link,withDestinationURL:source)
+    try files.createSymbolicLink(at:alias,withDestinationURL:folder)
+    var outputs = [source, hard, link, alias.appendingPathComponent(source.lastPathComponent)]
+    let mixed = folder.appendingPathComponent("original.SVO")
+    if files.fileExists(atPath:mixed.path) { outputs.append(mixed) }
+    for output in outputs {
+        #expect(throws:StudioError.self) { try Engine.run(["stream",source.path,"--out",output.path]) }
+        #expect(try Data(contentsOf:source) == original)
+        #expect(try Data(contentsOf:output) == original)
+    }
+    #expect(try files.destinationOfSymbolicLink(atPath:link.path) == source.path)
+    let live = folder.appendingPathComponent("Live.svo")
+    _ = try Engine.run(["stream",source.path,"--out",live.path])
+    let versionTwo = try Data(contentsOf:live)
+    #expect(try StreamedOctree(data:versionTwo).flattened == original)
+    _ = try Engine.run(["stream",source.path,"--previous",live.path,"--out",live.path])
+    #expect(try Data(contentsOf:live) == versionTwo)
+}
+
 @Test func streamCommandsPublishFlattenAndInspect() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("stream-"+UUID().uuidString)
     try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)

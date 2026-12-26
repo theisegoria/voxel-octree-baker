@@ -85,6 +85,7 @@ public enum Engine {
       Refinement uses CPU triangle surfaces only. Ray origins and distances are in scaled world metres.
       svo-bake render <file.svo> [--width 256] --out view.ppm
       svo-bake stream <any bake input|file.svo> [bake options] [--previous old.svo] [--incremental | --full-rebuild] [--json] --out next.svo
+      You can replace --previous. Keep the primary input separate and save outside the source terrain bundle.
       svo-bake occluders <solid-v2.svo> [--source original.svoproject] [--cap 256] --out scene.svoocc [--json]
       Without --source, occlusion is safe only for the voxel solid. A matching source checks mesh interiors.
       svo-bake density <solid-v2.svo> [--factor 4] [--occupancy | --source original.svoproject] --out scene.svodensity [--json]
@@ -475,21 +476,28 @@ public enum Engine {
         }
         func destination() throws -> String {
             let out = try value("--out")
-            if command == "export" || command == "bake" || command == "recipe" || command == "render" || command == "refine" || command == "route" {
-                let input = URL(fileURLWithPath:arguments[1]).standardizedFileURL.resolvingSymlinksInPath()
-                let output = URL(fileURLWithPath:out).standardizedFileURL.resolvingSymlinksInPath()
-                if input.pathExtension.lowercased() == "terrain", output.path.hasPrefix(input.path + "/") {
+            guard command != "demo" else { return out }
+            let input = URL(fileURLWithPath:arguments[1]).resolvingSymlinksInPath()
+            let destination = URL(fileURLWithPath:out)
+            let output = destination.resolvingSymlinksInPath()
+            if input.pathExtension.lowercased() == "terrain" {
+                // A new file has no identity yet. Check the directory it would
+                // be created in, even through an alias or a case variant.
+                let folder = destination.deletingLastPathComponent().resolvingSymlinksInPath()
+                var relationship = FileManager.URLRelationship.other
+                try FileManager.default.getRelationship(&relationship, ofDirectoryAt:input, toItemAt:folder)
+                guard relationship == .other, !output.path.hasPrefix(input.path + "/") else {
                     throw StudioError("Choose an output outside the source terrain bundle.")
                 }
-                // URL spellings can differ on case-insensitive volumes or through
-                // a hard link. Follow links to compare the existing files as well.
-                var source = stat(), target = stat()
-                let sameFile = fstatat(AT_FDCWD, arguments[1], &source, 0) == 0 &&
-                    fstatat(AT_FDCWD, out, &target, 0) == 0 &&
-                    source.st_dev == target.st_dev && source.st_ino == target.st_ino
-                guard input != output, !sameFile else {
-                    throw StudioError("Choose a separate output path to preserve the source file.")
-                }
+            }
+            // The primary input is read-only. A separate --previous may still
+            // be updated in place, as intended for live streams.
+            var source = stat(), target = stat()
+            let sameFile = fstatat(AT_FDCWD, arguments[1], &source, 0) == 0 &&
+                fstatat(AT_FDCWD, out, &target, 0) == 0 &&
+                source.st_dev == target.st_dev && source.st_ino == target.st_ino
+            guard input != output, !sameFile else {
+                throw StudioError("Choose a separate output path to preserve the source file.")
             }
             return out
         }
@@ -678,7 +686,7 @@ public enum Engine {
                 throw StudioError("Use --at bx,by,bz with the index of a dense brick. Run the command without --at to list them.")
             }
             _ = try BrickBrush.codes(brick.samples)
-            let out = try value("--out")
+            let out = try destination()
             guard URL(fileURLWithPath:out).pathExtension.lowercased() == "i16" else { throw StudioError("Save the brick to a new .i16 file.") }
             try EditLog.publish(brick.samples,to:URL(fileURLWithPath:out))
             return out
@@ -844,9 +852,8 @@ public enum Engine {
                               switches:["--fit","--solid","--shell-parity","--shell-union","--gpu","--cpu","--partitioned","--json","--sdf","--sdf-below-zero","--incremental","--full-rebuild"])
             var project = try load(URL(fileURLWithPath:arguments[1]))
             try applyGridOptions(&project)
-            let out = try value("--out")
-            guard URL(fileURLWithPath:out).pathExtension.lowercased() == "svo",
-                  URL(fileURLWithPath:out).standardizedFileURL != URL(fileURLWithPath:arguments[1]).standardizedFileURL else {
+            let out = try destination()
+            guard URL(fileURLWithPath:out).pathExtension.lowercased() == "svo" else {
                 throw StudioError("Stream to a .svo path other than the input.")
             }
             let previous = arguments.contains("--previous") ? try Data(contentsOf:URL(fileURLWithPath:value("--previous"))) : nil

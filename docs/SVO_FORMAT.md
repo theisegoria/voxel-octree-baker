@@ -354,6 +354,8 @@ The 2 cm aqueduct had 16,198 surface and 12,356 interior cells. The 48 × 48 com
 
 ## SVOB version 2 streaming layout
 
+Keep the primary input separate from the output. The CLI rejects a stream output that points back to the input through a hard link, symbolic link or different spelling on a case-insensitive disk. For a live update, use the original mesh or project as input and pass the stream path to both `--previous` and `--out`. When reading a terrain bundle, save streams, snapshots, recipes and extracted bricks outside the source folder.
+
 Version 2 is optional. Every bake, export, edit log and refinement pair still reads and writes [version 1](Engine.md#svob-version-1), byte for byte as before. Only `svo-bake stream` and **Inspector → Export → Export Streaming Octree…** write version 2. The viewer, `inspect`, `render` and `stream` read both versions. Version 1 readers, including `Runtime/svo.hpp` and `Runtime/svo_stream.hpp`, reject a version 2 file at the version field. `svo-bake flatten` converts a stream back to the canonical version 1 bytes.
 
 A stream holds the same tree as version 1. It stores each chunk as one independent byte range with its own version and checksum, behind a directory at the front of the file. A host that already holds generation N can read the directory of generation N+1 and fetch only the chunks whose version changed.
