@@ -138,6 +138,20 @@ final class VoxelScanUITests: XCTestCase {
         reopenedShot.name = "Reopened room after relaunch"
         reopenedShot.lifetime = .keepAlways
         add(reopenedShot)
+        let mesh = app.images["review.mesh"]
+        let turn = app.sliders["review.turn"]
+        XCTAssertTrue(turn.waitForExistence(timeout: 10))
+        let previous = try XCTUnwrap(mesh.value as? String)
+        turn.adjust(toNormalizedSliderPosition: 0.68)
+        let selected = try XCTUnwrap(turn.value as? String)
+        XCTAssertNotEqual(selected, previous)
+        // Only a settled image carries review.mesh. Require the selected angle too.
+        let settled = expectation(for: NSPredicate(format: "exists == true AND value == %@", selected), evaluatedWith: mesh)
+        wait(for: [settled], timeout: 20)
+        let rotated = XCTAttachment(screenshot: app.screenshot())
+        rotated.name = "Reopened room after turning"
+        rotated.lifetime = .keepAlways
+        add(rotated)
         XCTAssertTrue(voxelise.waitForExistence(timeout: 10))
         voxelise.tap()
         XCTAssertTrue(preview.waitForExistence(timeout: 60))

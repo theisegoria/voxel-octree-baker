@@ -7,6 +7,7 @@ struct ReviewScreen: View {
     private let object: VoxelScan.Prepared?
     @Environment(CaptureStore.self) private var store
     @State private var yaw = 0.6
+    @State private var turning = false
     @State private var exporting = false
     @State private var savedObject: StoredScan?
 
@@ -26,13 +27,16 @@ struct ReviewScreen: View {
         List {
             if let scan = session?.prepared ?? object {
                 Section {
-                    Turntable(scan: scan, yaw: yaw)
+                    Turntable(scan: scan, request: .init(yaw: yaw, turning: turning))
                         .id(scan.studio.droppedClasses)
                         .frame(maxWidth: .infinity)
                         .aspectRatio(1, contentMode: .fit)
                         .listRowInsets(EdgeInsets())
-                    Slider(value: $yaw, in: 0...(2 * .pi)) { Text("Turn") }
-                        .accessibilityIdentifier("review.turn")
+                    Slider(value: $yaw, in: 0...(2 * .pi)) {
+                        Text("Turn")
+                    } onEditingChanged: { turning = $0 }
+                    .accessibilityValue(Text(verbatim: TurntableFrames.angle(yaw)))
+                    .accessibilityIdentifier("review.turn")
                     NavigationLink {
                         PhoneBakeScreen(scan: scan)
                     } label: {
@@ -137,31 +141,79 @@ struct ReviewScreen: View {
     static func error(_ value: Double) -> String { value.formatted(.number.precision(.fractionLength(3))) }
 }
 
+/// A single consumer finishes the current image while new angles replace the
+/// waiting request. Restarting a render on every slider tick can starve it.
+@MainActor final class TurntableFrames {
+    struct Request: Sendable, Equatable {
+        let yaw: Double
+        let turning: Bool
+        var size: Int { turning ? 320 : 640 }
+    }
+
+    static func angle(_ yaw: Double) -> String {
+        "\(Int((yaw * 180 / .pi).rounded()))°"
+    }
+
+    private var pending: AsyncStream<Request>.Continuation?
+    private var latest: Request?
+
+    func frames(startingAt initial: Request) -> AsyncStream<Request> {
+        pending?.finish()
+        let pair = AsyncStream.makeStream(of: Request.self, bufferingPolicy: .bufferingNewest(1))
+        pending = pair.continuation
+        submit(initial)
+        return pair.stream
+    }
+
+    func submit(_ request: Request) {
+        latest = request
+        pending?.yield(request)
+    }
+
+    // During a drag the last completed interactive image is useful. On release
+    // wait for the exact angle at full resolution, even if a drag frame finishes.
+    func accepts(_ frame: Request) -> Bool {
+        frame == latest || (frame.turning && latest?.turning == true)
+    }
+}
+
 private struct Turntable: View {
     let scan: VoxelScan.Prepared
-    let yaw: Double
-    @State private var image: CGImage?
+    let request: TurntableFrames.Request
+    @State private var frames = TurntableFrames()
+    @State private var displayed: (image: CGImage, frame: TurntableFrames.Request)?
+    @State private var unavailable = false
 
     var body: some View {
         Group {
-            if let image {
-                Image(image, scale: 1, label: Text("The scanned mesh in its colours"))
-                    .resizable().interpolation(.medium).accessibilityIdentifier("review.mesh")
+            if let displayed {
+                Image(displayed.image, scale: 1, label: Text("The scanned mesh in its colours"))
+                    .resizable().interpolation(.medium)
+                    .accessibilityValue(Text(verbatim: TurntableFrames.angle(displayed.frame.yaw)))
+                    .accessibilityIdentifier(displayed.frame.turning ? "review.mesh.dragging" : "review.mesh")
+            } else if unavailable {
+                ContentUnavailableView("Mesh preview unavailable", systemImage: "cube.transparent")
+                    .accessibilityIdentifier("review.mesh.unavailable")
             } else {
                 ProgressView()
             }
         }
-        .task(id: yaw) {
-            try? await Task.sleep(for: .milliseconds(45))
-            guard !Task.isCancelled else { return }
-            let frame = await Self.render(scan, yaw: Float(yaw))
-            if !Task.isCancelled { image = frame }
+        .onChange(of: request) { _, next in frames.submit(next) }
+        .task {
+            for await next in frames.frames(startingAt: request) {
+                guard !Task.isCancelled else { return }
+                let image = await Self.render(scan, request: next)
+                guard !Task.isCancelled else { return }
+                guard frames.accepts(next) else { continue }
+                displayed = image.map { ($0, next) }
+                unavailable = image == nil
+            }
         }
     }
 
-    @concurrent private static func render(_ scan: VoxelScan.Prepared, yaw: Float) async -> CGImage? {
-        let size = 320
-        let pixels = MeshPreview.render(scan, yaw: yaw, width: size, height: size)
+    @concurrent private static func render(_ scan: VoxelScan.Prepared, request: TurntableFrames.Request) async -> CGImage? {
+        let size = request.size
+        let pixels = MeshPreview.render(scan, yaw: Float(request.yaw), width: size, height: size)
         return PixelImage.opaque(rgba: pixels, width: size, height: size)
     }
 }

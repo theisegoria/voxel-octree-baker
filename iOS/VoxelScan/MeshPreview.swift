@@ -25,7 +25,8 @@ enum MeshPreview {
     /// RGBA rows, top to bottom. `yaw` turns the mesh about its vertical axis, `pitch` is how far above level the viewer sits.
     private static func render(_ mesh: ScanMesh, yaw: Float, pitch: Float, width: Int, height: Int,
                                includePartialCoverage: Bool = false, faceColour: (Int) -> SIMD3<UInt8>?) -> [UInt8] {
-        guard width > 0, height > 0, !Task.isCancelled, ScanGeometry.fault(in: mesh) == nil else { return [] }
+        guard width > 0, height > 0, width <= Int.max / 4 / height,
+              yaw.isFinite, pitch.isFinite, !Task.isCancelled, ScanGeometry.fault(in: mesh) == nil else { return [] }
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
         for pixel in 0..<(width * height) {
             pixels[pixel * 4] = background.x
@@ -35,6 +36,7 @@ enum MeshPreview {
         guard let bounds = mesh.bounds else { return pixels }
         let centre = (bounds.minimum + bounds.maximum) / 2
         let radius = max(simd_length(bounds.maximum - bounds.minimum) / 2, 1e-4)
+        guard radius.isFinite, centre.x.isFinite, centre.y.isFinite, centre.z.isFinite else { return [] }
         // View axes: right, up and towards the viewer.
         let towards = SIMD3(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw))
         let right = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), towards))
@@ -60,7 +62,10 @@ enum MeshPreview {
             let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
             guard abs(area) > 1e-6 else { continue }
             let shade = 0.55 + 0.45 * max(simd_dot(normal, light), 0)
-            let colour = SIMD3<Float>(rgb) * shade
+            // Lighting is flat per face. Each covered pixel copies the same bytes.
+            let shaded = SIMD3<Float>(rgb) * shade
+            let colour = SIMD3(UInt8(min(255, shaded.x.rounded())), UInt8(min(255, shaded.y.rounded())),
+                               UInt8(min(255, shaded.z.rounded())))
             let x0 = max(0, Int(min(a.x, b.x, c.x).rounded(.down))), x1 = min(width, Int(max(a.x, b.x, c.x).rounded(.up))) - 1
             let y0 = max(0, Int(min(a.y, b.y, c.y).rounded(.down))), y1 = min(height, Int(max(a.y, b.y, c.y).rounded(.up))) - 1
             guard x0 <= x1, y0 <= y1 else { continue }
@@ -71,6 +76,7 @@ enum MeshPreview {
             }
             let r0 = radius(b,c), r1 = radius(c,a), r2 = radius(a,b)
             for y in y0...y1 {
+                if y.isMultiple(of: 64), Task.isCancelled { return [] }
                 for x in x0...x1 {
                     let px = Float(x) + 0.5, py = Float(y) + 0.5
                     let w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) / area
@@ -91,9 +97,9 @@ enum MeshPreview {
                         edgeDepth[index] = z
                     }
                     let at = index * 4
-                    pixels[at] = UInt8(min(255, colour.x.rounded()))
-                    pixels[at + 1] = UInt8(min(255, colour.y.rounded()))
-                    pixels[at + 2] = UInt8(min(255, colour.z.rounded()))
+                    pixels[at] = colour.x
+                    pixels[at + 1] = colour.y
+                    pixels[at + 2] = colour.z
                 }
             }
         }

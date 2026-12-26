@@ -383,6 +383,49 @@ import simd
 }
 
 @Suite struct PreviewTests {
+    @MainActor @Test func turntableCoalescesAnglesAndFinishesAtFullResolution() async {
+        typealias Request = TurntableFrames.Request
+        let queue = TurntableFrames()
+        let initial = Request(yaw: 0.6, turning: false)
+        var viewer = queue.frames(startingAt: initial).makeAsyncIterator()
+        let opening = await viewer.next()
+        #expect(opening == initial && opening?.size == 640)
+
+        let first = Request(yaw: 0.7, turning: true)
+        queue.submit(first)
+        let moving = await viewer.next()
+        #expect(moving == first && moving?.size == 320)
+        for tick in 1...120 {
+            queue.submit(Request(yaw: Double(tick) / 30, turning: true))
+        }
+        // The in-flight frame can still be displayed. Intermediate angles
+        // do not form a backlog while the user is turning a large scan.
+        #expect(queue.accepts(first))
+        let newest = await viewer.next()
+        #expect(newest == Request(yaw: 4, turning: true))
+        let stopped = Request(yaw: 4, turning: false)
+        queue.submit(stopped)
+        #expect(!queue.accepts(Request(yaw: 4, turning: true)))
+        #expect(!queue.accepts(initial))
+        let settled = await viewer.next()
+        #expect(settled == stopped && settled?.size == 640 && queue.accepts(stopped))
+
+        var replacement = queue.frames(startingAt: initial).makeAsyncIterator()
+        let ended = await viewer.next()
+        let reopened = await replacement.next()
+        #expect(ended == nil && reopened == initial)
+    }
+
+    @Test func invalidCameraAndOverflowingImageSizesAreRejected() {
+        let quad = Self.quad()
+        let palette: [SIMD3<UInt8>] = [[200,100,50]]
+        for angle: Float in [.nan, .infinity, -.infinity] {
+            #expect(MeshPreview.render(quad.mesh, palette: palette, assignment: quad.assignment, yaw: angle, width: 8, height: 8).isEmpty)
+            #expect(MeshPreview.render(quad.mesh, palette: palette, assignment: quad.assignment, yaw: 0, pitch: angle, width: 8, height: 8).isEmpty)
+        }
+        #expect(MeshPreview.render(quad.mesh, palette: palette, assignment: quad.assignment, yaw: 0, width: Int.max, height: 2).isEmpty)
+    }
+
     static func quad(colour: Int = 0) -> (mesh: ScanMesh, assignment: [Int]) {
         // A 2 m square on the floor, facing up.
         (ScanMesh(positions: [SIMD3(-1, 0, -1), SIMD3(-1, 0, 1), SIMD3(1, 0, 1), SIMD3(1, 0, -1)], indices: [0, 1, 2, 0, 2, 3]), [colour, colour])

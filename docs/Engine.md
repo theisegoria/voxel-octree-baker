@@ -451,6 +451,8 @@ Use **File → Import Capture…** for the `.voxelscan` package from Voxel Scan.
 
 If the iPhone camera stops with an error after recording mesh triangles and at least one keyframe, choose **Review partial scan**.
 Check the turntable for gaps or grey surfaces, then choose **Export** before leaving Review. **Send** shares the saved package.
+
+Drag **Turn** to inspect the scan from another side. Review draws a smaller image while you drag and doubles its resolution when you release the slider. VoiceOver reports the angle of the displayed view. Turning the view leaves the scan coordinates and exported colours unchanged.
 The camera session ends on failure. Recovery uses only frames still in memory, so closing the scan or quitting the app loses an unsaved room.
 
 To try another cell size after saving, open **Voxel Scan → Library → Review → Voxelise on iPhone**.
