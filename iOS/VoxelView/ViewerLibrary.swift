@@ -5,7 +5,7 @@ import SVOReader
 
 /// A Files document can change independently of its row and even keep its old
 /// name and length. Keep the inode and both nanosecond clocks from the listing.
-private struct ViewerRevision: Hashable, Sendable {
+struct ViewerRevision: Hashable, Sendable {
     let device: dev_t
     let inode: ino_t
     let bytes: Int
@@ -45,7 +45,7 @@ struct ViewerItem: Identifiable, Hashable, Sendable {
     }
 }
 
-/// One coordinated read per job. Only cancel() crosses threads, as permitted
+/// One coordinated operation per job. Only cancel() crosses threads, as permitted
 /// by NSFileCoordinator. The worker owns every other operation.
 final class ViewerCopy: @unchecked Sendable {
     private let coordinator = NSFileCoordinator()
@@ -124,7 +124,7 @@ final class ViewerCopy: @unchecked Sendable {
         return try use(stage)
     }
 
-    func install(_ source: URL, in folder: URL) throws -> URL {
+    func install(_ source: URL, in folder: URL) throws -> (url: URL, revision: ViewerRevision) {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         let fm = FileManager.default
@@ -141,8 +141,17 @@ final class ViewerCopy: @unchecked Sendable {
                 copy += 1
             }
             try Task.checkCancellation()
+            let staged = try ViewerRevision(stage)
             try fm.moveItem(at: stage, to: destination)
-            return destination
+            let installed = try ViewerRevision(destination)
+            // A move can change ctime. Identify the moved file by its inode,
+            // then pin the full post-move revision for the upcoming listing.
+            guard staged.device == installed.device, staged.inode == installed.inode,
+                  staged.bytes == installed.bytes, staged.modified == installed.modified,
+                  staged.modifiedNanos == installed.modifiedNanos else {
+                throw OctreeError.unreadable("The file changed. Review the updated list.")
+            }
+            return (destination, installed)
         }
     }
 }
@@ -151,33 +160,75 @@ final class ViewerCopy: @unchecked Sendable {
 @MainActor
 @Observable
 final class ViewerLibrary {
+    typealias HeaderReader = @Sendable (URL) throws -> OctreeSummary
+
+    private struct Listing: Sendable {
+        let demos: [ViewerItem]
+        let files: [ViewerItem]
+    }
+
     private(set) var demos: [ViewerItem] = []
     private(set) var files: [ViewerItem] = []
     private(set) var adding = false
+    private(set) var removing = false
+    private(set) var loading = true
     var message: String?
 
     @ObservationIgnored let folder: URL
+    @ObservationIgnored private let readHeader: HeaderReader
+    @ObservationIgnored private var listing: Task<Listing?, Never>?
     static let demoNames = ["Aqueduct.svo", "CubeLive.gen1.svo", "CubeLive.gen2.svo", "CubeShell.svo"]
 
-    init(folder: URL = AppLaunch.documents.appendingPathComponent("Octrees", isDirectory: true)) {
+    init(folder: URL = AppLaunch.documents.appendingPathComponent("Octrees", isDirectory: true),
+         readHeader: @escaping HeaderReader = OctreeSummary.read(from:)) {
         self.folder = folder
+        self.readHeader = readHeader
     }
 
-    func refresh() {
-        demos = Self.demoNames.compactMap { AppLaunch.fixture($0) }.compactMap { Self.item($0, bundled: true) }
-        guard (try? ViewerCopy.checkFolder(folder)) != nil else { files = []; return }
-        let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
-        files = found.filter { $0.pathExtension.lowercased() == "svo" }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-            .compactMap { Self.item($0, bundled: false) }
+    func refresh() async {
+        guard !adding, !removing else { return }
+        await reload()
     }
 
-    private static func item(_ url: URL, bundled: Bool) -> ViewerItem? {
+    /// Only a newer listing supersedes this work. An import can be cancelled
+    /// just after moveItem commits, in which case its row must still appear.
+    private func reload() async {
+        listing?.cancel()
+        loading = true
+        let names = Self.demoNames
+        let task = Task.detached(priority: .userInitiated) { [folder, readHeader, files, demos] () -> Listing? in
+            let samples = demos.count == names.count ? demos : names.compactMap { AppLaunch.fixture($0) }
+                .compactMap { Self.item($0, bundled: true, readHeader: readHeader) }
+            guard !Task.isCancelled else { return nil }
+            guard (try? ViewerCopy.checkFolder(folder)) != nil else { return Listing(demos: samples, files: []) }
+            let previous = Dictionary(uniqueKeysWithValues: files.map { ($0.url, $0) })
+            let found = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+            var rows: [ViewerItem] = []
+            for url in found where url.pathExtension.lowercased() == "svo" {
+                guard !Task.isCancelled else { return nil }
+                if let row = Self.item(url, bundled: false, previous: previous[url], readHeader: readHeader) {
+                    rows.append(row)
+                }
+            }
+            rows.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            return Listing(demos: samples, files: rows)
+        }
+        listing = task
+        guard let result = await task.value, !task.isCancelled else { return }
+        listing = nil
+        demos = result.demos
+        files = result.files
+        loading = false
+    }
+
+    private nonisolated static func item(_ url: URL, bundled: Bool, previous: ViewerItem? = nil,
+                                         readHeader: HeaderReader) -> ViewerItem? {
         guard let version = try? ViewerRevision(url) else { return nil }
+        if let previous, previous.readable, previous.revision == version { return previous }
         let name = url.deletingPathExtension().lastPathComponent
         do {
             guard version.bytes <= ViewerCopy.maximumBytes else { throw OctreeError.unreadable("This octree is larger than 1 GiB.") }
-            let summary = try OctreeSummary.read(from: url)
+            let summary = try readHeader(url)
             let detail = "Version \(summary.version), depth \(summary.depth), \(summary.leafCount.formatted()) cells"
             return ViewerItem(url: url, name: name, bytes: version.bytes, bundled: bundled, detail: detail, readable: true, revision: version)
         } catch {
@@ -187,7 +238,7 @@ final class ViewerLibrary {
 
     @discardableResult
     func importFile(from source: URL) async -> ViewerItem? {
-        guard !adding else { return nil }
+        guard !adding, !removing else { return nil }
         adding = true
         message = nil
         defer { adding = false }
@@ -197,22 +248,44 @@ final class ViewerLibrary {
             let destination = try await withTaskCancellationHandler {
                 try await job.value
             } onCancel: { job.cancel(); reader.cancel() }
-            refresh()
-            return files.first { $0.url.lastPathComponent == destination.lastPathComponent }
+            await reload()
+            guard let row = files.first(where: { $0.url.lastPathComponent == destination.url.lastPathComponent }),
+                  row.revision == destination.revision, row.readable else {
+                message = "The added file changed or became unavailable. Review the updated list."
+                return nil
+            }
+            return row
         } catch {
             if !Task.isCancelled { message = "\(source.lastPathComponent) was not added. \(error.localizedDescription)" }
+            // A cold launch from Files can skip the foreground refresh while adding.
+            await reload()
             return nil
         }
     }
 
-    func delete(_ item: ViewerItem) {
-        guard !item.bundled, files.contains(item) else { return }
-        defer { refresh() }
+    func delete(_ item: ViewerItem) async {
+        guard !adding, !removing, !item.bundled, files.contains(item) else { return }
+        removing = true
+        defer { removing = false }
+        message = nil
         do {
+            try await ViewerCopy().remove(item, from: folder)
+        } catch {
+            message = "\(item.name) was not deleted. \(error.localizedDescription)"
+        }
+        await reload()
+    }
+}
+
+private extension ViewerCopy {
+    @concurrent func remove(_ item: ViewerItem, from folder: URL) async throws {
+        try Task.checkCancellation()
+        try await withTaskCancellationHandler {
             var error: NSError?
             var result: Result<Void, Error>?
-            NSFileCoordinator().coordinate(writingItemAt: item.url, options: .forDeleting, error: &error) { url in
+            coordinator.coordinate(writingItemAt: item.url, options: .forDeleting, error: &error) { url in
                 result = Result {
+                    try Task.checkCancellation()
                     try ViewerCopy.checkFolder(folder)
                     guard url.lastPathComponent == item.url.lastPathComponent,
                           url.deletingLastPathComponent().resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path,
@@ -227,13 +300,6 @@ final class ViewerLibrary {
             if let error { throw error }
             guard let result else { throw OctreeError.unreadable("The file was unavailable.") }
             try result.get()
-        } catch {
-            message = "\(item.name) was not deleted. \(error.localizedDescription)"
-        }
-    }
-
-    func deleteAll() {
-        refresh()
-        for item in files { delete(item) }
+        } onCancel: { self.cancel() }
     }
 }

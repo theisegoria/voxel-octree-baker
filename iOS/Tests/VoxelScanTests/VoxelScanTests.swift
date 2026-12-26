@@ -6,6 +6,28 @@ import simd
 @testable import VoxelScan
 
 @MainActor @Suite struct RoomReplayTests {
+    @Test func resetUsesANewLibraryWithoutClearingAnEarlierSession() async throws {
+        let fm = FileManager.default
+        let first = AppLaunch.storageRoot(reset: true)
+        let next = AppLaunch.storageRoot(reset: true)
+        try #require(first != next && first != AppLaunch.storageRoot(reset: false))
+        try #require(first.deletingLastPathComponent().standardizedFileURL.path == fm.temporaryDirectory.standardizedFileURL.path)
+        try fm.createDirectory(at: first, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: first) }
+        let scans = first.appendingPathComponent("Scans", isDirectory: true)
+        try fm.createDirectory(at: scans, withIntermediateDirectories: false)
+        let original = scans.appendingPathComponent("Work in progress")
+        try Data([1, 2, 3]).write(to: original)
+        let store = CaptureStore(folder: next.appendingPathComponent("Scans", isDirectory: true))
+        await store.refresh()
+        #expect(store.scans.isEmpty)
+        #expect(try Data(contentsOf: original) == Data([1, 2, 3]))
+        for name in ["firstRunNoteRead", "renderScale"] {
+            #expect(AppLaunch.preference(name, reset: false) == name)
+            #expect(AppLaunch.preference(name, reset: true) != name)
+        }
+    }
+
     /// The seven colours the sample room is made of.
     static let roomColours: Set<SIMD3<UInt8>> = [SIMD3(150, 120, 90), SIMD3(235, 235, 228), SIMD3(200, 60, 50), SIMD3(60, 160, 80),
                                                  SIMD3(60, 90, 200), SIMD3(220, 190, 60), SIMD3(110, 70, 45)]

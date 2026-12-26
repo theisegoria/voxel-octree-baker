@@ -6,7 +6,7 @@ struct ViewScreen: View {
     let item: ViewerItem
     @State private var model: ViewerModel?
     @State private var failure: String?
-    @AppStorage("renderScale") private var renderScale = 0.5
+    @AppStorage(AppLaunch.preference("renderScale")) private var renderScale = 0.5
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.scenePhase) private var scenePhase
 

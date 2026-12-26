@@ -36,7 +36,7 @@ struct FirstRunNote: View {
 
 /// Remembers that the first-run note was read.
 enum FirstRun {
-    static let key = "firstRunNoteRead"
+    static let key = AppLaunch.preference("firstRunNoteRead")
 
     static var isNeeded: Bool {
         get { !UserDefaults.standard.bool(forKey: key) }

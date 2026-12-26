@@ -1,5 +1,15 @@
 # Fixtures for Voxel View and Voxel Scan
 
+The UI test flag `--reset-state` opens an empty, temporary library for that process.
+It leaves the usual Documents folders and preferences alone. Reset runs use separate
+keys for first launch and render scale. Reopening a view during the same run keeps its files.
+
+Voxel View checks Files when the app becomes active or you pull to refresh. It reads
+headers off the main thread, reuses unchanged rows, and checks the actual file
+revision again when opening or deleting it. A failed import on launch still
+loads the demos and library. Replacing a newly added file during the refresh
+leaves the replacement in the list for review without opening it automatically.
+
 The files in `iOS/Fixtures` are test data. Both apps carry the folder in their bundle, the simulator tests read it there,
 and the macOS tests read it from the checkout. Every file is under 2 MiB.
 

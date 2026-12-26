@@ -1,5 +1,6 @@
 import Foundation
 import SVOReader
+import Synchronization
 import Testing
 import simd
 @testable import VoxelView
@@ -130,9 +131,9 @@ import simd
         }
     }
 
-    @Test func theBundleHoldsEveryDemo() throws {
+    @Test func theBundleHoldsEveryDemo() async throws {
         let library = ViewerLibrary(folder: FileManager.default.temporaryDirectory.appendingPathComponent("viewer-\(UUID().uuidString)"))
-        library.refresh()
+        await library.refresh()
         #expect(library.demos.map(\.name) == ["Aqueduct", "CubeLive.gen1", "CubeLive.gen2", "CubeShell"])
         #expect(library.demos.allSatisfy { $0.readable })
         #expect(library.demos[0].detail == "Version 1, depth 5, 1,799 cells")
@@ -242,7 +243,7 @@ import simd
         #expect(damaged == nil && !library.adding)
         #expect(library.message?.hasPrefix("Broken.svo was not added.") == true)
         #expect(library.files.count == 2)
-        library.delete(first)
+        await library.delete(first)
         #expect(library.files.map(\.name) == ["CubeLive.gen2 2"])
     }
 
@@ -260,7 +261,7 @@ import simd
         try fm.createSymbolicLink(at: alias, withDestinationURL: url)
         let inLibrary = library.folder.appendingPathComponent("Link.svo")
         try fm.createSymbolicLink(at: inLibrary, withDestinationURL: url)
-        library.refresh()
+        await library.refresh()
         #expect(library.files.count == 1)
         let original = try #require(library.files.first)
         let refused = await library.importFile(from: alias)
@@ -268,7 +269,7 @@ import simd
         var changed = data
         changed[changed.count - 1] ^= 1
         try changed.write(to: url, options: .atomic)
-        library.delete(original)
+        await library.delete(original)
         #expect(try Data(contentsOf: url) == changed)
         #expect(throws: OctreeError.self) { try original.open() }
         let replacement = try #require(library.files.first)
@@ -276,8 +277,8 @@ import simd
         try fm.createDirectory(at: url, withIntermediateDirectories: false)
         let note = url.appendingPathComponent("notes.txt")
         try Data("keep me".utf8).write(to: note)
-        library.delete(replacement)
-        library.deleteAll()
+        await library.delete(replacement)
+        await library.refresh()
         #expect(try String(contentsOf: note, encoding: .utf8) == "keep me")
         #expect(try fm.destinationOfSymbolicLink(atPath: inLibrary.path) == url.path)
         #expect(library.files.isEmpty)
@@ -296,12 +297,107 @@ import simd
         let handle = try FileHandle(forWritingTo: item.url)
         try handle.write(contentsOf: Data(repeating: 0, count: original.count))
         try handle.close()
-        library.delete(item)
+        await library.delete(item)
         #expect(fm.fileExists(atPath: item.url.path))
         #expect(opened.canonicalData == original)
         #expect(library.files.first?.readable == false)
-        if let damaged = library.files.first { library.delete(damaged) }
+        if let damaged = library.files.first { await library.delete(damaged) }
         #expect(library.files.isEmpty)
+    }
+
+    @Test func invalidColdOpenStillLoadsTheLibrary() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = ViewerLibrary(folder: folder)
+        let item = await library.importFile(from: folder.appendingPathComponent("Missing.svo"))
+        #expect(item == nil && library.message != nil)
+        #expect(!library.loading && !library.adding)
+        #expect(library.demos.count == ViewerLibrary.demoNames.count)
+    }
+
+    @Test func anImportDoesNotOpenAReplacementFromFiles() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = try #require(AppLaunch.fixture("CubeShell.svo"))
+        let destination = folder.appendingPathComponent(source.lastPathComponent)
+        let bytes = try Data(contentsOf: source)
+        let library = ViewerLibrary(folder: folder) { url in
+            if url.lastPathComponent == "Aqueduct.svo" {
+                // Same name, size and contents. The demo is read before the directory.
+                try bytes.write(to: destination, options: .atomic)
+            }
+            return try OctreeSummary.read(from: url)
+        }
+        let item = await library.importFile(from: source)
+        #expect(item == nil && library.message != nil)
+        #expect(library.files.count == 1 && library.files.first?.readable == true)
+        #expect(try Data(contentsOf: destination) == bytes)
+    }
+
+    @Test func onlyChangedHeadersAreReadAndNoneOnTheMainThread() async throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let source = try #require(AppLaunch.fixture("Aqueduct.svo"))
+        let bytes = try Data(contentsOf: source)
+        for i in 0..<64 { try bytes.write(to: folder.appendingPathComponent("Tile \(i).svo")) }
+        let reads = Mutex((count: 0, main: 0))
+        let library = ViewerLibrary(folder: folder) { url in
+            reads.withLock {
+                $0.count += 1
+                if Thread.isMainThread { $0.main += 1 }
+            }
+            return try OctreeSummary.read(from: url)
+        }
+        await library.refresh()
+        let first = reads.withLock { $0.count }
+        #expect(first == 68)
+        try #require(library.files.count == 64)
+        #expect(library.files[1].name == "Tile 1")
+        await library.refresh()
+        let repeated = reads.withLock { $0.count }
+        #expect(repeated == first)
+        let changed = folder.appendingPathComponent("Tile 22.svo")
+        // Atomic same-length replacement. A name and a byte count aren't a revision.
+        try Data(repeating: 0, count: bytes.count).write(to: changed, options: .atomic)
+        await library.refresh()
+        let final = reads.withLock { $0 }
+        #expect(final.count == first + 1)
+        #expect(final.main == 0)
+        #expect(library.files.filter { !$0.readable }.map(\.name) == ["Tile 22"])
+        #expect(!library.loading)
+    }
+
+    @Test func aSlowListingCannotBringBackARemovedRow() async throws {
+        let fm = FileManager.default
+        let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: folder) }
+        let source = try #require(AppLaunch.fixture("Aqueduct.svo"))
+        let old = folder.appendingPathComponent("Old.svo")
+        try fm.copyItem(at: source, to: old)
+        let started = Mutex(false)
+        let resume = DispatchSemaphore(value: 0)
+        let library = ViewerLibrary(folder: folder) { url in
+            let summary = try OctreeSummary.read(from: url)
+            if url.lastPathComponent == "Old.svo" {
+                started.withLock { $0 = true }
+                if resume.wait(timeout: .now() + 10) == .timedOut { Issue.record("New listing could not proceed") }
+            }
+            return summary
+        }
+        let first = Task { await library.refresh() }
+        defer { resume.signal() }
+        for _ in 0..<400 where !started.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(5)) }
+        let entered = started.withLock { $0 }
+        try #require(entered)
+        try fm.moveItem(at: old, to: folder.appendingPathComponent("New.svo"))
+        await library.refresh()
+        resume.signal()
+        await first.value
+        #expect(library.files.map(\.name) == ["New"])
+        #expect(!library.loading)
     }
 
     @Test func inFlightEditsRequestOneFinalDrawWhilePaused() {

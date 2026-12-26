@@ -24,7 +24,9 @@ struct OpenScreen: View {
                     ForEach(library.demos) { row($0) }
                 }
                 Section {
-                    if library.files.isEmpty {
+                    if library.files.isEmpty && library.loading {
+                        ProgressView()
+                    } else if library.files.isEmpty {
                         Text("No octrees yet. Add an .svo file baked on your Mac with Add, AirDrop or the Files app.")
                             .foregroundStyle(.secondary)
                     }
@@ -37,7 +39,8 @@ struct OpenScreen: View {
                     Text("On this iPhone")
                 }
             }
-            .disabled(library.adding)
+            .disabled(library.adding || library.removing)
+            .refreshable { await library.refresh() }
             .navigationTitle("Voxel View")
             .navigationDestination(for: ViewerItem.self) { ViewScreen(item: $0) }
             .toolbar {
@@ -47,6 +50,7 @@ struct OpenScreen: View {
                 } else {
                     Button("Add", systemImage: "plus") { importing = true }
                         .accessibilityIdentifier("open.add")
+                        .disabled(library.removing)
                 }
             }
             .fileImporter(isPresented: $importing, allowedContentTypes: [.voxelOctree]) { result in
@@ -59,7 +63,9 @@ struct OpenScreen: View {
             }
             .confirmationDialog("Delete this octree?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible, presenting: deleting) { item in
-                Button("Delete \(item.name)", role: .destructive) { library.delete(item) }
+                Button("Delete \(item.name)", role: .destructive) {
+                    Task { await library.delete(item) }
+                }
             } message: { _ in
                 Text("The copy on this iPhone is removed. The file on your Mac is not touched.")
             }
@@ -70,12 +76,12 @@ struct OpenScreen: View {
             }
         }
         .onOpenURL { url in
-            if library.adding {
-                library.message = "An octree is being checked. Open the next file when it finishes."
+            if selection != nil || library.adding || library.removing {
+                library.message = "The library is busy. Open this file again when the current operation finishes."
             } else { selection = url }
         }
-        .onChange(of: phase) { _, phase in
-            if phase == .active { library.refresh() }
+        .task(id: phase) {
+            if phase == .active { await library.refresh() }
         }
         .task(id: selection) {
             guard let url = selection else { return }

@@ -14,7 +14,6 @@ struct VoxelScanApp: App {
             ModeScreen()
                 .environment(store)
                 .onAppear {
-                    if AppLaunch.resetsState { store.deleteAll() }
                     showsFirstRun = FirstRun.isNeeded
                 }
                 .sheet(isPresented: $showsFirstRun) {

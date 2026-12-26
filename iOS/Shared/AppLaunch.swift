@@ -4,7 +4,8 @@ import Foundation
 enum AppLaunch {
     static let arguments = ProcessInfo.processInfo.arguments
 
-    /// Start with no stored files and the first-run note unseen.
+    /// Each reset launch gets its own temporary library and test preferences.
+    /// Neither opening a test nor recreating a view should erase user data.
     static var resetsState: Bool { arguments.contains("--reset-state") }
 
     static func value(after flag: String) -> String? {
@@ -12,9 +13,15 @@ enum AppLaunch {
         return arguments[index + 1]
     }
 
-    /// The app's Documents folder, or a folder in the temporary directory when Documents cannot be found.
-    static var documents: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+    static let documents = storageRoot(reset: resetsState)
+
+    static func storageRoot(reset: Bool) -> URL {
+        guard reset else { return .documentsDirectory }
+        return FileManager.default.temporaryDirectory.appendingPathComponent("Voxel-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    static func preference(_ name: String, reset: Bool = resetsState) -> String {
+        reset ? "ui-test." + name : name
     }
 
     /// A file of the bundled `Fixtures` folder.

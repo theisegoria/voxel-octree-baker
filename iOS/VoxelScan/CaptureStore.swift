@@ -338,11 +338,4 @@ final class CaptureStore {
         guard let result else { throw CaptureError("The scan is unavailable.") }
         try result.get()
     }
-
-    func deleteAll() {
-        try? FileManager.default.removeItem(at: folder)
-        generation += 1
-        loading = false
-        scans = []
-    }
 }

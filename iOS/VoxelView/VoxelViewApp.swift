@@ -8,7 +8,7 @@ struct VoxelViewApp: App {
     init() {
         if AppLaunch.resetsState {
             UserDefaults.standard.removeObject(forKey: FirstRun.key)
-            UserDefaults.standard.removeObject(forKey: "renderScale")
+            UserDefaults.standard.removeObject(forKey: AppLaunch.preference("renderScale"))
         }
     }
 
@@ -17,8 +17,6 @@ struct VoxelViewApp: App {
             OpenScreen()
                 .environment(library)
                 .onAppear {
-                    if AppLaunch.resetsState { library.deleteAll() }
-                    library.refresh()
                     showsFirstRun = FirstRun.isNeeded
                 }
                 .sheet(isPresented: $showsFirstRun) {
