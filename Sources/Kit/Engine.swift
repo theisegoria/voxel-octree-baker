@@ -528,6 +528,7 @@ public enum Engine {
             guard input != output, !sameFile else {
                 throw StudioError("Choose a separate output path to preserve the source file.")
             }
+            try OutputFile.check(destination,replacing:command == "recipe" ? nil : command == "render" ? .image : .octree)
             return out
         }
         func load(_ input: URL) throws -> Project {
@@ -871,7 +872,7 @@ public enum Engine {
                 else if project.shellParity == true { try checkBake(project) }
                 else if project.partitioned == true { _ = try GridFrame(Triangle.scene(project),size:Float(project["cell"])/100,limit:1024,scale:Float(project["scale"]),fit:project["fit"] > 0.5) }
                 else { _ = try grid(project, preview:false) }
-                try project.encoded().write(to:url, options:.atomic)
+                try EditLog.publish(project.encoded(),to:url)
             } else {
                 try export(project,to:url)
             }

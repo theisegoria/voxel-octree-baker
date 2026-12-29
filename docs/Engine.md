@@ -14,6 +14,11 @@ swift run -c release svo-bake bake scene.gltf --cell-cm 10 --out scene.svo
 `export project.svoproject --out scene.svo` can replace a separate bake. It rejects an output
 that points back to the input project, including hard links and symbolic links.
 
+`bake`, `export` and `stream` replace only an `.svo` file, and `render` replaces only a PPM image. They look
+at the contents of the existing file, not at its name. They refuse to replace a project, a mesh, a brick or
+any other file, before the work starts. `recipe` always needs a new path, because a project can hold edits
+and history that no command can make again.
+
 When a `.svoproject` contains saved history, the CLI checks it before using the project, just as
 the Mac editor does. A mismatch between the visible settings and the active history step stops
 the command and preserves existing output. Run `svo-bake history verify scene.svoproject` to
