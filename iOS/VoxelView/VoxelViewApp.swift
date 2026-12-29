@@ -5,13 +5,6 @@ struct VoxelViewApp: App {
     @State private var library = ViewerLibrary()
     @State private var showsFirstRun = false
 
-    init() {
-        if AppLaunch.resetsState {
-            UserDefaults.standard.removeObject(forKey: FirstRun.key)
-            UserDefaults.standard.removeObject(forKey: AppLaunch.preference("renderScale"))
-        }
-    }
-
     var body: some Scene {
         WindowGroup {
             OpenScreen()

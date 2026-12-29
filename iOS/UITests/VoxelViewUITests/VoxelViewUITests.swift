@@ -14,7 +14,7 @@ final class VoxelViewUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Files you add stay on this iPhone. Nothing is sent anywhere, and there is no account."].waitForExistence(timeout: 20))
         app.buttons["first-run.continue"].tap()
 
-        XCTAssertTrue(app.staticTexts["No octrees yet. Add an .svo file baked on your Mac with Add, AirDrop or the Files app."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Use Add to copy an .svo file into this temporary library."].waitForExistence(timeout: 10))
         let aqueduct = app.descendants(matching: .any)["open.item.Aqueduct"].firstMatch
         XCTAssertTrue(aqueduct.waitForExistence(timeout: 10))
         aqueduct.tap()

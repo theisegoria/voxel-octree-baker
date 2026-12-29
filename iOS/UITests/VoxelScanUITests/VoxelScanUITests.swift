@@ -25,6 +25,7 @@ final class VoxelScanUITests: XCTestCase {
     func testPhotosExplainHardwareRequirementsOnSimulator() throws {
         #if targetEnvironment(simulator)
         let app = XCUIApplication()
+        app.launchArguments = ["--reset-state"]
         app.launch()
         let firstRun = app.buttons["first-run.continue"]
         if firstRun.waitForExistence(timeout: 5) { firstRun.tap() }
@@ -39,7 +40,8 @@ final class VoxelScanUITests: XCTestCase {
     @MainActor
     func testTheSampleRoomReplaysIntoTheScanScreenAndExports() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["--reset-state", "--replay-speed", "8"]
+        let session = ["--replay-session", UUID().uuidString]
+        app.launchArguments = session + ["--replay-speed", "8"]
         app.launch()
 
         // The first-run note says a room scan is personal data before anything else can be done.
@@ -119,7 +121,7 @@ final class VoxelScanUITests: XCTestCase {
 
         // Reopen without the old in-memory session, camera or keyframes.
         app.terminate()
-        app.launchArguments = []
+        app.launchArguments = session
         app.launch()
         let library = app.buttons["mode.library"]
         XCTAssertTrue(library.waitForExistence(timeout: 20))

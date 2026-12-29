@@ -6,11 +6,53 @@ import simd
 @testable import VoxelScan
 
 @MainActor @Suite struct RoomReplayTests {
+    @Test func hostedScanUsesTemporaryStorageAndTheRecordedRoom() throws {
+        let session = AppLaunch.session
+        try #require(session.isolated)
+        #expect(CaptureStore().folder == session.documents.appendingPathComponent("Scans", isDirectory: true))
+        #expect(session.documents.deletingLastPathComponent().standardizedFileURL.path ==
+                FileManager.default.temporaryDirectory.standardizedFileURL.path)
+        #expect(FirstRun.key != "firstRunNoteRead")
+        #expect(!ScanSession.canScanLive)
+        let source = try #require(ScanSession.makeSource())
+        #expect(source.isReplay)
+    }
+
+    @Test func replayArgumentsAndHostedTestsNeverSelectLiveStorage() {
+        let live = AppLaunch.Session(arguments: [], environment: [:])
+        #expect(!live.isolated)
+        #expect(live.documents == URL.documentsDirectory)
+        let settings = ["firstRunNoteRead", "renderScale"]
+        for key in settings { #expect(live.preference(key) == key) }
+        for key in ["XCTestConfigurationFilePath", "XCTestBundlePath"] {
+            let hosted = AppLaunch.Session(arguments: [], environment: [key: ""])
+            #expect(hosted.isolated && hosted.documents != live.documents)
+        }
+        let id = UUID().uuidString
+        let resume = ["--replay-session", id]
+        let named = AppLaunch.Session(arguments: resume, environment: [:])
+        let reopened = AppLaunch.Session(arguments: resume, environment: ["XCTestBundlePath": "unit"])
+        #expect(named.isolated && named.documents != live.documents)
+        #expect(named.documents == reopened.documents)
+        for key in settings { #expect(named.preference(key) == reopened.preference(key)) }
+        for arguments in [["--replay"], ["--replay-speed", "8"], ["--replay-speed=bad"], ["--replay-session"],
+                          ["--replay-session", "../../Documents"], ["--replay-session=bad"],
+                          resume + resume, resume + ["--reset-state"]] {
+            let isolated = AppLaunch.Session(arguments: arguments, environment: [:])
+            let another = AppLaunch.Session(arguments: arguments, environment: [:])
+            #expect(isolated.isolated && isolated.documents != live.documents)
+            #expect(isolated.documents != named.documents && isolated.documents != another.documents)
+            for key in settings {
+                #expect(isolated.preference(key) != key && isolated.preference(key) != named.preference(key))
+            }
+        }
+    }
+
     @Test func resetUsesANewLibraryWithoutClearingAnEarlierSession() async throws {
         let fm = FileManager.default
-        let first = AppLaunch.storageRoot(reset: true)
-        let next = AppLaunch.storageRoot(reset: true)
-        try #require(first != next && first != AppLaunch.storageRoot(reset: false))
+        let first = AppLaunch.Session(arguments: ["--reset-state"], environment: [:]).documents
+        let next = AppLaunch.Session(arguments: ["--reset-state"], environment: [:]).documents
+        try #require(first != next && first != URL.documentsDirectory)
         try #require(first.deletingLastPathComponent().standardizedFileURL.path == fm.temporaryDirectory.standardizedFileURL.path)
         try fm.createDirectory(at: first, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: first) }
@@ -22,10 +64,6 @@ import simd
         await store.refresh()
         #expect(store.scans.isEmpty)
         #expect(try Data(contentsOf: original) == Data([1, 2, 3]))
-        for name in ["firstRunNoteRead", "renderScale"] {
-            #expect(AppLaunch.preference(name, reset: false) == name)
-            #expect(AppLaunch.preference(name, reset: true) != name)
-        }
     }
 
     /// The seven colours the sample room is made of.

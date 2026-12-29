@@ -280,18 +280,18 @@ final class ScanSession {
     static func makeSource() -> (any FrameSource)? {
         let speed = Double(AppLaunch.value(after: "--replay-speed") ?? "") ?? 4
         #if !targetEnvironment(simulator)
-        if !AppLaunch.arguments.contains("--replay"), ScanCapability.current.canScanRooms { return LiveFrameSource() }
+        if canScanLive { return LiveFrameSource() }
         #endif
         guard let url = AppLaunch.fixture("Room.scanrec") else { return nil }
         return try? ReplayFrameSource(contentsOf: url, speed: speed)
     }
 
-    /// Whether this phone can scan a room itself.
+    /// Match the mode screen to the selected source, even on a LiDAR phone.
     static var canScanLive: Bool {
         #if targetEnvironment(simulator)
         return false
         #else
-        return ScanCapability.current.canScanRooms
+        return !AppLaunch.session.isolated && ScanCapability.current.canScanRooms
         #endif
     }
 }

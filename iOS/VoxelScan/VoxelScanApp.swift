@@ -5,10 +5,6 @@ struct VoxelScanApp: App {
     @State private var store = CaptureStore()
     @State private var showsFirstRun = false
 
-    init() {
-        if AppLaunch.resetsState { UserDefaults.standard.removeObject(forKey: FirstRun.key) }
-    }
-
     var body: some Scene {
         WindowGroup {
             ModeScreen()

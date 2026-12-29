@@ -73,6 +73,29 @@ import simd
 }
 
 @MainActor @Suite struct ViewerTests {
+    @Test func hostedViewerIsolatesPreferencesAndAllowsExplicitImports() async throws {
+        let session = AppLaunch.session
+        try #require(session.isolated)
+        let library = ViewerLibrary()
+        try #require(library.folder == session.documents.appendingPathComponent("Octrees", isDirectory: true))
+        try #require(session.documents.deletingLastPathComponent().standardizedFileURL.path ==
+                     FileManager.default.temporaryDirectory.standardizedFileURL.path)
+        #expect(FirstRun.key != "firstRunNoteRead")
+        #expect(AppLaunch.preference("renderScale") != "renderScale")
+        let live = AppLaunch.Session(arguments: ["--cpu"], environment: [:])
+        #expect(!live.isolated && live.documents == URL.documentsDirectory)
+        #expect(live.preference("renderScale") == "renderScale")
+
+        let source = try #require(AppLaunch.fixture("Aqueduct.svo"))
+        let imported = await library.importFile(from: source)
+        let item = try #require(imported)
+        #expect(item.url.deletingLastPathComponent().standardizedFileURL.path == library.folder.standardizedFileURL.path)
+        #expect(!item.bundled && item.readable)
+        await library.delete(item)
+        #expect(!FileManager.default.fileExists(atPath: item.url.path))
+        #expect(FileManager.default.fileExists(atPath: source.path))
+    }
+
     static func aqueduct() throws -> OctreeFile {
         try OctreeFile(contentsOf: try #require(AppLaunch.fixture("Aqueduct.svo")))
     }

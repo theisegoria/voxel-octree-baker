@@ -26,6 +26,9 @@ struct OpenScreen: View {
                 Section {
                     if library.files.isEmpty && library.loading {
                         ProgressView()
+                    } else if library.files.isEmpty && AppLaunch.session.isolated {
+                        Text("Use Add to copy an .svo file into this temporary library.")
+                            .foregroundStyle(.secondary)
                     } else if library.files.isEmpty {
                         Text("No octrees yet. Add an .svo file baked on your Mac with Add, AirDrop or the Files app.")
                             .foregroundStyle(.secondary)
@@ -36,7 +39,11 @@ struct OpenScreen: View {
                         }
                     }
                 } header: {
-                    Text("On this iPhone")
+                    if AppLaunch.session.isolated {
+                        Text("Temporary library")
+                    } else {
+                        Text("On this iPhone")
+                    }
                 }
             }
             .disabled(library.adding || library.removing)
@@ -76,6 +83,9 @@ struct OpenScreen: View {
             }
         }
         .onOpenURL { url in
+            // A hosted or replay launch must not automatically copy a real
+            // document delivered by Files. The explicit Add picker still works.
+            guard !AppLaunch.session.isolated else { return }
             if selection != nil || library.adding || library.removing {
                 library.message = "The library is busy. Open this file again when the current operation finishes."
             } else { selection = url }

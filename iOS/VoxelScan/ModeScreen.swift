@@ -19,9 +19,7 @@ struct ModeScreen: View {
                         }
                     } label: {
                         ModeRow(symbol: "square.split.bottomrightquarter", title: "Room",
-                                detail: ScanSession.canScanLive
-                                    ? "Walk the space slowly and point at every wall, the floor and the ceiling. A bedroom takes about one to three minutes."
-                                    : "This iPhone cannot scan a room: it needs a LiDAR scanner. Room plays the recorded sample room instead.")
+                                detail: roomDetail)
                     }
                     .accessibilityIdentifier("mode.room")
                     NavigationLink {
@@ -49,6 +47,14 @@ struct ModeScreen: View {
                 Text(problem ?? "")
             }
         }
+    }
+
+    private var roomDetail: String {
+        if AppLaunch.session.isolated { return "Replay the recorded sample room with the camera off. Scans are saved in a temporary library." }
+        if ScanSession.canScanLive {
+            return "Walk the space slowly and point at every wall, the floor and the ceiling. A bedroom takes about one to three minutes."
+        }
+        return "This iPhone cannot scan a room: it needs a LiDAR scanner. Room plays the recorded sample room instead."
     }
 }
 

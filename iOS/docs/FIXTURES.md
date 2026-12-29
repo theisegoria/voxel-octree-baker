@@ -1,8 +1,16 @@
 # Fixtures for Voxel View and Voxel Scan
 
-The UI test flag `--reset-state` opens an empty, temporary library for that process.
-It leaves the usual Documents folders and preferences alone. Reset runs use separate
-keys for first launch and render scale. Reopening a view during the same run keeps its files.
+Hosted tests and launches with `--reset-state`, `--replay` or `--replay-speed` use
+temporary libraries and separate first-run and render-scale keys. Voxel Scan uses
+the recorded room even on a LiDAR phone. Voxel View ignores files sent to it
+automatically during these runs. **Add** still imports a selected octree into
+the temporary library. Ordinary launches keep their usual Documents folders,
+preferences and Files handling. The renderer option `--cpu` alone keeps those settings.
+
+For a relaunch test, pass `--replay-session <UUID>` on both launches using one fresh UUID
+per test. The sample room UI test reopens its saved scan this way. A missing, invalid
+or repeated session ID, or an explicit `--reset-state`, selects a fresh temporary
+library without deleting any earlier session. iOS can reclaim temporary data.
 
 Voxel View checks Files when the app becomes active or you pull to refresh. It reads
 headers off the main thread, reuses unchanged rows, and checks the actual file
