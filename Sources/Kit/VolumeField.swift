@@ -27,6 +27,7 @@ struct VolumeSource: Codable, Equatable, Sendable {
         }
         let cellM = assets.summary.cellM
         var result = project
+        result.setMorphPose(nil)
         result.solid = nil; result.metal = nil; result.partitioned = nil
         result.edits = nil; result.terrainDigs = nil; result.terrain = nil
         result["cell"] = VolumeField.cellSizes(cellM)[0]; result["scale"] = 1; result["fit"] = 0

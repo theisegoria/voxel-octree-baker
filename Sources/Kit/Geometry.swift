@@ -56,9 +56,12 @@ struct Triangle {
     }
 
     static func scene(_ project: Project) throws -> [Triangle] {
+        if project.morphPose != nil, !["glb","gltf"].contains(Engine.recipeMeshExtension(project) ?? "") {
+            throw StudioError("Choose a glTF or GLB mesh with a morph animation.")
+        }
         if let input = project.input {
             if project.inputName?.lowercased().hasSuffix(".obj") == true { return try obj(input) }
-            return try GLTF.read(input)
+            return try GLTF.read(input, pose:project.morphPose)
         }
         return demo()
     }

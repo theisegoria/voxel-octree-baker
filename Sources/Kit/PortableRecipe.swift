@@ -52,6 +52,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
         let cellCM, sourceScale: Double
         let fit, solid: Bool
         let shellParity: Bool?
+        let morphPose: MorphPose?
         let surface: Surface
         let partitioned: Bool?
         let edits: [VolumeEdit]
@@ -62,6 +63,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
             fit = project["fit"] > 0.5
             solid = project.solid == true
             shellParity = project.shellParity
+            morphPose = project.morphPose
             surface = project.metal == true ? .metal : .cpu
             partitioned = project.partitioned == true ? true : nil
             edits = project.edits ?? []
@@ -78,6 +80,7 @@ struct PortableRecipe: Codable, Equatable, Sendable {
             p["fit"] = fit ? 1 : 0
             p.solid = solid ? true : nil
             if shellParity == true { p.setShellParity(true) }
+            p.setMorphPose(morphPose)
             p.metal = surface == .metal ? true : nil
             p.partitioned = partitioned
             p.edits = edits.isEmpty ? nil : edits
@@ -146,7 +149,8 @@ struct PortableRecipe: Codable, Equatable, Sendable {
               let refs = envelope["references"] as? [[String:Any]], refs.count == 1,
               Set(refs[0].keys) == ["kind","role","path","sha256"],
               let options = object["options"] as? [String:Any],
-              Set(options.keys).subtracting(["partitioned","shellParity"]) == ["cellCM","sourceScale","fit","solid","surface","edits"],
+              Set(options.keys).subtracting(["partitioned","shellParity","morphPose"]) == ["cellCM","sourceScale","fit","solid","surface","edits"],
+              options["morphPose"] == nil || Set((options["morphPose"] as? [String:Any] ?? [:]).keys) == ["clip","seconds"],
               !(options["partitioned"] is NSNull), !(options["shellParity"] is NSNull),
               let edits = options["edits"] as? [[String:Any]], edits.count <= 128,
               edits.allSatisfy({ Set($0.keys).isSubset(of:["operation","center","radius","material","end","roughness","brick"]) }) else {
@@ -160,7 +164,10 @@ struct PortableRecipe: Codable, Equatable, Sendable {
     private func validate() throws {
         let union = version == 1 && options.shellParity == nil
         let parity = version == 2 && options.shellParity == true && options.solid
-        guard format == Self.fileType, union || parity, suite.format == "studio.project",
+        let posed = version == 3 && options.morphPose?.valid == true &&
+            (options.shellParity == nil || (options.shellParity == true && options.solid)) &&
+            ["glb","gltf"].contains(suite.references.first?.kind ?? "")
+        guard format == Self.fileType, posed || (options.morphPose == nil && (union || parity)), suite.format == "studio.project",
               suite.schemaVersion == 1, suite.tool == Studio.cli, suite.toolFormatVersion == version,
               (1...32).contains(suite.createdWith.utf8.count),
               suite.createdWith.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }),
@@ -243,6 +250,10 @@ struct PortableRecipe: Codable, Equatable, Sendable {
                 "source_scale":options.sourceScale,"fit":options.fit,"solid":options.solid,
                 "surface":options.surface.rawValue,"edit_count":options.edits.count]
         if let partitioned = options.partitioned { summary["partitioned"] = partitioned }
+        if let pose = options.morphPose {
+            summary["pose_clip"] = pose.clip
+            summary["pose_seconds"] = pose.seconds
+        }
         if options.shellParity == true { summary["shell_parity"] = true }
         return summary
     }

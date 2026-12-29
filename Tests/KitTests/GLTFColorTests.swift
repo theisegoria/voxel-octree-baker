@@ -1,4 +1,5 @@
 import Foundation
+import simd
 import Testing
 @testable import StudioKit
 
@@ -393,5 +394,185 @@ func voxelGLBFixture(_ object: [String:Any], bin: Data?, extra: [(UInt32,Data)] 
         let normalized = try scene(5126,3,overrides:["normalized":true])
         #expect(throws:StudioError.self) { try GLTF.read(alpha) }
         #expect(throws:StudioError.self) { try GLTF.read(normalized) }
+    }
+}
+
+@Suite struct GLTFPoseTests {
+    /// Two placements of a painted triangle. Only the first instance is
+    /// animated. The second inherits node weights ahead of its mesh weights.
+    private func animated(times: [Float] = [0,2], values: [Float] = [0,1],
+                          path: String = "weights", sparse: Bool = false, mixed: Bool = false,
+                          target: [String:Int] = ["POSITION":1], sparseStep: Bool = false,
+                          rotation: [Float] = [0,0,1,0]) throws -> Data {
+        var bin = Data()
+        var views = [[String:Int]](), accessors = [[String:Any]]()
+        func stream(_ rows: [Float], _ lanes: Int) {
+            let view = views.count
+            views.append(["buffer":0,"byteOffset":bin.count,"byteLength":rows.count*4])
+            for x in rows { withUnsafeBytes(of:x.bitPattern.littleEndian) { bin.append(contentsOf:$0) } }
+            var accessor: [String:Any] = ["bufferView":view,"count":rows.count/lanes,
+                                          "type":lanes == 1 ? "SCALAR" : "VEC\(lanes)","componentType":5126]
+            if rows.allSatisfy(\.isFinite) {
+                let cols = (0..<lanes).map { channel in stride(from:channel,to:rows.count,by:lanes).map { rows[$0] } }
+                accessor["min"] = cols.compactMap { $0.min() }
+                accessor["max"] = cols.compactMap { $0.max() }
+            }
+            accessors.append(accessor)
+        }
+        stream([0,0,0, 1,0,0, 0,1,0],3)
+        stream([0,0,1, 0,0,1, 0,0,1],3)
+        stream(times,1)
+        stream(values,1)
+        stream([0,0,1, 0,1,0],1) // incoming tangent, value, outgoing tangent
+        stream([1,0,0, 0,1,0, 0,0,1],3)
+        stream([0,0,0,1] + rotation,4)
+        stream([0,0,0, 2,0,0],3)
+        stream([1,1,1, 3,3,3],3)
+        stream(times,1)
+        if sparseStep { accessors[9]["sparse"] = ["count":1] }
+        if sparse { accessors[1]["sparse"] = ["count":1] }
+        let part: [String:Any] = ["attributes":["POSITION":0,"COLOR_0":5],"targets":[target]]
+        let channel: [String:Any] = ["sampler":0,"target":["node":0,"path":path]]
+        func animation(_ method: String, _ output: Int) -> [String:Any] {
+            let track: [String:Any] = ["input":method == "STEP" ? 9 : 2,"output":output,"interpolation":method]
+            var channels = [channel], samplers = [track]
+            if mixed {
+                for (i,key) in ["rotation","translation","scale"].enumerated() {
+                    channels.append(["sampler":i+1,"target":["node":0,"path":key]])
+                    samplers.append(["input":2,"output":6+i])
+                }
+            }
+            return ["channels":channels,"samplers":samplers,"name":method]
+        }
+        let root: [String:Any] = [
+            "asset":["version":"2.0"],"scenes":[["nodes":[0,1]]],
+            "nodes":[["mesh":0,"scale":[1,1,2]],["mesh":0,"translation":[3,0,0],"scale":[-1,1,1],"weights":[0.25]]],
+            "meshes":[["primitives":[part],"weights":[0.75]]],
+            "buffers":[["byteLength":bin.count]],"bufferViews":views,"accessors":accessors,
+            "animations":[animation("LINEAR",3),animation("STEP",3),animation("CUBICSPLINE",4)]]
+        return try voxelGLBFixture(root,bin:bin)
+    }
+
+    @Test func weightsAreSampledBeforeTransformsAndDoNotLeakToAnotherInstance() async throws {
+        let bytes = try animated()
+        let original = try GLTF.read(bytes)
+        try #require(original.count == 2)
+        #expect(original[0].a.z == 0 && original[1].a.z == 0)
+        for (clip,time,z) in [(0,1.0,Float(1)),(1,1.99,0),(1,2,2),(2,1,1.5),(0,0,0)] {
+            let posed = try GLTF.read(bytes,pose:MorphPose(clip:clip,seconds:time))
+            try #require(posed.count == 2)
+            #expect(posed[0].a.z == z && posed[0].c.z == z)
+            #expect(posed[1].b.z == 0.25 && posed[1].b.y == original[1].b.y)
+            #expect(posed[0].color == original[0].color && posed[1].color == original[1].color)
+        }
+        let project = try Engine.importing(bytes,named:"Take.glb",into:Project())
+        let choices = try await Engine.morphClips(in:project)
+        #expect(choices.map(\.duration) == [2,2,2] && choices.map(\.id) == [0,1,2])
+        let mesh = try await Engine.poseMesh(MorphPose(clip:0,seconds:1),in:project)
+        #expect(!mesh.vertices.isEmpty)
+    }
+
+    @Test func unavailableClipDoesNotHideOrRenumberOtherPoses() async throws {
+        let data = try animated(sparseStep:true)
+        let project = try Engine.importing(data,named:"Partial.glb",into:Project())
+        let clips = try await Engine.morphClips(in:project)
+        #expect(clips.map(\.id) == [0,2])
+        #expect(throws:StudioError.self) { try GLTF.read(data,pose:MorphPose(clip:1,seconds:1)) }
+        let last = try GLTF.read(data,pose:MorphPose(clip:2,seconds:1))
+        #expect(last.first?.a.z == 1.5)
+    }
+
+    @Test func exactOrientationKeyMatchesAOnceRoundedFrozenTransform() throws {
+        // A near-unit Float32 head rotation from an exported facial expression.
+        let key: [Float] = [-0.006678495090454817,0.01794647052884102,-0.0029928304720669985,0.999812126159668]
+        let bytes = try animated(mixed:true,rotation:key)
+        let pose = try GLTF.read(bytes,pose:MorphPose(clip:0,seconds:2))
+        try #require(pose.count == 2)
+        let length = sqrt(key.reduce(0.0) { $0 + Double($1)*Double($1) })
+        let r = key.map { Float(Double($0)/length) }
+        var matrix = simd_float4x4(simd_quatf(ix:r[0],iy:r[1],iz:r[2],r:r[3]))
+        matrix.columns.0 *= 3
+        matrix.columns.1 *= 3
+        matrix.columns.2 *= 3
+        matrix.columns.3 = SIMD4(2,0,0,1)
+        for (local,world) in [(V3(0,0,1),pose[0].a),(V3(1,0,1),pose[0].b),(V3(0,1,1),pose[0].c)] {
+            let expected = matrix * SIMD4<Float>(local,1)
+            #expect(world == V3(expected.x,expected.y,expected.z))
+        }
+    }
+
+    @Test func facialMorphAndNodeMotionShareTheSameClock() throws {
+        let data = try animated(mixed:true)
+        let halfway = try GLTF.read(data,pose:MorphPose(clip:0,seconds:1))
+        try #require(halfway.count == 2)
+        // Half a unit of local motion, uniform double scale, a quarter turn
+        // about Z and one unit of world translation. Check all three corners.
+        #expect(simd_distance(halfway[0].a,V3(1,0,1)) < 0.00001)
+        #expect(simd_distance(halfway[0].b,V3(1,2,1)) < 0.00001)
+        #expect(simd_distance(halfway[0].c,V3(-1,0,1)) < 0.00001)
+        let end = try GLTF.read(data,pose:MorphPose(clip:0,seconds:2))
+        #expect(simd_distance(end[0].b,V3(-1,0,3)) < 0.00001)
+    }
+
+    @Test func poseSurvivesProjectsAndPortableRecipesAndClearsOnAnotherImport() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:false)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let scene = folder.appendingPathComponent("Motion.glb")
+        let portable = folder.appendingPathComponent("Motion.svobake")
+        let output = folder.appendingPathComponent("Motion.svo")
+        let input = try animated()
+        try input.write(to:scene)
+        var project = try Engine.importing(input,named:"Motion.glb",into:Project())
+        project["cell"] = 10
+        let base = try Engine.baked(project).bytes
+        project.setMorphPose(MorphPose(clip:2,seconds:1))
+        project.setShellParity(true)
+        #expect(project.version == 3 && project.shellParity == true)
+        let parity = try Project.read(project.encoded())
+        #expect(parity == project)
+        project.solid = nil
+        #expect(project.version == 3 && project.shellParity == nil)
+        let reopened = try Project.read(project.encoded())
+        let posed = try Engine.baked(reopened).bytes
+        #expect(posed != base && reopened.morphPose == project.morphPose)
+        try Engine.exportRecipe(project,matching:scene,to:portable)
+        let resolved = try PortableRecipe.load(portable).resolve(at:portable)
+        #expect(resolved.morphPose == project.morphPose && resolved.version == 3)
+        #expect(try Engine.baked(resolved).bytes == posed)
+        _ = try Engine.run(["bake",portable.path,"--base-mesh","--out",output.path])
+        #expect(try Data(contentsOf:output) == base)
+        for args in [["--pose-seconds","nan"],["--pose-clip","0"],["--pose-seconds","3"],
+                     ["--pose-seconds","1","--pose-clip","3"],["--pose-seconds","1","--base-mesh"]] {
+            let command = ["bake",scene.path] + args + ["--out",output.path]
+            #expect(throws:StudioError.self) { try Engine.run(command) }
+            #expect(try Data(contentsOf:output) == base)
+        }
+        let imported = try Engine.importing(input,named:"Other.glb",into:project)
+        #expect(imported.morphPose == nil && imported.version == 1)
+        project.setShellParity(true)
+        project.setMorphPose(nil)
+        #expect(project.version == 2)
+        project.setShellParity(false)
+        #expect(project.version == 1)
+    }
+
+    @Test func malformedAnimationNeverFallsBackToBaseMeshWhenAPoseWasRequested() throws {
+        let pose = MorphPose(clip:0,seconds:0)
+        for target in [[:],["NORMAL":1]] {
+            let blank = try animated(target:target)
+            #expect(throws:StudioError.self) { try GLTF.read(blank,pose:MorphPose(clip:0,seconds:2)) }
+        }
+        for input in [try animated(times:[1,1]),try animated(times:[-1,1]),
+                      try animated(values:[0,Float.infinity]),try animated(values:[0]),
+                      try animated(path:"translation"),try animated(sparse:true)] {
+            #expect(try GLTF.read(input).count == 2)
+            #expect(throws:StudioError.self) { try GLTF.read(input,pose:pose) }
+        }
+        let bytes = try animated()
+        for invalid in [MorphPose(clip:-1,seconds:1), MorphPose(clip:0,seconds:Double.nan),
+                        MorphPose(clip:0,seconds:-0.001),MorphPose(clip:0,seconds:2.01)] {
+            #expect(throws:StudioError.self) { try GLTF.read(bytes,pose:invalid) }
+        }
     }
 }

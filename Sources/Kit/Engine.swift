@@ -18,7 +18,8 @@ public enum Engine {
     public static let help = """
       svo-bake demo [--solid] --out new.svo
       Demo outputs require a new path. Export can replace a separate baked file.
-      Static .gltf and .glb inputs use the base mesh. Animation and morph weights are ignored.
+      glTF and GLB use the base mesh by default. Use --pose-seconds N [--pose-clip I]
+      to sample a morph animation (zero-based clip, default 0). --base-mesh clears a saved pose.
       svo-bake import-scan <room.voxelscan> [--cell-cm N] [--partitioned] [--solid] --out <new.svoproject>
       Keep the capture inside the project folder. Only closed scans can request solid fill.
       svo-bake scan-gltf <room.voxelscan> --out <new.gltf>
@@ -116,6 +117,7 @@ public enum Engine {
     /// still need a coarser export resolution after a successful import.
     public static func importing(_ data: Data, named name: String, into project: Project) throws -> Project {
         var next = project
+        next.setMorphPose(nil)
         next.terrain = nil
         next.volume = nil
         next.terrainDigs = nil
@@ -372,6 +374,11 @@ public enum Engine {
             return arguments[i + 1]
         }
         func validateFlags(after start:Int, values:Set<String>, switches:Set<String>) throws {
+            var values = values, switches = switches
+            if ["pack","bake","recipe","stream","coverage","compare","refine","edit-impact","removed-cells"].contains(command) {
+                values.formUnion(["--pose-seconds","--pose-clip"])
+                switches.insert("--base-mesh")
+            }
             var seen = Set<String>(), i = start
             while i < arguments.count {
                 let key = arguments[i]
@@ -397,6 +404,26 @@ public enum Engine {
         }
         let belowZero = arguments.contains("--sdf-below-zero")
         func applyGridOptions(_ project: inout Project) throws {
+            if arguments.contains("--pose-seconds") || arguments.contains("--pose-clip") || arguments.contains("--base-mesh") {
+                let mesh = Engine.recipeMeshExtension(project)
+                let kind = mesh ?? (arguments[1] as NSString).pathExtension.lowercased()
+                guard ["glb","gltf"].contains(kind), mesh != nil || command == "pack" || command == "recipe" else {
+                    throw StudioError("Choose a glTF or GLB mesh with a morph animation.")
+                }
+                if arguments.contains("--base-mesh") {
+                    guard !arguments.contains("--pose-seconds"), !arguments.contains("--pose-clip") else {
+                        throw StudioError("Choose a morph pose or the base mesh.")
+                    }
+                    project.setMorphPose(nil)
+                } else {
+                    let clip = arguments.contains("--pose-clip") ? Int(try value("--pose-clip")) : 0
+                    guard let clip, clip >= 0, arguments.contains("--pose-seconds"),
+                          let seconds = Double(try value("--pose-seconds")), seconds >= 0, Float(seconds).isFinite else {
+                        throw StudioError("Use a nonnegative clip index and time in seconds.")
+                    }
+                    project.setMorphPose(MorphPose(clip:clip,seconds:seconds))
+                }
+            }
             if belowZero {
                 guard arguments.contains("--sdf"), project.isVolume, ["bake","stream","compare"].contains(command) else {
                     throw StudioError("Use --sdf-below-zero with --sdf on bake, compare or stream. Recipes keep the zero-plane crop.")

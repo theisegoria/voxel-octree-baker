@@ -28,6 +28,22 @@ public struct Control: Sendable, Identifiable {
     }
 }
 
+/// A single point on a weights animation, in seconds from the clip origin.
+/// Nil selects the original positions and preserves existing document bytes.
+public struct MorphPose: Codable, Equatable, Sendable {
+    public let clip: Int
+    public let seconds: Double
+
+    public init(clip: Int, seconds: Double) {
+        self.clip = clip
+        self.seconds = seconds
+    }
+
+    var valid: Bool {
+        clip >= 0 && seconds >= 0 && Float(seconds).isFinite
+    }
+}
+
 public struct Project: Codable, Sendable, Equatable {
     public let format: String
     public private(set) var version: Int
@@ -38,11 +54,17 @@ public struct Project: Codable, Sendable, Equatable {
     }
     /// Version 2 opts into even–odd fill. An absent field preserves v1 union semantics.
     public private(set) var shellParity: Bool?
+    public private(set) var morphPose: MorphPose?
+
+    public mutating func setMorphPose(_ pose: MorphPose?) {
+        morphPose = pose
+        version = pose == nil ? (shellParity == true ? 2 : 1) : 3
+    }
 
     public mutating func setShellParity(_ enabled: Bool) {
         if enabled { solid = true }
         shellParity = enabled ? true : nil
-        version = enabled ? 2 : 1
+        version = morphPose != nil ? 3 : (enabled ? 2 : 1)
     }
     public var metal: Bool?
     /// Bake the source in spatial partitions. Absent keeps the single-pass baker.
@@ -69,7 +91,10 @@ public struct Project: Codable, Sendable, Equatable {
     private func validateFormat() throws {
         let union = version == 1 && shellParity == nil
         let parity = version == 2 && shellParity == true && solid == true && !isOctree && !isTerrain
-        guard format == Studio.identifier && (union || parity) else {
+        let posed = version == 3 && morphPose?.valid == true &&
+            (shellParity == nil || (shellParity == true && solid == true)) &&
+            ["gltf","glb"].contains(Engine.recipeMeshExtension(self) ?? "")
+        guard format == Studio.identifier && (posed || (morphPose == nil && (union || parity))) else {
             throw StudioError("This file is for another tool or project version.")
         }
     }

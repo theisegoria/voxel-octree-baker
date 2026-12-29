@@ -2,7 +2,7 @@ import CompanionFormat
 import Foundation
 import simd
 
-/// Static, embedded glTF 2.0. No network or implicit sibling-file access.
+/// Embedded glTF 2.0. No network or implicit sibling-file access.
 struct GLTF: Decodable {
     struct Asset: Decodable { let version: String }
     struct Scene: Decodable { let nodes: [Int] }
@@ -11,13 +11,17 @@ struct GLTF: Decodable {
         let mesh: Int?
         let matrix, translation, rotation, scale: [Float]?
         let skin: Int?
-        func transform() throws -> simd_float4x4 {
+        let weights: [Float]?
+        func transform(sample: [String:[Float]]? = nil) throws -> simd_float4x4 {
             if let matrix {
+                guard sample?.keys.contains(where:{ $0 != "weights" }) != true else { throw GLTF.badPose }
                 guard matrix.count == 16 else { throw StudioError("Invalid glTF matrix.") }
                 func col(_ i: Int) -> SIMD4<Float> { SIMD4(matrix[i],matrix[i+1],matrix[i+2],matrix[i+3]) }
                 return simd_float4x4(columns: (col(0),col(4),col(8),col(12)))
             }
-            let t = translation ?? [0,0,0], r = rotation ?? [0,0,0,1], s = scale ?? [1,1,1]
+            let t = sample?["translation"] ?? translation ?? [0,0,0]
+            let r = sample?["rotation"] ?? rotation ?? [0,0,0,1]
+            let s = sample?["scale"] ?? scale ?? [1,1,1]
             guard t.count == 3, r.count == 4, s.count == 3 else { throw StudioError("Invalid glTF node transform.") }
             var m = simd_float4x4(simd_quatf(ix: r[0], iy: r[1], iz: r[2], r: r[3]))
             m.columns.0 *= s[0]
@@ -30,9 +34,11 @@ struct GLTF: Decodable {
     struct Primitive: Decodable {
         let attributes: [String:Int]
         let indices, mode, material: Int?
+        let targets: [[String:Int]]?
     }
     struct Geometry: Decodable {
         let primitives: [Primitive]
+        let weights: [Float]?
         let extras: PaletteGLTF.MeshExtras?
     }
     struct Material: Decodable {
@@ -83,9 +89,25 @@ struct GLTF: Decodable {
     let images: [Image]?
     let samplers: [Sampler]?
     let extensionsRequired: [String]?
+    let animations: [Animation]?
+
+    struct Animation: Decodable {
+        struct Channel: Decodable {
+            struct Target: Decodable { let node: Int?; let path: String }
+            let target: Target
+            let sampler: Int
+        }
+        struct Track: Decodable {
+            let input, output: Int
+            let interpolation: String?
+        }
+        let name: String?
+        let channels: [Channel]
+        let samplers: [Track]
+    }
 
     /// The complete range of every element is checked before borrowing its bytes.
-    private enum Attribute { case position, index, color, uv }
+    private enum Attribute { case position, index, color, uv, scalar, transform, rotation }
     private struct Elements {
         let data: Data
         let base, stride, count, size, scalarSize: Int
@@ -141,7 +163,12 @@ struct GLTF: Decodable {
         }
     }
 
-    static func read(_ data: Data) throws -> [Triangle] {
+    static func read(_ data: Data, pose: MorphPose? = nil) throws -> [Triangle] {
+        let (scene, binary) = try decode(data)
+        return try scene.triangles(binary:binary, pose:pose)
+    }
+
+    private static func decode(_ data: Data) throws -> (Self, Data?) {
         try Task.checkCancellation()
         let json: Data, binary: Data?
         if data.starts(with: "glTF".utf8) {
@@ -154,7 +181,7 @@ struct GLTF: Decodable {
         do { gltf = try JSONDecoder().decode(Self.self, from: json) }
         catch is DecodingError { throw StudioError("Invalid or unsupported glTF 2.0 scene.") }
         try Task.checkCancellation()
-        return try gltf.triangles(binary: binary)
+        return (gltf, binary)
     }
 
     /// GLB 2.0 has a JSON chunk first, an optional BIN chunk second and
@@ -221,13 +248,13 @@ struct GLTF: Decodable {
         return Elements(data:data, base:0, stride:4, count:written/4, size:4, scalarSize:4)
     }
 
-    private func triangles(binary: Data?) throws -> [Triangle] {
+    private func unpack(binary: Data?) throws -> [Data] {
         guard asset.version == "2.0", scenes.indices.contains(scene ?? 0),
               (extensionsRequired ?? []).isEmpty else {
             throw StudioError("Use static glTF 2.0 with a default scene and no required extensions.")
         }
         guard !buffers.isEmpty else { throw StudioError("The glTF scene has no buffers.") }
-        let bytes = try buffers.enumerated().map { index, b -> Data in
+        return try buffers.enumerated().map { index, b -> Data in
             try Task.checkCancellation()
             if index == 0, let binary {
                 // Accessors and images cannot address GLB's trailing alignment bytes.
@@ -244,41 +271,56 @@ struct GLTF: Decodable {
                   raw.count == b.byteLength else { throw StudioError("Expected embedded base64 glTF buffers with valid lengths.") }
             return raw
         }
-        func array(_ index: Int, _ usage: Attribute) throws -> Elements {
-            guard accessors.indices.contains(index) else { throw StudioError("Invalid glTF accessor.") }
-            let a = accessors[index]
-            guard let view = a.bufferView, bufferViews.indices.contains(view),
-                  a.sparse == nil, (1...3_000_000).contains(a.count) else {
+    }
+
+    private func elements(_ index: Int, _ usage: Attribute, _ bytes: [Data]) throws -> Elements {
+        guard accessors.indices.contains(index) else { throw StudioError("Invalid glTF accessor.") }
+        let a = accessors[index]
+        guard let view = a.bufferView, bufferViews.indices.contains(view),
+              a.sparse == nil, (1...3_000_000).contains(a.count) else {
+            throw StudioError("Expected dense Float32 positions and unsigned triangle indices.")
+        }
+        let normalized = a.normalized ?? false
+        let scalarSize = a.componentType == 5121 ? 1 : (a.componentType == 5123 ? 2 : 4)
+        let elementSize: Int
+        switch usage {
+        case .scalar, .transform, .rotation:
+            let lanes = usage == .scalar ? 1 : (usage == .rotation ? 4 : 3)
+            guard !normalized, a.type == (lanes == 1 ? "SCALAR" : "VEC\(lanes)"), a.componentType == 5126,
+                  bufferViews[view].byteStride == nil else { throw Self.badPose }
+            elementSize = lanes * 4
+        case .position, .index:
+            guard !normalized, a.type == (usage == .position ? "VEC3" : "SCALAR"),
+                  (usage == .position ? [5126] : [5121,5123,5125]).contains(a.componentType) else {
                 throw StudioError("Expected dense Float32 positions and unsigned triangle indices.")
             }
-            let normalized = a.normalized ?? false
-            let scalarSize = a.componentType == 5121 ? 1 : (a.componentType == 5123 ? 2 : 4)
-            let elementSize: Int
-            switch usage {
-            case .position, .index:
-                guard !normalized, a.type == (usage == .position ? "VEC3" : "SCALAR"),
-                      (usage == .position ? [5126] : [5121,5123,5125]).contains(a.componentType) else {
-                    throw StudioError("Expected dense Float32 positions and unsigned triangle indices.")
-                }
-                elementSize = usage == .position ? 12 : scalarSize
-            case .color, .uv:
-                guard usage == .color ? ["VEC3","VEC4"].contains(a.type) : a.type == "VEC2",
-                      normalized ? [5121,5123].contains(a.componentType) : a.componentType == 5126 else {
-                    throw StudioError("Use Float32 or normalized unsigned byte or short glTF colours and texture coordinates.")
-                }
-                elementSize = scalarSize * (a.type == "VEC4" ? 4 : (a.type == "VEC3" ? 3 : 2))
+            elementSize = usage == .position ? 12 : scalarSize
+        case .color, .uv:
+            guard usage == .color ? ["VEC3","VEC4"].contains(a.type) : a.type == "VEC2",
+                  normalized ? [5121,5123].contains(a.componentType) : a.componentType == 5126 else {
+                throw StudioError("Use Float32 or normalized unsigned byte or short glTF colours and texture coordinates.")
             }
-            let v = bufferViews[view]
-            let start = v.byteOffset ?? 0, local = a.byteOffset ?? 0
-            let stride = v.byteStride ?? elementSize
-            guard bytes.indices.contains(v.buffer), start >= 0, start <= bytes[v.buffer].count,
-                  v.byteLength >= 0, v.byteLength <= bytes[v.buffer].count - start,
-                  local >= 0, local <= v.byteLength, (elementSize...252).contains(stride),
-                  (a.count - 1) * stride + elementSize <= v.byteLength - local else {
-                throw StudioError("glTF accessor exceeds its buffer.")
-            }
-            return Elements(data: bytes[v.buffer], base: start + local, stride: stride, count: a.count, size: elementSize, scalarSize: scalarSize)
+            elementSize = scalarSize * (a.type == "VEC4" ? 4 : (a.type == "VEC3" ? 3 : 2))
         }
+        let v = bufferViews[view]
+        let start = v.byteOffset ?? 0, local = a.byteOffset ?? 0
+        let stride = v.byteStride ?? elementSize
+        guard bytes.indices.contains(v.buffer), start >= 0, start <= bytes[v.buffer].count,
+              v.byteLength >= 0, v.byteLength <= bytes[v.buffer].count - start,
+              local >= 0, local <= v.byteLength, (elementSize...252).contains(stride),
+              (a.count - 1) * stride + elementSize <= v.byteLength - local else {
+            throw StudioError("glTF accessor exceeds its buffer.")
+        }
+        return Elements(data: bytes[v.buffer], base: start + local, stride: stride, count: a.count, size: elementSize, scalarSize: scalarSize)
+    }
+
+    private func triangles(binary: Data?, pose: MorphPose?) throws -> [Triangle] {
+        let bytes = try unpack(binary:binary)
+        func array(_ index: Int, _ usage: Attribute) throws -> Elements {
+            try elements(index,usage,bytes)
+        }
+        var budget = MorphBudget()
+        let sampled = try pose.map { try sample($0,bytes:bytes,budget:&budget) } ?? [:]
         // A node changes the position of each corner, not its vertex colour
         // or texture coordinates. Mirrored placements swap B and C, so they
         // need their own corner order. Keep this cache local to one import.
@@ -342,6 +384,7 @@ struct GLTF: Decodable {
         var result = [Triangle]()
         var remaining = 1_000_000
         var seen = Set<Int>()
+        var hasAnimatedPositions = false
         func visit(_ index: Int, parent: simd_float4x4, parentReflected: Bool, depth: Int) throws {
             try Task.checkCancellation()
             guard nodes.indices.contains(index), depth < 128, seen.insert(index).inserted else {
@@ -349,7 +392,7 @@ struct GLTF: Decodable {
             }
             let node = nodes[index]
             guard node.skin == nil else { throw StudioError("Bake skinned geometry to a static mesh first.") }
-            let local = try node.transform()
+            let local = try node.transform(sample:sampled[index])
             let matrix = parent * local
             // glTF 2.0 §3.7.4 defines winding per instance. Combine determinant
             // signs before small scales can underflow in the Float position matrix.
@@ -362,6 +405,7 @@ struct GLTF: Decodable {
             }
             guard let m = node.mesh else { return }
             guard meshes.indices.contains(m) else { throw StudioError("Missing glTF mesh.") }
+            let weights = pose == nil ? nil : (sampled[index]?["weights"] ?? node.weights ?? meshes[m].weights)
             // A Voxel Scan stores one measured RGB8 triplet per triangle,
             // grouped exactly like the index triples in the palette mesh.
             // Use constant materials so bends, cuts and mirrored instances
@@ -378,7 +422,7 @@ struct GLTF: Decodable {
                 guard (4...6).contains(mode), let pos = part.attributes["POSITION"] else {
                     throw StudioError("Use glTF triangle lists, strips or fans with POSITION attributes.")
                 }
-                let vertices = try array(pos, .position)
+                var vertices = try array(pos, .position)
                 let source = try part.indices.map { try array($0, .index) }
                 let count = source?.count ?? vertices.count
                 let candidates = mode == 4 ? count / 3 : count - 2
@@ -386,6 +430,12 @@ struct GLTF: Decodable {
                     throw StudioError("Expected complete triangles and at most one million primitives.")
                 }
                 remaining -= candidates
+                if let weights {
+                    vertices = try deform(vertices,part:part,weights:weights,bytes:bytes,budget:&budget)
+                    if sampled[index]?["weights"] != nil, part.targets?.contains(where:{ $0["POSITION"] != nil }) == true {
+                        hasAnimatedPositions = true
+                    }
+                }
                 // The Voxel Scan side table is defined over original index triples.
                 guard mode == 4 || colours == nil else { throw PaletteGLTF.FaceColours.invalid }
                 let ids = mode == 4 ? source : try Self.expand(mode:mode, ids:source, vertexCount:vertices.count)
@@ -415,6 +465,7 @@ struct GLTF: Decodable {
             if let colours, colourOffset != colours.count { throw PaletteGLTF.FaceColours.invalid }
         }
         for root in scenes[scene ?? 0].nodes { try visit(root, parent: matrix_identity_float4x4, parentReflected: false, depth: 0) }
+        guard sampled.keys.allSatisfy(seen.contains), pose == nil || hasAnimatedPositions else { throw Self.badPose }
         return result
     }
 
@@ -453,5 +504,221 @@ struct GLTF: Decodable {
                 }
             }
         }
+    }
+}
+
+public struct MorphClip: Identifiable, Sendable {
+    public let id: Int
+    public let name: String?
+    public let duration: Double
+}
+
+extension Engine {
+    /// Inspect only on demand. Do not parse an embedded mesh on the main actor.
+    @concurrent public static func morphClips(in project: Project) async throws -> [MorphClip] {
+        guard let input = project.input else { return [] }
+        return try GLTF.clips(input)
+    }
+
+    @concurrent public static func poseMesh(_ pose: MorphPose, in project: Project) async throws -> Mesh {
+        var next = project
+        next.setMorphPose(pose)
+        // Keep the entire shape visible even when the main view is sliced.
+        next["clip"] = 1
+        let mesh = try preview(next,mode:0,time:0).mesh
+        try Task.checkCancellation()
+        return mesh
+    }
+}
+
+extension GLTF {
+    fileprivate static func clips(_ data: Data) throws -> [MorphClip] {
+        let (scene,binary) = try decode(data)
+        guard let animations = scene.animations, !animations.isEmpty else { return [] }
+        let bytes = try scene.unpack(binary:binary)
+        var budget = MorphBudget()
+        var durations: [Int:Double] = [:]
+        var choices = [MorphClip]()
+        var unsupported: StudioError?
+        for (index,animation) in animations.enumerated() {
+            try Task.checkCancellation()
+            guard animation.channels.contains(where:{ $0.target.path == "weights" }) else { continue }
+            do {
+                var duration = 0.0
+                for channel in animation.channels {
+                    guard animation.samplers.indices.contains(channel.sampler) else { throw badPose }
+                    let input = animation.samplers[channel.sampler].input
+                    if durations[input] == nil {
+                        durations[input] = try scene.scalars(input,bytes:bytes,times:true,budget:&budget).last
+                    }
+                    duration = max(duration,durations[input] ?? 0)
+                }
+                choices.append(MorphClip(id:index,name:animation.name,duration:duration))
+            } catch let error as StudioError {
+                // Keep the source indices of the remaining clips. The shared
+                // budget still accounts for work done on an unusable track.
+                unsupported = error
+            }
+        }
+        if choices.isEmpty, let unsupported { throw unsupported }
+        return choices
+    }
+
+    private static var badPose: StudioError {
+        StudioError("Choose a valid glTF weights animation with dense Float32 keys and position targets.")
+    }
+
+    /// A small shared track or position buffer can be instanced many times.
+    /// Charge actual work across the scene before allocating temporary streams.
+    private struct MorphBudget {
+        var remaining = 32_000_000
+        mutating func charge(_ count: Int) throws {
+            guard count <= remaining else {
+                throw StudioError("Reduce the number of morph keys, targets or mesh instances.")
+            }
+            remaining -= count
+        }
+    }
+
+    private func scalars(_ index: Int, bytes: [Data], times: Bool, usage: Attribute = .scalar, budget: inout MorphBudget) throws -> [Double] {
+        let stream = try elements(index,usage,bytes)
+        let count = stream.count * (stream.size / 4)
+        try budget.charge(count)
+        return try stream.data.withUnsafeBytes { (source: UnsafeRawBufferPointer) in
+            var output = [Double]()
+            output.reserveCapacity(count)
+            for i in 0..<count {
+                if i.isMultiple(of:4096) { try Task.checkCancellation() }
+                let bits = source.loadUnaligned(fromByteOffset:stream.base + i * 4,as:UInt32.self)
+                let value = Double(Float(bitPattern:UInt32(littleEndian:bits)))
+                guard value.isFinite, !times || (value >= 0 && value > (output.last ?? -1)) else { throw Self.badPose }
+                output.append(value)
+            }
+            return output
+        }
+    }
+
+    private func sample(_ pose: MorphPose, bytes: [Data], budget: inout MorphBudget) throws -> [Int:[String:[Float]]] {
+        guard pose.valid, let animations, animations.indices.contains(pose.clip) else { throw Self.badPose }
+        let animation = animations[pose.clip]
+        guard animation.channels.contains(where:{ $0.target.path == "weights" }) else { throw Self.badPose }
+        var result = [Int:[String:[Float]]]()
+        var duration = 0.0
+        // Compare at the same precision as the stored time keys, including STEP boundaries.
+        let time = Double(Float(pose.seconds))
+        for channel in animation.channels {
+            try Task.checkCancellation()
+            let path = channel.target.path
+            guard let node = channel.target.node, nodes.indices.contains(node), result[node]?[path] == nil,
+                  animation.samplers.indices.contains(channel.sampler) else { throw Self.badPose }
+            let count: Int, usage: Attribute
+            switch path {
+            case "weights":
+                guard let m = nodes[node].mesh, meshes.indices.contains(m),
+                      let n = meshes[m].primitives.first?.targets?.count, (1...256).contains(n) else { throw Self.badPose }
+                count = n; usage = .scalar
+            case "translation", "scale": count = 3; usage = .transform
+            case "rotation": count = 4; usage = .rotation
+            default: throw Self.badPose
+            }
+            let track = animation.samplers[channel.sampler]
+            let mode = track.interpolation ?? "LINEAR"
+            let cubic = mode == "CUBICSPLINE"
+            let keys = try scalars(track.input,bytes:bytes,times:true,budget:&budget)
+            let values = try scalars(track.output,bytes:bytes,times:false,usage:usage,budget:&budget)
+            let width = cubic ? 3 * count : count
+            guard mode == "STEP" || mode == "LINEAR" || cubic, !cubic || keys.count >= 2,
+                  values.count == keys.count * width, let end = keys.last else { throw Self.badPose }
+            duration = max(duration,end)
+            let a = keys.lastIndex(where: { $0 <= time }) ?? 0
+            let b = min(a+1,keys.count-1)
+            let dt = keys[b]-keys[a]
+            let t = dt > 0 ? max(0,(time-keys[a])/dt) : 0
+            if usage == .rotation {
+                // Normalize and interpolate before rounding to the transform's
+                // Float32 components. Re-normalizing Float32 keys can move a
+                // grazing triangle across a cell boundary at an exact key.
+                func quaternion(_ i: Int) -> simd_quatd {
+                    let k = i*width + (cubic ? count : 0)
+                    return simd_quatd(vector:SIMD4(values[k],values[k+1],values[k+2],values[k+3]))
+                }
+                for i in keys.indices {
+                    if i.isMultiple(of:4096) { try Task.checkCancellation() }
+                    guard abs(simd_length(quaternion(i).vector)-1) <= 0.001 else { throw Self.badPose }
+                }
+                if !cubic {
+                    let q0 = quaternion(a).normalized
+                    let q = mode == "STEP" || t == 0 ? q0 : simd_slerp(q0,quaternion(b).normalized,t).normalized
+                    let v = SIMD4<Float>(q.vector)
+                    result[node,default:[:]][path] = [v.x,v.y,v.z,v.w]
+                    continue
+                }
+            }
+            var components: [Double] = try (0..<count).map { j in
+                let offset = cubic ? count + j : j
+                let v0 = values[a*width+offset], v1 = values[b*width+offset]
+                let value: Double
+                if mode == "STEP" || t == 0 { value = v0 }
+                else if cubic {
+                    let outgoing = values[a*width + 2*count + j]
+                    let incoming = values[b*width + j]
+                    let u = 1-t
+                    value = u*u*(1+2*t)*v0 + t*t*(1+2*u)*v1 + dt*u*t*(u*outgoing-t*incoming)
+                } else { value = v0 + t*(v1-v0) }
+                guard Float(value).isFinite else { throw Self.badPose }
+                return value
+            }
+            if usage == .rotation {
+                let v = SIMD4(components[0],components[1],components[2],components[3])
+                let length = simd_length(v)
+                guard length.isFinite, length > 0 else { throw Self.badPose }
+                components = components.map { $0 / length }
+            }
+            result[node,default:[:]][path] = components.map { Float($0) }
+        }
+        guard time <= duration else { throw StudioError("Choose a time within the selected animation.") }
+        return result
+    }
+
+    private func deform(_ vertices: Elements, part: Primitive, weights: [Float],
+                        bytes: [Data], budget: inout MorphBudget) throws -> Elements {
+        guard let targets = part.targets, (1...256).contains(targets.count), targets.count == weights.count,
+              weights.allSatisfy(\.isFinite) else { throw Self.badPose }
+        try budget.charge(targets.count)
+        var streams = [(Elements, Float)]()
+        for (target,weight) in zip(targets,weights) {
+            guard !target.isEmpty, target.keys.allSatisfy({ ["POSITION","NORMAL","TANGENT"].contains($0) }) else { throw Self.badPose }
+            guard let position = target["POSITION"] else { continue }
+            let delta = try elements(position,.position,bytes)
+            guard delta.count == vertices.count else { throw Self.badPose }
+            if weight != 0 { streams.append((delta,weight)) }
+        }
+        if streams.isEmpty { return vertices }
+        try budget.charge((streams.count + 1) * vertices.count)
+        // Blend in local space before the node transform. Reuse one packed
+        // position stream per primitive, independent of the number of targets.
+        var positions = Data(count:vertices.count * 12)
+        try positions.withUnsafeMutableBytes { (dst: UnsafeMutableRawBufferPointer) in
+            func add(_ input: Elements, _ weight: Float, initial: Bool) throws {
+                try input.data.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+                    for i in 0..<input.count {
+                        if i.isMultiple(of:4096) { try Task.checkCancellation() }
+                        let offset = input.base + i*input.stride
+                        for j in [0,4,8] {
+                            let bits = src.loadUnaligned(fromByteOffset:offset+j,as:UInt32.self)
+                            let v = Float(bitPattern:UInt32(littleEndian:bits))
+                            let address = 12*i+j
+                            let prior = initial ? 0 : Float(bitPattern:UInt32(littleEndian:dst.loadUnaligned(fromByteOffset:address,as:UInt32.self)))
+                            let total = prior + v*weight
+                            guard total.isFinite else { throw Self.badPose }
+                            dst.storeBytes(of:total.bitPattern.littleEndian,toByteOffset:address,as:UInt32.self)
+                        }
+                    }
+                }
+            }
+            try add(vertices,1,initial:true)
+            for (delta,weight) in streams { try add(delta,weight,initial:false) }
+        }
+        return Elements(data:positions,base:0,stride:12,count:vertices.count,size:12,scalarSize:4)
     }
 }

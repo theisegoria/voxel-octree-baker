@@ -75,6 +75,7 @@ public struct TerrainColumnMap: Sendable {
         }
         let selection = try source.selecting(region)
         var result = project
+        result.setMorphPose(nil)
         result.solid = nil
         result.metal = nil
         result.edits = nil

@@ -27,7 +27,16 @@ Each window finishes or cancels the previous bake before starting another. While
 
 Use a self-contained glTF 2.0 file (`.gltf` or `.glb`) or a UTF-8 Wavefront OBJ. The glTF reader applies scene hierarchy transforms and reads indexed or unindexed triangle lists, strips and fans, dense float positions and material factors. Use embedded base64 buffers or the [GLB binary buffer](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#glb-file-format-specification). The importer rejects skinned nodes, required extensions and external resources.
 
-The baker uses the **static base mesh**. A morph animation exported by Neural Skin Studio opens at its base positions, even when its first key applies a correction. Animation tracks and morph weights are ignored. To voxelize a particular pose, export that pose as a static mesh first. The editor and CLI accept GLB directly. A saved `.svoproject` embeds the original bytes, while a portable `.svobake` recipe links to the matching GLB.
+The baker uses the **static base mesh** by default. To freeze one moment from a Neural Skin Studio animation, choose **Sample Morph Pose…**, select an animation and scrub or enter the time in seconds. Drag to orbit the voxel preview. **Apply Pose** creates one undo step. **Use Base Mesh** returns to the original positions, which can differ from the first key. A saved `.svoproject` embeds the original bytes, while a portable `.svobake` recipe links to the matching GLB or glTF.
+
+```sh
+svo-bake bake elbow.glb --pose-seconds 0.125 --cell-cm 1 --out bent.svo
+svo-bake pack elbow.glb --pose-clip 0 --pose-seconds 0.125 --cell-cm 1 --out bent.svobake
+svo-bake coverage bent.svobake --against bent.svo --require-pass --json
+svo-bake bake bent.svobake --base-mesh --out rest.svo
+```
+
+Clip numbers start at zero in source order. The default is clip 0. Use a time from zero through the last key in the clip. A shorter channel holds its nearest end value. The reader supports morph [glTF animations](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#animations) with dense Float32 time and weight tracks, STEP, LINEAR and CUBICSPLINE interpolation, and up to 256 targets per primitive. Each instance blends local position deltas before its node transform. Unanimated instances use node weights, then mesh weights, then zero. Voxel normals come from the deformed triangles. Clips can also animate translation, scale and rotation with dense Float32 keys. LINEAR rotation tracks use spherical interpolation. Skinning, sparse target data and animated texture coordinates require a separate static export. A requested pose that fails validation stops the bake.
 
 You can mix [triangle modes](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#meshes) within a mesh.
 Strips and fans keep the source winding, vertex colours and texture coordinates. Use repeated indices to join

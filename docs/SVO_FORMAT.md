@@ -223,10 +223,12 @@ The optional `partitioned` flag preserves a large mesh's bake path through packi
 
 | Field | Meaning |
 | --- | --- |
-| `format`, `version` | `io.github.theisegoria.voxeloctreebaker.recipe`, integer 1 for surface or union, 2 for even–odd |
+| `format`, `version` | `io.github.theisegoria.voxeloctreebaker.recipe`, integer 1 for surface or union, 2 for even–odd, 3 for a selected morph pose |
 | `suite` | `studio.project` schema 1, UUID `projectId`, tool `svo-bake`, `toolFormatVersion` matching the recipe version, `createdWith` version and one reference |
 | `suite.references[0]` | Role `scene`, kind `obj`, `gltf` or `glb`, relative path and lowercase SHA-256 of the source bytes |
-| `options` | `cellCM` in 0.5–100, `sourceScale` in 0.001–4, Boolean `fit` and `solid`, required `shellParity: true` in version 2 only, optional Boolean `partitioned`, `surface` set to `cpu` or `metal` and up to 128 ordered `edits` with the editor's operation and material semantics |
+| `options` | `cellCM` in 0.5–100, `sourceScale` in 0.001–4, Boolean `fit` and `solid`, `shellParity: true` required in version 2 and optional for version 3 solids, optional Boolean `partitioned`, `surface` set to `cpu` or `metal` and up to 128 ordered `edits` with the editor's operation and material semantics |
+
+Version 3 requires `options.morphPose` with a zero-based integer `clip` and finite nonnegative `seconds`. The scene must be GLB or glTF. The equivalent editor project uses a top-level `morphPose`. Versions 1 and 2 omit this field. Clearing the pose restores the previous format for that fill rule. Older readers reject a posed document so it cannot silently bake the base shape. The SVOB runtime file layout is unchanged.
 
 Recipes are limited to 512 KiB and scenes to 256 MiB. Use local regular files. Absolute stored paths, parent traversal, links, hidden files and credential paths are rejected. Only the selected mesh is referenced. Embedded glTF buffers are required. OBJ sidecars, terrain folders, procedural demos and baked SVOB files cannot act as portable scene sources. Viewer settings are omitted. Choosing a Metal surface still leaves solid filling and edits on the CPU.
 

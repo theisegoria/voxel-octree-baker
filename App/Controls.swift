@@ -16,6 +16,7 @@ struct Controls: View {
     @State private var engineExport: EngineExportSnapshot?
     @State private var lighting = false
     @State private var coverage = false
+    @State private var choosingPose = false
     @Environment(\.undoManager) private var undo
     var body: some View {
         VStack(spacing: 0) {
@@ -36,6 +37,23 @@ struct Controls: View {
                             .font(.callout).foregroundStyle(.secondary)
                     } else {
                     Text(LocalizedStringKey(Workspace.section)).font(.headline)
+                    if ["gltf","glb"].contains(Engine.recipeMeshExtension(document.project) ?? "") {
+                        Button("Sample Morph Pose…",systemImage:"timeline.selection") { choosingPose = true }
+                            .sheet(isPresented:$choosingPose) {
+                                MorphPoseSheet(document:document,source:document.project)
+                            }
+                        if let pose = document.project.morphPose {
+                            HStack {
+                                Text(verbatim:"#\(pose.clip) · \(pose.seconds.formatted()) s").monospacedDigit()
+                                Spacer()
+                                Button("Use Base Mesh") {
+                                    var next = document.project
+                                    next.setMorphPose(nil)
+                                    document.change(next,undo:undo,name:String(localized:"Use Base Mesh"))
+                                }
+                            }.font(.callout)
+                        }
+                    }
                     Toggle("Metal surface bake", isOn: Binding(get: { document.project.metal == true }, set: { enabled in
                         var next = document.project
                         next.metal = enabled ? true : nil
@@ -115,6 +133,7 @@ struct Controls: View {
                     updated.solid = nil
                     updated.metal = nil
                     updated.partitioned = nil
+                    updated.setMorphPose(nil)
                     updated.edits = nil
                     if updated.isVolume { updated["cell"] = updated.volumeCellSizes.first ?? 100 }
                     else if updated.isTerrain { updated["cell"] = 100; updated.terrainDigs = nil }
@@ -386,5 +405,120 @@ private struct EditLogControls: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         message = nil
         pending = Request(url:url,saving:saving,project:document.project)
+    }
+}
+
+/// Preview scrubbing is local to the sheet. Only Apply creates an undo step.
+private struct MorphPoseSheet: View {
+    let document: StudioDocument
+    let source: Project
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.undoManager) private var undo
+    @State private var clips: [MorphClip]?
+    @State private var selected: Int?
+    @State private var seconds = 0.0
+    @State private var rendered: MorphPose?
+    @State private var mesh: Mesh?
+    @State private var revision = 0
+    @State private var issue: String?
+    @State private var renderIssue: String?
+    @State private var camera = Camera()
+    @State private var dragStart: Camera?
+
+    var body: some View {
+        let current = clips?.first { $0.id == selected }
+        let pose = current.map { MorphPose(clip:$0.id,seconds:seconds) }
+        VStack(alignment:.leading,spacing:14) {
+            Text("Sample Morph Pose").font(.title2.bold())
+            Text(verbatim:source.inputName ?? source.name).lineLimit(1).truncationMode(.middle)
+            if let current, let clips {
+                Picker("Animation",selection:Binding(get:{ current.id },set:{ id in
+                    selected = id
+                    seconds = 0
+                })) {
+                    ForEach(clips) { clip in
+                        Text(verbatim:"#\(clip.id)  \(clip.name ?? "")").tag(clip.id)
+                    }
+                }
+                ZStack {
+                    if let mesh {
+                        let displayed = revision
+                        Viewport(mesh:mesh,revision:revision,camera:camera) { failure in
+                            if revision == displayed { renderIssue = failure }
+                        }
+                        .accessibilityLabel("Voxel pose preview")
+                        .gesture(DragGesture().onChanged { event in
+                            let start = dragStart ?? camera
+                            dragStart = start
+                            camera.yaw = start.yaw + event.translation.width / 120
+                            camera.pitch = min(1.5,max(-1.5,start.pitch + event.translation.height / 120))
+                        }.onEnded { _ in dragStart = nil })
+                        .opacity(rendered == pose ? 1 : 0.35)
+                    }
+                    if rendered != pose && issue == nil { ProgressView() }
+                }
+                .frame(maxWidth:.infinity,minHeight:230,maxHeight:300)
+                .background(.black,in:RoundedRectangle(cornerRadius:12))
+                .clipShape(RoundedRectangle(cornerRadius:12))
+                HStack {
+                    if current.duration > 0 {
+                        Slider(value:$seconds,in:0...current.duration) { Text("Time in seconds") }
+                    }
+                    TextField("Time in seconds",value:$seconds,format:.number.precision(.fractionLength(0...6)))
+                        .frame(width:90).monospacedDigit()
+                    Text(verbatim:"/ \(current.duration.formatted()) s").monospacedDigit()
+                }
+                Text("Drag to orbit. Apply saves this pose for baking and keeps the original animation.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if clips?.isEmpty == true {
+                Text("This mesh has no morph animation.")
+            } else if issue == nil { ProgressView() }
+            if let warning = issue ?? renderIssue {
+                Text(LocalizedStringKey(warning)).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            }
+            Divider()
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Apply Pose") {
+                    guard let pose, pose == rendered, source == document.project else { return }
+                    var next = source
+                    next.setMorphPose(pose)
+                    document.change(next,undo:undo,name:String(localized:"Apply Pose"))
+                    dismiss()
+                }.keyboardShortcut(.defaultAction)
+                    .disabled(pose == nil || rendered != pose || issue != nil || renderIssue != nil || source != document.project)
+            }
+        }.padding(20).frame(width:500)
+        .task(id:source) {
+            clips = nil
+            selected = nil
+            issue = nil
+            mesh = nil
+            renderIssue = nil
+            rendered = nil
+            do {
+                let options = try await Engine.morphClips(in:source)
+                try Task.checkCancellation()
+                let saved = source.morphPose
+                let initial = options.first { $0.id == saved?.clip } ?? options.first
+                seconds = saved?.clip == initial?.id ? (saved?.seconds ?? 0) : 0
+                selected = initial?.id
+                clips = options
+            } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        }
+        .task(id:pose) {
+            guard let pose else { return }
+            issue = nil
+            rendered = nil
+            do {
+                try await Task.sleep(for:.milliseconds(120))
+                let next = try await Engine.poseMesh(pose,in:source)
+                try Task.checkCancellation()
+                revision += 1
+                mesh = next
+                rendered = pose
+            } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+        }
     }
 }
