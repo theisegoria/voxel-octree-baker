@@ -130,21 +130,18 @@ struct Editor: View {
         .navigationTitle(Studio.name)
         .navigationSubtitle(document.project.inputName ?? (document.project.name == Studio.sample ? NSLocalizedString(Studio.sample,comment:"Demo name") : document.project.name))
         .toolbar {
-            GameLinkButton(document:document)
-            StudioHistoryButton(document:document)
-            if !Engine.inputExtensions.isEmpty {
-                Button("Import", systemImage: "square.and.arrow.down") { importing = true }
-                    .help(String(format:NSLocalizedString("Import %@",comment:"Accepted file extensions"),Engine.inputExtensions.joined(separator:", ")))
-                    .keyboardShortcut("i", modifiers: [.command, .shift])
-                    .disabled(readingTerrain)
+            ToolbarItemGroup(placement:.primaryAction) {
+                Button("Export", systemImage: "square.and.arrow.up") { save() }
+                    .labelStyle(.titleAndIcon)
+                    .primaryStudioAction().keyboardShortcut("e", modifiers: [.command, .shift])
+                    .disabled(!canExport)
+                StudioHistoryButton(document:document)
+                GameLinkButton(document:document)
+                Menu("More", systemImage: "ellipsis.circle") { moreItems }
+                Button("Inspector", systemImage: "sidebar.right") { inspector.toggle() }
             }
-            Button("Reset Camera", systemImage: "viewfinder") { reset() }
-                .keyboardShortcut("0", modifiers: .command)
-            Button("Export", systemImage: "square.and.arrow.up") { save() }
-                .primaryStudioAction().keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(!canExport)
-            Button("Inspector", systemImage: "sidebar.right") { inspector.toggle() }
         }
+        .background { moreItems.hidden() }
         .fileImporter(isPresented: $importing, allowedContentTypes: Engine.inputExtensions.map { $0 == "terrain" ? UTType.folder : UTType(filenameExtension:$0) ?? UTType.data }) { result in
             switch result {
             case .success(let url): Task { await load(url) }
@@ -166,6 +163,18 @@ struct Editor: View {
             else { await baker.clear() }
         }
         .tint(Theme.accent)
+    }
+    /// What the More menu holds. SwiftUI finds no shortcut in a toolbar menu that is closed, so it is in the window too, out of sight.
+    @ViewBuilder private var moreItems: some View {
+        if !Engine.inputExtensions.isEmpty {
+            Button("Import", systemImage: "square.and.arrow.down") { importing = true }
+                .help(String(format:NSLocalizedString("Import %@",comment:"Accepted file extensions"),Engine.inputExtensions.joined(separator:", ")))
+                .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(readingTerrain)
+            Divider()
+        }
+        Button("Reset Camera", systemImage: "viewfinder") { reset() }
+            .keyboardShortcut("0", modifiers: .command)
     }
     private var displayPicker: some View {
         Picker("Display", selection: $mode) {

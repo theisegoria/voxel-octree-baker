@@ -1,6 +1,7 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "More": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"More"}},"ja":{"stringUnit":{"state":"needs_review","value":"その他"}}}},
     "Sample Morph Pose…": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Sample Morph Pose…"}},"ja":{"stringUnit":{"state":"translated","value":"モーフのポーズを選択…"}}}},
     "Sample Morph Pose": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Sample Morph Pose"}},"ja":{"stringUnit":{"state":"translated","value":"モーフのポーズを選択"}}}},
     "Use Base Mesh": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Use Base Mesh"}},"ja":{"stringUnit":{"state":"translated","value":"ベースメッシュに戻す"}}}},
