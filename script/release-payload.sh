@@ -107,7 +107,9 @@ pin_release_links() {
                     fail "Source link unavailable at $revision: $path"
             fi
             relative="$path"
-            if [[ "$doc" = docs/* ]]; then relative="../$path"; fi
+            if [[ "$doc" = docs/* ]]; then
+                if [[ "$path" = docs/* ]]; then relative="${path#docs/}"; else relative="../$path"; fi
+            fi
             # Escape literal dots. A closing parenthesis or fragment must follow.
             sed -i '' -E "s@]\\(${relative//./\\.}([#)])@](https://github.com/theisegoria/$project/$kind/$revision/$path\\1@g" "$stage/$doc"
         done

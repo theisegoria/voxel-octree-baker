@@ -34,6 +34,11 @@ else
     grep -Fqx "[source]($base/blob/$revision/script/release-files.txt#L1) [local](Benchmarks.md) [other](../script/release.sh)" "$guide"
     grep -Fq "]($base/tree/$revision/" "$work/links/README.md"
     grep -Fq "]($base/blob/$revision/docs/proposals/studiolink-svo-v2.md)" "$work/links/README.md"
+    for path in Tests/KitTests/ViewComparisonTests.swift docs/receipts/2026-12-final.md \
+                docs/receipts/2026-12-final.md#mirrored-gltf-on-25-december; do
+        grep -Fq "]($base/blob/$revision/$path)" "$work/links/docs/Benchmarks.md" ||
+            fail "Benchmark reference is unavailable outside the checkout: $path"
+    done
     cmp "$root/$sample" "$work/links/$sample"
 fi
 stage_release_files "$work/checkout"

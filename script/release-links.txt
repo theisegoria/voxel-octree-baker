@@ -4,6 +4,8 @@ README.md docs/proposals/studiolink-svo-v2.md
 THIRD_PARTY_NOTICES.md Resources/IconArtwork/README.md
 docs/Benchmarks.md Sources/Kit/BenchMeasurements.swift
 docs/Benchmarks.md Sources/Kit/StudioBench.swift
+docs/Benchmarks.md Tests/KitTests/ViewComparisonTests.swift
+docs/Benchmarks.md docs/receipts/2026-12-final.md
 docs/Benchmarks.md script/test_geometry.py
 docs/Engine.md Tests/KitTests/PartitionedTests.swift
 docs/Engine.md Tests/KitTests/RefinementTests.swift
